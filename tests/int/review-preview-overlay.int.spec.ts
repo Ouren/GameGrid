@@ -58,7 +58,7 @@ vi.mock('@/components/app/NoteThread', () => ({
     ),
 }))
 
-import { ReviewQueuePlayer } from '@/components/app/ReviewQueuePlayer'
+import { is3DPreviewKind, ReviewQueuePlayer } from '@/components/app/ReviewQueuePlayer'
 import type { ReviewItemData } from '@/components/app/reviewQueueActions'
 import { VersionPreview, type VersionPreviewItem } from '@/components/app/VersionPreview'
 import {
@@ -283,5 +283,14 @@ describe('ImagePreview rendering', () => {
   it('uses smooth scaling for large textures and photos', async () => {
     const img = await load(2048, 2048)
     expect(img.style.imageRendering).toBe('auto')
+  })
+
+  it('recognizes all 3D preview kinds for camera-pose annotation gating', () => {
+    for (const kind of ['mesh', 'fbx', 'obj', 'stl', 'ply', 'dae', 'material', 'scene-3d', 'godot-shader', 'quake-map']) {
+      expect(is3DPreviewKind(kind), kind).toBe(true)
+    }
+    for (const kind of ['image', 'video', 'audio', 'none', undefined]) {
+      expect(is3DPreviewKind(kind), String(kind)).toBe(false)
+    }
   })
 })

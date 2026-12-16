@@ -734,5 +734,83 @@ shader_parameter/intensity = 2.0
       expect(gruntMeshes[0]!.visible).toBe(false)
       built.dispose()
     })
+
+    it('closes decoded ImageBitmaps when a sibling texture fails in buildPbrMaterial', async () => {
+      const closeSpy = vi.fn()
+      let markDecoded!: () => void
+      const decoded = new Promise<void>((r) => {
+        markDecoded = r
+      })
+      vi.stubGlobal(
+        'createImageBitmap',
+        vi.fn(async () => {
+          markDecoded()
+          return { width: 2, height: 2, close: closeSpy }
+        }),
+      )
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) => {
+          if (url === '/files/fail/raw') {
+            await decoded
+            throw new Error('network boom')
+          }
+          return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 })
+        }),
+      )
+
+      try {
+        await expect(
+          buildPbrMaterial(
+            {
+              materialType: 'StandardMaterial3D',
+              previewSupport: 'full',
+              albedoColor: [1, 1, 1, 1],
+              metallic: 0,
+              metallicSpecular: 0.5,
+              metallicTextureChannel: 0,
+              roughness: 1,
+              roughnessTextureChannel: 0,
+              normalEnabled: true,
+              normalScale: 1,
+              emissionEnabled: false,
+              emissionColor: [0, 0, 0],
+              emissionEnergy: 1,
+              emissionOperator: 'add',
+              aoEnabled: false,
+              aoTextureChannel: 0,
+              aoLightAffect: 0,
+              clearcoatEnabled: false,
+              clearcoat: 0,
+              clearcoatRoughness: 0.5,
+              rimEnabled: false,
+              rim: 0,
+              rimTint: 0.5,
+              transparency: 'disabled',
+              alphaScissorThreshold: 0.5,
+              cullMode: 'back',
+              shadingMode: 'per-pixel',
+              blendMode: 'mix',
+              uv1Scale: [1, 1, 1],
+              uv1Offset: [0, 0, 0],
+              uv1Triplanar: false,
+              textureFilter: 'linear-mipmap',
+              vertexColorUseAsAlbedo: false,
+              unsupportedFeatures: [],
+            },
+            {
+              albedo: { url: '/files/ok/raw' },
+              normal: { url: '/files/fail/raw' },
+            },
+            new AbortController().signal,
+          ),
+        ).rejects.toThrow('network boom')
+
+        expect(closeSpy).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.unstubAllGlobals()
+        vi.restoreAllMocks()
+      }
+    })
   })
 })

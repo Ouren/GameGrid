@@ -53,14 +53,19 @@ export function stampFrame(gl: THREE.WebGLRenderer): void {
   gl.domElement.dataset.frames = String(Number(gl.domElement.dataset.frames ?? '0') + 1)
 }
 
+/** Updates camera FOV in-place; returns true when the projection matrix changed. */
+export function applyCameraFov(cam: THREE.PerspectiveCamera, fov: number): boolean {
+  if (cam.fov === fov) return false
+  cam.fov = fov
+  cam.updateProjectionMatrix()
+  return true
+}
+
 /** Renderer and camera settings that change live (plain function: mutates three.js objects). */
 export function applyRenderSettings(gl: THREE.WebGLRenderer, cam: THREE.PerspectiveCamera, prefs: ViewportPrefs): void {
   gl.toneMapping = TONE[prefs.toneMapping]
   gl.toneMappingExposure = prefs.exposure * LIGHTING_PRESET_DATA[prefs.lighting.preset].exposure
-  if (cam.fov !== prefs.fov) {
-    cam.fov = prefs.fov
-    cam.updateProjectionMatrix()
-  }
+  applyCameraFov(cam, prefs.fov)
 }
 
 /** Calls `onChange` with whether the canvas can be seen: in the viewport and in a visible document. Returns cleanup. */

@@ -19,9 +19,10 @@ export interface LedgerDiffSummary {
   updates: {
     assets: number
     versions: number
+    tagOverrides: number
   }
   conflicts: {
-    kind: 'asset-status' | 'version-review'
+    kind: 'asset-status' | 'version-review' | 'tag-override'
     key: string
     localValue: string
     incomingValue: string

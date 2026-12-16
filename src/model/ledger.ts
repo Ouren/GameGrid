@@ -240,7 +240,14 @@ export async function exportProjectLedger(payload: Payload, projectId: number): 
         ? String((n.profile as { name?: unknown }).name ?? 'Team')
         : 'Team'
     const createdAt = String(n.createdAt ?? '')
-    const key = stableKey(`${targetKind}|${targetKey}|${createdAt}|${plainText}`)
+    const key = stableKey(`${targetKind}|${targetKey}|${plainText}`)
+    const portableAnn = annParsed?.success
+      ? {
+          ...annParsed.data,
+          ...(annParsed.data.strokes ? { strokes: annParsed.data.strokes.map((s) => annotationStrokeSchema.parse(s)) } : {}),
+        }
+      : undefined
+    if (portableAnn) delete portableAnn.fileId
     notes.push({
       key,
       targetKind,
@@ -248,14 +255,7 @@ export async function exportProjectLedger(payload: Payload, projectId: number): 
       author,
       createdAt,
       plainText,
-      ...(annParsed?.success
-        ? {
-            annotation: {
-              ...annParsed.data,
-              ...(annParsed.data.strokes ? { strokes: annParsed.data.strokes.map((s) => annotationStrokeSchema.parse(s)) } : {}),
-            },
-          }
-        : {}),
+      ...(portableAnn ? { annotation: portableAnn } : {}),
     })
   }
   notes.sort((a, b) => a.key.localeCompare(b.key))
@@ -395,8 +395,8 @@ export function parseLedgerFromFileTree(files: Record<string, string>): GameGrid
 
 export interface LedgerDiff {
   additions: { assets: number; versions: number; notes: number; waivers: number; tagOverrides: number }
-  updates: { assets: number; versions: number }
-  conflicts: { kind: 'asset-status' | 'version-review'; key: string; localValue: string; incomingValue: string }[]
+  updates: { assets: number; versions: number; tagOverrides: number }
+  conflicts: { kind: 'asset-status' | 'version-review' | 'tag-override'; key: string; localValue: string; incomingValue: string }[]
   unchangedCount: number
 }
 
@@ -409,7 +409,7 @@ export function diffLedgers(local: GameGridLedger, incoming: GameGridLedger): Le
   const localOverrides = new Map(local.tagOverrides.map((o) => [o.key, o]))
 
   const additions = { assets: 0, versions: 0, notes: 0, waivers: 0, tagOverrides: 0 }
-  const updates = { assets: 0, versions: 0 }
+  const updates = { assets: 0, versions: 0, tagOverrides: 0 }
   const conflicts: LedgerDiff['conflicts'] = []
   let unchangedCount = 0
 
@@ -443,8 +443,11 @@ export function diffLedgers(local: GameGridLedger, incoming: GameGridLedger): Le
   }
   for (const o of incoming.tagOverrides) {
     const cur = localOverrides.get(o.key)
-    if (!cur || cur.action !== o.action) additions.tagOverrides++
-    else unchangedCount++
+    if (!cur) additions.tagOverrides++
+    else if (cur.action !== o.action) {
+      updates.tagOverrides++
+      conflicts.push({ kind: 'tag-override', key: `${o.tagName} (${o.targetKey})`, localValue: cur.action, incomingValue: o.action })
+    } else unchangedCount++
   }
 
   return { additions, updates, conflicts, unchangedCount }
@@ -690,6 +693,25 @@ export async function applyLedgerImport(
         depth: 0,
       })
       result.appliedTagOverrides++
+    } else {
+      const cur = existing.docs[0]!
+      if (cur.action !== o.action) {
+        if (strategy === 'prefer-incoming') {
+          await payload.update({
+            collection: 'tag-overrides',
+            id: cur.id,
+            data: {
+              action: o.action,
+              ...(o.reason ? { reason: o.reason } : {}),
+              at: o.at || new Date().toISOString(),
+            },
+            depth: 0,
+          })
+          result.appliedTagOverrides++
+        } else {
+          result.conflictsSkipped++
+        }
+      }
     }
   }
 

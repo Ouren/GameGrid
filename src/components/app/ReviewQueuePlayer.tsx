@@ -49,8 +49,17 @@ const COLORS = [
   { hex: '#ffffff', label: 'White' },
 ] as const
 
-const is3DPreviewKind = (kind?: string) =>
-  kind === 'model' || kind === 'material' || kind === 'scene-3d' || kind === 'godot-shader' || kind === 'quake-map'
+export const is3DPreviewKind = (kind?: string) =>
+  kind === 'mesh' ||
+  kind === 'fbx' ||
+  kind === 'obj' ||
+  kind === 'stl' ||
+  kind === 'ply' ||
+  kind === 'dae' ||
+  kind === 'material' ||
+  kind === 'scene-3d' ||
+  kind === 'godot-shader' ||
+  kind === 'quake-map'
 
 /** Two-column screening layout only when the player itself is wide enough; stacks below 960px (768px half-screen). */
 const LAYOUT_CSS = `

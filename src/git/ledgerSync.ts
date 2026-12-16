@@ -33,6 +33,7 @@ export async function readGitLedger(opts: {
   dir?: string
   gitdir: string
   ref?: string
+  parse?: boolean
 }): Promise<GitLedgerReadResult> {
   const ref = opts.ref ?? LEDGER_REF
   let oid: string
@@ -56,7 +57,7 @@ export async function readGitLedger(opts: {
     files[entry.path] = dec.decode(blob)
   }
 
-  const ledger = files['ledger.json'] ? parseLedgerFromFileTree(files) : undefined
+  const ledger = opts.parse !== false && files['ledger.json'] ? parseLedgerFromFileTree(files) : undefined
   return { exists: true, oid, files, ...(ledger ? { ledger } : {}) }
 }
 
@@ -93,7 +94,7 @@ export async function commitGitLedger(opts: {
   ref?: string
 }): Promise<{ oid: string; changed: boolean }> {
   const ref = opts.ref ?? LEDGER_REF
-  const existing = await readGitLedger({ fs: opts.fs, dir: opts.dir, gitdir: opts.gitdir, ref })
+  const existing = await readGitLedger({ fs: opts.fs, dir: opts.dir, gitdir: opts.gitdir, ref, parse: false })
 
   if (existing.exists && existing.oid && sameLedgerContent(existing.files, opts.files)) {
     return { oid: existing.oid, changed: false }

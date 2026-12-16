@@ -62,6 +62,10 @@ function MaterialStage({
   const controls = useRef<Orbit | null>(null)
   const settle = useRef(0)
   const drawn = useRef(false)
+  const fovRef = useRef(prefs.fov)
+  useEffect(() => {
+    fovRef.current = prefs.fov
+  }, [prefs.fov])
 
   const redraw = useCallback(() => {
     settle.current = SETTLE_FRAMES
@@ -79,9 +83,9 @@ function MaterialStage({
   }, [built, tiling, redraw])
 
   useEffect(() => {
-    applyMaterialCameraPose(camera as THREE.PerspectiveCamera, controls.current, built, prefs.fov)
+    applyMaterialCameraPose(camera as THREE.PerspectiveCamera, controls.current, built, fovRef.current)
     redraw()
-  }, [built, camera, resetTick, prefs.fov, redraw])
+  }, [built, camera, resetTick, redraw])
 
   useEffect(() => {
     if (!sync || !controls.current) return

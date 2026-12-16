@@ -1,7 +1,10 @@
 import { Payload } from 'payload'
+import * as THREE from 'three'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { buildScene3d } from '@/components/preview/scene3d/buildScene3d'
 import type { PbrMaterialData } from '@/engine/scene3d'
+import { SCENE_MODEL_MAX_BYTES } from '@/engine/scene3d'
 import { parseUnityMaterialYaml, parseUnityScene3dYaml } from '@/engine/unity/scene3d'
 import { getPreviewSource } from '@/preview'
 import { unityMaterialSource, unitySceneSource } from '@/preview/unityScene'
@@ -169,5 +172,130 @@ describe('Unity 3D prefab/scene & material composition preview', () => {
 
     expect(await unityMaterialSource(payload, matFile as never, matData)).not.toBeNull()
     expect(await unitySceneSource(payload, prefabFile as never, prefabData)).not.toBeNull()
+  })
+
+  it('enforces model size/class checks via full file rows, sets metallic=1 with _MetallicGlossMap, and aligns Unity lights to +Z', async () => {
+    const oversizedMesh = await mkFile(payload, {
+      name: 'Giant.fbx',
+      ext: 'fbx',
+      relPath: 'Assets/Meshes/Giant.fbx',
+      checksum: `sha256:${'c'.repeat(64)}`,
+    })
+    await payload.update({
+      collection: 'files',
+      id: oversizedMesh.id,
+      data: { size: SCENE_MODEL_MAX_BYTES + 1024 },
+    })
+    const metalTex = await mkFile(payload, { name: 'metal.png', ext: 'png', relPath: 'Assets/Tex/metal.png' })
+    const matFile = await mkFile(payload, { name: 'Metal.mat', ext: 'mat', relPath: 'Assets/Mats/Metal.mat' })
+    const prefabFile = await mkFile(payload, { name: 'Huge.prefab', ext: 'prefab', relPath: 'Assets/Prefabs/Huge.prefab' })
+
+    const matData = parseUnityMaterialYaml(`%YAML 1.1
+--- !u!21 &2100000
+Material:
+  m_Name: MetalMat
+  m_SavedProperties:
+    m_TexEnvs:
+    - _MetallicGlossMap:
+        m_Texture: {fileID: 2800000, guid: 11111111111111111111111111111111, type: 3}
+    m_Floats:
+    - _Metallic: 0
+`)!
+    const prefabData = parseUnityScene3dYaml(`%YAML 1.1
+--- !u!1 &10
+GameObject:
+  m_Name: GiantObj
+--- !u!4 &40
+Transform:
+  m_GameObject: {fileID: 10}
+  m_Father: {fileID: 0}
+--- !u!33 &330
+MeshFilter:
+  m_GameObject: {fileID: 10}
+  m_Mesh: {fileID: 4300000, guid: 22222222222222222222222222222222, type: 3}
+--- !u!108 &1080
+Light:
+  m_GameObject: {fileID: 10}
+  m_Type: 1
+  m_Intensity: 1
+  m_Color: {r: 1, g: 1, b: 1, a: 1}
+--- !u!1 &11
+GameObject:
+  m_Name: FallbackCube
+--- !u!4 &41
+Transform:
+  m_GameObject: {fileID: 11}
+  m_Father: {fileID: 40}
+--- !u!33 &331
+MeshFilter:
+  m_GameObject: {fileID: 11}
+  m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+`)!
+
+    const matMeta = { pbrMaterial: matData }
+    const prefabMeta = { scene3d: prefabData }
+    await payload.create({
+      collection: 'file-metadata',
+      data: { fileRecordId: String(matFile.id), analyzer: 'unity', analyzerVersion: 2, checksum: String(matFile.checksum), analyzedAt: new Date().toISOString(), data: matMeta },
+    })
+    await payload.create({
+      collection: 'file-metadata',
+      data: { fileRecordId: String(prefabFile.id), analyzer: 'unity', analyzerVersion: 2, checksum: String(prefabFile.checksum), analyzedAt: new Date().toISOString(), data: prefabMeta },
+    })
+    await payload.create({
+      collection: 'file-references',
+      data: { sourceFileId: String(matFile.id), targetFileId: String(metalTex.id), analyzer: 'unity', kind: 'unity-ref', targetPath: 'Assets/Tex/metal.png', targetKey: '11111111111111111111111111111111', via: 'key' },
+    })
+    await payload.create({
+      collection: 'file-references',
+      data: { sourceFileId: String(prefabFile.id), targetFileId: String(oversizedMesh.id), analyzer: 'unity', kind: 'unity-ref', targetPath: 'Assets/Meshes/Giant.fbx', targetKey: '22222222222222222222222222222222', via: 'key' },
+    })
+
+    const matSrc = await unityMaterialSource(payload, matFile as never, matMeta)
+    expect(matSrc?.kind).toBe('material')
+    if (matSrc?.kind === 'material') {
+      expect((matSrc.material as PbrMaterialData).metallic).toBe(1)
+    }
+
+    const sceneSrc = await unitySceneSource(payload, prefabFile as never, prefabMeta)
+    expect(sceneSrc?.kind).toBe('scene-3d')
+    if (sceneSrc?.kind === 'scene-3d') {
+      expect(sceneSrc.nodes[0]?.model).toBeUndefined()
+      expect(sceneSrc.missingAssets.some((m) => m.reason.includes('too large'))).toBe(true)
+    }
+
+    const unityBuilt = await buildScene3d(
+      {
+        kind: 'scene-3d',
+        engine: 'unity',
+        fileRecordId: 1,
+        nodes: [
+          { name: 'Sun', parent: -1, light: { kind: 'directional', color: [1, 1, 1], energy: 1 } },
+          { name: 'Spot', parent: -1, light: { kind: 'spot', color: [1, 1, 1], energy: 1, range: 5, spotAngle: 45 } },
+        ],
+        materials: {},
+        missingAssets: [],
+        stats: { nodeCount: 2, meshCount: 0, lightCount: 2, subSceneCount: 0 },
+      },
+      new AbortController().signal,
+    )
+    expect((unityBuilt.sceneLights[0] as THREE.DirectionalLight).target.position.z).toBe(1)
+    expect((unityBuilt.sceneLights[1] as THREE.SpotLight).target.position.z).toBe(1)
+    unityBuilt.dispose()
+
+    const godotBuilt = await buildScene3d(
+      {
+        kind: 'scene-3d',
+        engine: 'godot',
+        fileRecordId: 2,
+        nodes: [{ name: 'Sun', parent: -1, light: { kind: 'directional', color: [1, 1, 1], energy: 1 } }],
+        materials: {},
+        missingAssets: [],
+        stats: { nodeCount: 1, meshCount: 0, lightCount: 1, subSceneCount: 0 },
+      },
+      new AbortController().signal,
+    )
+    expect((godotBuilt.sceneLights[0] as THREE.DirectionalLight).target.position.z).toBe(-1)
+    godotBuilt.dispose()
   })
 })

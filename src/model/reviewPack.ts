@@ -7,7 +7,7 @@
 import type { Payload } from 'payload'
 import { z } from 'zod'
 
-import { REVIEW_STATUSES, type ReviewStatus } from '../collections/Review'
+import { MAX_NOTE_LENGTH, REVIEW_STATUSES, type ReviewStatus } from '../collections/Review'
 import { thumbnailKeyFor } from '../runtime/fileResponse'
 import { sharedCache } from '../runtime/shared'
 import { extractFileSpecs, formatBytesCompact, formatCountCompact } from './fileSpecs'
@@ -530,6 +530,7 @@ function renderPortablePackHtml(data: ReviewPackDocument): string {
   }
   canvas.addEventListener('pointerdown', function (e) {
     var it = pack.items[idx]; if (!it) return;
+    if (state[it.versionId].strokes.length >= 32) return;
     canvas.setPointerCapture(e.pointerId);
     var p = normPoint(e);
     var kind = toolEl.value;
@@ -603,7 +604,7 @@ function renderPortablePackHtml(data: ReviewPackDocument): string {
         };
         if (s.note && s.note.trim()) d.note = s.note.trim();
         if (it.primaryFileId) d.fileId = it.primaryFileId;
-        if (s.strokes && s.strokes.length) d.strokes = s.strokes;
+        if (s.strokes && s.strokes.length) d.strokes = s.strokes.slice(0, 32);
         return d;
       })
     };
@@ -788,15 +789,16 @@ export async function applyReviewReply(
       continue
     }
     const noteText = (d.note ?? '').trim()
+    const prefixedNote = noteText ? `${reviewerPrefix}${noteText}`.slice(0, MAX_NOTE_LENGTH) : ''
     const sr = await setReviewStatus(payload, d.versionId, d.status, {
-      note: noteText ? `${reviewerPrefix}${noteText}` : undefined,
+      note: prefixedNote || undefined,
       profileId: opts.profileId ?? undefined,
     })
     if (sr.changed) appliedStatuses++
 
     const strokes = d.strokes?.length ? d.strokes : undefined
     if (noteText || strokes) {
-      const fullText = noteText ? `${reviewerPrefix}${noteText}` : `${reviewerPrefix}Draw-over annotation`
+      const fullText = prefixedNote || `${reviewerPrefix}Draw-over annotation`
       const annotation = strokes
         ? {
             schema: 1 as const,

@@ -22,8 +22,13 @@ const sameLink = (link: { gitdir: string; commondir: string; repoKey: string }, 
   link.gitdir === loc.gitdir && link.commondir === loc.commondir && link.repoKey === loc.repoKey
 
 /** Checks a worktree's link on a new handle, which alone gets the access it grants. */
-export async function linkedHandle(source: FolderSource, rootRelPath: string, timeoutMs = LINK_CHECK_TIMEOUT_MS) {
-  const g = gitFs(source)
+export async function linkedHandle(
+  source: FolderSource,
+  rootRelPath: string,
+  timeoutMs = LINK_CHECK_TIMEOUT_MS,
+  opts?: { allowLedgerWrites?: boolean },
+) {
+  const g = gitFs(source, opts?.allowLedgerWrites ? { allowLedgerWrites: true } : undefined)
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<WorktreeLink>((resolve) => {
     timer = setTimeout(() => resolve({ ok: false, refused: 'missing' }), timeoutMs)
@@ -37,10 +42,14 @@ export async function linkedHandle(source: FolderSource, rootRelPath: string, ti
  * The handle `loc` is read with. For a repository outside the root the link is checked once more: it
  * must still be accepted and still lead where it did.
  */
-export async function handleFor(h: GitFsHandle, loc: RepoLocation): Promise<GitFsHandle | { refused: WorktreeRefusal }> {
+export async function handleFor(
+  h: GitFsHandle,
+  loc: RepoLocation,
+  opts?: { allowLedgerWrites?: boolean },
+): Promise<GitFsHandle | { refused: WorktreeRefusal }> {
   if (!loc.outsideRoot) return h
   if (!h.source) return { refused: 'missing' }
-  const { link, handle } = await linkedHandle(h.source, loc.rootRelPath)
+  const { link, handle } = await linkedHandle(h.source, loc.rootRelPath, LINK_CHECK_TIMEOUT_MS, opts)
   if (!link) return { refused: 'missing' }
   if (!link.ok) return { refused: link.refused }
   return sameLink(link, loc) ? handle : { refused: 'missing' }

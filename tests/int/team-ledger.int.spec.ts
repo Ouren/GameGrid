@@ -6,7 +6,8 @@ import git, { type PromiseFsClient } from 'isomorphic-git'
 import { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { commitGitLedger, gitLedgerHandle, LEDGER_REF, readGitLedger } from '@/git'
+import { commitGitLedger, detectRepos, gitHandle, gitLedgerHandle, LEDGER_REF, readGitLedger } from '@/git'
+import { handleFor } from '@/git/handle'
 import {
   applyLedgerImport,
   canonicalJson,
@@ -152,5 +153,181 @@ describe('Git-Native Team Production Ledger', () => {
     const incomingRes = await applyLedgerImport(payload, Number(p2.id), readBack.ledger!, { strategy: 'prefer-incoming' })
     expect(incomingRes.updatedAssets).toBe(1)
     expect((await payload.findByID({ collection: 'assets', id: p2Asset.id })).status).toBe('review')
+  })
+
+  it('keeps note keys stable across export/re-import (without createdAt) and strips local fileId', async () => {
+    const p1 = await payload.create({ collection: 'projects', data: { name: 'NoteKeyP1' } })
+    const p2 = await payload.create({ collection: 'projects', data: { name: 'NoteKeyP2' } })
+    const a1 = await payload.create({ collection: 'assets', data: { project: p1.id, name: 'Turret', assetType: 'prop', status: 'todo' } })
+    const f1 = await mkFile(payload, { name: 'turret.glb', ext: 'glb' })
+    const v1 = await mkVersion(payload, a1.id, [f1.id])
+
+    await payload.create({
+      collection: 'notes',
+      data: {
+        target: { relationTo: 'versions', value: v1.id },
+        body: plainTextToNoteDoc('Check silhouette'),
+        annotation: {
+          schema: 1,
+          fileId: Number(f1.id),
+          strokes: [{ kind: 'rect', color: '#ff0000', size: 0.01, x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.5 }],
+        },
+      },
+    })
+
+    const l1 = await exportProjectLedger(payload, Number(p1.id))
+    expect(l1.notes).toHaveLength(1)
+    expect(l1.notes[0]!.annotation).toBeDefined()
+    expect(l1.notes[0]!.annotation).not.toHaveProperty('fileId')
+
+    await applyLedgerImport(payload, Number(p2.id), l1)
+    // Wait briefly so SQLite assigns a different createdAt on p2
+    await new Promise((r) => setTimeout(r, 15))
+    const l2 = await exportProjectLedger(payload, Number(p2.id))
+    expect(l2.notes).toHaveLength(1)
+    expect(l2.notes[0]!.key).toBe(l1.notes[0]!.key)
+
+    const diff = diffLedgers(l1, l2)
+    expect(diff.additions.notes).toBe(0)
+
+    const reimport = await applyLedgerImport(payload, Number(p1.id), l2)
+    expect(reimport.createdNotes).toBe(0)
+  })
+
+  it('diffs and applies conflicting tag overrides using keep-local and prefer-incoming', async () => {
+    const p1 = await payload.create({ collection: 'projects', data: { name: 'TagOvP1' } })
+    const p2 = await payload.create({ collection: 'projects', data: { name: 'TagOvP2' } })
+    const a1 = await payload.create({ collection: 'assets', data: { project: p1.id, name: 'Barrel', assetType: 'prop', status: 'todo' } })
+    const a2 = await payload.create({ collection: 'assets', data: { project: p2.id, name: 'Barrel', assetType: 'prop', status: 'todo' } })
+    const tag = await payload.create({ collection: 'tags', data: { name: 'hero-prop', scope: 'global' } })
+
+    await payload.create({
+      collection: 'tag-overrides',
+      data: {
+        tag: tag.id,
+        target: { relationTo: 'assets', value: a1.id },
+        targetKey: `assets:${a1.id}`,
+        action: 'add',
+        at: '2026-01-01T00:00:00.000Z',
+      },
+    })
+    const localOv = await payload.create({
+      collection: 'tag-overrides',
+      data: {
+        tag: tag.id,
+        target: { relationTo: 'assets', value: a2.id },
+        targetKey: `assets:${a2.id}`,
+        action: 'remove',
+        at: '2026-01-02T00:00:00.000Z',
+      },
+    })
+
+    const incoming = await exportProjectLedger(payload, Number(p1.id))
+    const local = await exportProjectLedger(payload, Number(p2.id))
+    const diff = diffLedgers(local, incoming)
+    expect(diff.additions.tagOverrides).toBe(0)
+    expect(diff.updates.tagOverrides).toBe(1)
+    expect(diff.conflicts.some((c) => c.kind === 'tag-override')).toBe(true)
+
+    const kept = await applyLedgerImport(payload, Number(p2.id), incoming, { strategy: 'keep-local' })
+    expect(kept.appliedTagOverrides).toBe(0)
+    expect(kept.conflictsSkipped).toBe(1)
+    expect((await payload.findByID({ collection: 'tag-overrides', id: localOv.id })).action).toBe('remove')
+
+    const overwritten = await applyLedgerImport(payload, Number(p2.id), incoming, { strategy: 'prefer-incoming' })
+    expect(overwritten.appliedTagOverrides).toBe(1)
+    expect((await payload.findByID({ collection: 'tag-overrides', id: localOv.id })).action).toBe('add')
+  })
+
+  it('recovers when committing over corrupt JSON on refs/heads/gamegrid-state and commits from linked worktree', async () => {
+    const wtBase = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-ledger-wt-'))
+    try {
+      const mainRepo = path.join(wtBase, 'main-repo')
+      const wtDir = path.join(wtBase, 'wt-outside')
+      fs.mkdirSync(mainRepo, { recursive: true })
+      fs.mkdirSync(wtDir, { recursive: true })
+      await git.init({ fs, dir: mainRepo, defaultBranch: 'main' })
+      fs.writeFileSync(path.join(mainRepo, 'a.txt'), 'hi\n', 'utf8')
+      await git.add({ fs, dir: mainRepo, filepath: 'a.txt' })
+      const baseOid = await git.commit({
+        fs,
+        dir: mainRepo,
+        message: 'init',
+        author: { name: 'Tester', email: 'test@example.com', timestamp: 1700000000, timezoneOffset: 0 },
+      })
+
+      // Construct linked worktree metadata under main-repo/.git/worktrees/wt-outside
+      const wtGitDir = path.join(mainRepo, '.git', 'worktrees', 'wt-outside')
+      fs.mkdirSync(wtGitDir, { recursive: true })
+      fs.writeFileSync(path.join(wtGitDir, 'HEAD'), `${baseOid}\n`, 'utf8')
+      fs.writeFileSync(path.join(wtGitDir, 'commondir'), '../..\n', 'utf8')
+      fs.writeFileSync(path.join(wtGitDir, 'gitdir'), `${path.join(wtDir, '.git').replace(/\\/g, '/')}\n`, 'utf8')
+      fs.writeFileSync(path.join(wtDir, '.git'), `gitdir: ${wtGitDir.replace(/\\/g, '/')}\n`, 'utf8')
+
+      const mainSource: FolderSource = { id: 'main-src', name: 'Main', mappings: { [currentOs()]: mainRepo }, caseSensitive: 'auto', ignore: [] }
+      const mainHandle = gitLedgerHandle(mainSource)
+
+      // Seed a corrupt commit on refs/heads/gamegrid-state
+      const badBlob = await git.writeBlob({ fs, dir: mainRepo, blob: new TextEncoder().encode('{corrupt json') })
+      const badTree = await git.writeTree({
+        fs,
+        dir: mainRepo,
+        tree: [{ mode: '100644', path: 'ledger.json', oid: badBlob, type: 'blob' }],
+      })
+      const badCommit = await git.writeCommit({
+        fs,
+        dir: mainRepo,
+        commit: {
+          message: 'corrupt',
+          tree: badTree,
+          parent: [],
+          author: { name: 'Tester', email: 'test@example.com', timestamp: 1700000001, timezoneOffset: 0 },
+          committer: { name: 'Tester', email: 'test@example.com', timestamp: 1700000001, timezoneOffset: 0 },
+        },
+      })
+      await git.writeRef({ fs, dir: mainRepo, ref: LEDGER_REF, value: badCommit, force: true })
+
+      const p = await payload.create({ collection: 'projects', data: { name: 'RecoverWorktree' } })
+      const validLedger = await exportProjectLedger(payload, Number(p.id))
+      const validFiles = ledgerToFileTree(validLedger)
+
+      // 1. Overwriting corrupt commit via commitGitLedger should succeed
+      const recovered = await commitGitLedger({
+        fs: mainHandle.fs as PromiseFsClient,
+        dir: mainRepo,
+        gitdir: path.join(mainRepo, '.git'),
+        files: validFiles,
+      })
+      expect(recovered.changed).toBe(true)
+
+      // 2. Linked worktree outside root with handleFor(..., { allowLedgerWrites: true }) commits cleanly
+      const wtSource: FolderSource = { id: 'wt-src', name: 'WT', mappings: { [currentOs()]: wtDir }, caseSensitive: 'auto', ignore: [] }
+      const repos = await detectRepos(gitHandle(wtSource))
+      expect(repos).toHaveLength(1)
+      const loc = repos[0]!
+      expect(loc.outsideRoot).toBe(true)
+
+      const checked = await handleFor(gitLedgerHandle(wtSource), loc, { allowLedgerWrites: true })
+      expect('refused' in checked).toBe(false)
+      if ('refused' in checked) throw new Error(`Refused: ${checked.refused}`)
+      const wtCommitHandle = checked
+      const wtLedger = { ...validLedger, projectName: 'FromWorktree' }
+      const wtRes = await commitGitLedger({
+        fs: wtCommitHandle.fs as PromiseFsClient,
+        dir: loc.workDir,
+        gitdir: loc.commondir,
+        files: ledgerToFileTree(wtLedger),
+      })
+      expect(wtRes.changed).toBe(true)
+
+      const readBack = await readGitLedger({
+        fs: wtCommitHandle.fs as PromiseFsClient,
+        dir: loc.workDir,
+        gitdir: loc.commondir,
+      })
+      expect(readBack.ledger?.projectName).toBe('FromWorktree')
+    } finally {
+      fs.rmSync(wtBase, { recursive: true, force: true })
+    }
   })
 })

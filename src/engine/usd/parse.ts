@@ -90,6 +90,7 @@ export function parseUsdaText(text: string): UsdMeta {
   let inSubLayers = false
   let inPayloads = false
   let inReferences = false
+  let inArray = false
 
   for (let i = 0; i < limit; i++) {
     const line = lines[i]!
@@ -131,14 +132,17 @@ export function parseUsdaText(text: string): UsdMeta {
       inSubLayers = true
       inPayloads = false
       inReferences = false
+      inArray = line.includes('[')
     } else if (/\bpayload\s*=/.test(line)) {
       inPayloads = true
       inSubLayers = false
       inReferences = false
+      inArray = line.includes('[')
     } else if (/\breferences\s*=/.test(line)) {
       inReferences = true
       inSubLayers = false
       inPayloads = false
+      inArray = line.includes('[')
     }
 
     ASSET_PATH_RE.lastIndex = 0
@@ -153,14 +157,11 @@ export function parseUsdaText(text: string): UsdMeta {
       else if (references.size < MAX_REFS) references.add(ref)
     }
 
-    if ((inSubLayers || inPayloads || inReferences) && !line.includes('[')) {
+    if ((inSubLayers || inPayloads || inReferences) && (!inArray || line.includes(']'))) {
       inSubLayers = false
       inPayloads = false
       inReferences = false
-    } else if ((inSubLayers || inPayloads || inReferences) && line.includes(']')) {
-      inSubLayers = false
-      inPayloads = false
-      inReferences = false
+      inArray = false
     }
   }
 

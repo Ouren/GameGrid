@@ -174,4 +174,29 @@ describe('Wwise and FMOD audio middleware analyzer', () => {
     const specs = extractFileSpecs({ ext: 'bank', size: 128 }, [{ analyzer: 'audio-middleware', data: bRes.metadata }])
     expect(specs.category).toBe('audio')
   })
+
+  it('finds FSB5 inside an FMOD .bank SND chunk after a non-zero header preamble', async () => {
+    const base = buildFmodBank()
+    // Insert a 16-byte preamble at the start of the SND  chunk (offset 12 + 8 = 20)
+    const header = base.slice(0, 20)
+    const fsb = base.slice(20)
+    const padded = new Uint8Array(header.length + 16 + fsb.length)
+    padded.set(header, 0)
+    padded.set(fsb, header.length + 16)
+    const dv = new DataView(padded.buffer)
+    dv.setUint32(4, padded.length - 8, true) // RIFF size
+    dv.setUint32(16, 16 + fsb.length, true) // SND  chunk size
+
+    const bank = fakeMwAccess(padded, 'FMOD/Build/Preamble.bank')
+    const bRes = await audioMiddlewareAnalyzer.analyze(bank)
+    expect(bRes.metadata).toMatchObject({
+      middleware: 'fmod',
+      kind: 'bank',
+      fsbVersion: 1,
+      sampleCount: 1,
+      codec: 'VORBIS',
+      sampleDataBytes: 32,
+      sampleNames: ['Footstep_Gravel_01'],
+    })
+  })
 })

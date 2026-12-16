@@ -160,4 +160,30 @@ def Xform "Robot" (
     const res = await usdAnalyzer.analyze(bad)
     expect(res.notApplicable).toBe(true)
   })
+
+  it('preserves sublayer and payload reference kinds across multi-line .usda arrays', async () => {
+    const usda = `#usda 1.0
+(
+  defaultPrim = "World"
+  subLayers = [
+    @./layers/lighting.usda@,
+    @./layers/audio.usda@
+  ]
+)
+def Xform "World" (
+  prepend payload = [
+    @./geo/hero_a.usdc@,
+    @./geo/hero_b.usdc@
+  ]
+) {}
+`
+    const { file, access } = fakeUsdAccess(new TextEncoder().encode(usda), 'usd/world.usda')
+    const res = await usdAnalyzer.analyze({ file, access })
+    expect(res.references).toEqual([
+      { kind: 'sublayer', targetPath: 'usd/layers/lighting.usda' },
+      { kind: 'sublayer', targetPath: 'usd/layers/audio.usda' },
+      { kind: 'payload', targetPath: 'usd/geo/hero_a.usdc' },
+      { kind: 'payload', targetPath: 'usd/geo/hero_b.usdc' },
+    ])
+  })
 })

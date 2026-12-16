@@ -42,7 +42,7 @@ function toNeutralPbr(m: UnityPbrMaterialData): PbrMaterialData {
     previewSupport: 'full',
     albedoColor: m.baseColor,
     ...(m.albedoGuid ? { hasAlbedoTexture: true } : {}),
-    metallic: m.metallic,
+    metallic: m.metallicGuid ? 1 : m.metallic,
     metallicSpecular: 0.5,
     metallicTextureChannel: 0,
     roughness: m.roughness,
@@ -206,7 +206,8 @@ export async function unitySceneSource(
       let model: SceneModelAsset | undefined
       if (sn.meshGuid) {
         const mf = guidMap.get(sn.meshGuid.toLowerCase())
-        model = await resolveSceneModelFile(mf, sn.meshGuid, getMeta, noteMissing)
+        const fullMf = mf ? await getFile(mf.id) : null
+        model = await resolveSceneModelFile(fullMf ?? undefined, sn.meshGuid, getMeta, noteMissing)
       }
 
       let materialKey: string | undefined

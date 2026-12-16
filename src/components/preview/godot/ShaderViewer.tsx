@@ -13,6 +13,7 @@ import type { ViewportPrefs } from '@/preview/viewport'
 
 import {
   SETTLE_FRAMES,
+  applyCameraFov,
   attachWebGlCleanup,
   backgroundCss,
   linkCamera,
@@ -100,6 +101,10 @@ function ShaderStage({
   const visible = useRef(true)
   const drawn = useRef(false)
   const checkedCompile = useRef(false)
+  const fovRef = useRef(prefs.fov)
+  useEffect(() => {
+    fovRef.current = prefs.fov
+  }, [prefs.fov])
 
   const redraw = useCallback(
     (resumed = false) => {
@@ -116,9 +121,13 @@ function ShaderStage({
   }, [built, shape, redraw])
 
   useEffect(() => {
-    applyShaderCameraPose(camera as THREE.PerspectiveCamera, controls.current, built, prefs.fov)
+    applyShaderCameraPose(camera as THREE.PerspectiveCamera, controls.current, built, fovRef.current)
     redraw()
-  }, [built, camera, resetTick, prefs.fov, redraw])
+  }, [built, camera, resetTick, redraw])
+
+  useEffect(() => {
+    if (applyCameraFov(camera as THREE.PerspectiveCamera, prefs.fov)) redraw()
+  }, [camera, prefs.fov, redraw])
 
   useEffect(() => {
     if (!sync || !controls.current) return

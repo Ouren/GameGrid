@@ -203,12 +203,11 @@ export async function POST(req: Request) {
 
     if (body.action === 'commit-git') {
       const baseHandle = gitLedgerHandle(storageSrc)
-      const checked = await handleFor(baseHandle, repo.loc)
+      const checked = await handleFor(baseHandle, repo.loc, { allowLedgerWrites: true })
       if ('refused' in checked) {
         return Response.json({ error: `Git repository unavailable (${checked.refused}).` }, { status: 400, headers: NO_STORE })
       }
-      // Note: handleFor returns a new read-only handle when outsideRoot=true; for mounted repos inside root, baseHandle is used.
-      const ledgerHandle = repo.loc.outsideRoot ? gitLedgerHandle(storageSrc) : checked
+      const ledgerHandle = checked
       const local = await exportProjectLedger(payload, project.id)
       const files = ledgerToFileTree(local)
       const res = await commitGitLedger({

@@ -128,18 +128,18 @@ export function makePrimitiveGeometry(prim: ScenePrimitiveMesh): THREE.BufferGeo
   return g
 }
 
-function makeThreeLight(def: SceneLight): THREE.Light {
+function makeThreeLight(def: SceneLight, forwardZ: 1 | -1 = -1): THREE.Light {
   const color = new THREE.Color().setRGB(def.color[0], def.color[1], def.color[2], THREE.SRGBColorSpace)
   let light: THREE.Light
   if (def.kind === 'directional') {
     const dir = new THREE.DirectionalLight(color, def.energy)
-    dir.target.position.set(0, 0, -1)
+    dir.target.position.set(0, 0, forwardZ)
     dir.add(dir.target)
     light = dir
   } else if (def.kind === 'spot') {
     const angleRad = Math.min(Math.PI / 2 - 0.01, Math.max(0.01, ((def.spotAngle ?? 45) * Math.PI) / 180))
     const spot = new THREE.SpotLight(color, def.energy, def.range ?? 5, angleRad, 0.25, 1)
-    spot.target.position.set(0, 0, -1)
+    spot.target.position.set(0, 0, forwardZ)
     spot.add(spot.target)
     light = spot
   } else {
@@ -493,7 +493,7 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
       }
 
       if (node.light) {
-        const l = makeThreeLight(node.light)
+        const l = makeThreeLight(node.light, source.engine === 'unity' ? 1 : -1)
         sceneLights.push(l)
         group.add(l)
       }

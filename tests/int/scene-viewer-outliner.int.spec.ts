@@ -22,6 +22,12 @@ interface MockGlHandle {
 const createdCanvases: MockGlHandle[] = []
 let callOrder: string[] = []
 
+const sharedThreeState = {
+  camera: new THREE.PerspectiveCamera(45, 1, 0.1, 100),
+  gl: { domElement: typeof document !== 'undefined' ? document.createElement('canvas') : ({ dataset: {} } as unknown as HTMLCanvasElement), toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1 },
+  invalidate: vi.fn(),
+}
+
 vi.mock('@react-three/fiber', () => ({
   Canvas: ({
     onCreated,
@@ -68,10 +74,10 @@ vi.mock('@react-three/fiber', () => ({
     return React.createElement('canvas', { ref: canvasRef, 'data-testid': 'mock-r3f-canvas' })
   },
   useThree: () => ({
-    camera: new THREE.PerspectiveCamera(),
-    gl: { domElement: document.createElement('canvas') },
+    camera: sharedThreeState.camera,
+    gl: sharedThreeState.gl,
     scene: new THREE.Scene(),
-    invalidate: vi.fn(),
+    invalidate: sharedThreeState.invalidate,
   }),
   useFrame: vi.fn(),
 }))
@@ -81,6 +87,12 @@ vi.mock('@react-three/drei', () => ({
   ContactShadows: () => null,
   Environment: () => null,
   Lightformer: () => null,
+}))
+
+vi.mock('@/components/preview/Lighting', () => ({
+  Lighting: () => null,
+  RoomEnv: () => null,
+  disposeHdriCache: () => {},
 }))
 
 const mockBuiltDispose = vi.fn(() => {
@@ -100,7 +112,7 @@ vi.mock('@/components/preview/scene3d/buildScene3d', () => ({
   })),
 }))
 
-import { SceneViewer } from '@/components/preview/scene3d/SceneViewer'
+import { SceneStage, SceneViewer } from '@/components/preview/scene3d/SceneViewer'
 import { ViewportControls } from '@/components/preview/ViewportControls'
 import type { Scene3dSource } from '@/preview/types'
 import { defaultViewport } from '@/preview/viewport'
@@ -322,5 +334,79 @@ describe('ViewportControls View mode consolidation', () => {
     expect(panel.querySelector('[role="status"]')).not.toBeNull()
     const controls = panel.querySelectorAll('select, input, button')
     expect(controls[controls.length - 1]?.classList.contains('gg-vp-reset')).toBe(true)
+  })
+})
+
+describe('SceneStage FOV vs camera framing', () => {
+  it('updates camera FOV without resetting user-orbited camera pose, while resetTick still re-frames', async () => {
+    const built = {
+      scene: new THREE.Group(),
+      content: new THREE.Group(),
+      nodeObjects: [],
+      radius: 2,
+      empty: false,
+      sceneLights: [],
+      setWireframe: vi.fn(),
+      setSceneLightsEnabled: vi.fn(),
+      setNodeVisible: vi.fn(),
+      dispose: vi.fn(),
+    }
+    const basePrefs = defaultViewport()
+    await act(async () => {
+      root.render(
+        React.createElement(
+          MantineProvider,
+          null,
+          React.createElement(SceneStage, {
+            built,
+            nodeHidden: {},
+            prefs: basePrefs,
+            sceneLightsOn: false,
+            resetTick: 0,
+            onFirstFrame: vi.fn(),
+          }),
+        ),
+      )
+    })
+
+    sharedThreeState.camera.position.set(11, 22, 33)
+    await act(async () => {
+      root.render(
+        React.createElement(
+          MantineProvider,
+          null,
+          React.createElement(SceneStage, {
+            built,
+            nodeHidden: {},
+            prefs: { ...basePrefs, fov: 70 },
+            sceneLightsOn: false,
+            resetTick: 0,
+            onFirstFrame: vi.fn(),
+          }),
+        ),
+      )
+    })
+
+    expect(sharedThreeState.camera.fov).toBe(70)
+    expect(sharedThreeState.camera.position.toArray()).toEqual([11, 22, 33])
+
+    await act(async () => {
+      root.render(
+        React.createElement(
+          MantineProvider,
+          null,
+          React.createElement(SceneStage, {
+            built,
+            nodeHidden: {},
+            prefs: { ...basePrefs, fov: 70 },
+            sceneLightsOn: false,
+            resetTick: 1,
+            onFirstFrame: vi.fn(),
+          }),
+        ),
+      )
+    })
+
+    expect(sharedThreeState.camera.position.toArray()).not.toEqual([11, 22, 33])
   })
 })

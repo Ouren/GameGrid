@@ -295,9 +295,9 @@ export function parseFmodBank(bytes: Uint8Array): FmodBankMeta {
     }
 
     if (tag === 'SND ' || tag === 'SNDH') {
-      // Search bounded header window for FSB5 magic (often 4- or 16-byte aligned inside SND )
-      const scanEnd = Math.min(start + size, start + 64)
-      for (let p = start; p + 60 <= scanEnd; p += 4) {
+      // Search bounded header preamble window (up to 64 bytes into SND ) for FSB5 magic
+      const maxStart = Math.min(start + size - 60, start + 64)
+      for (let p = start; p <= maxStart; p += 4) {
         if (ASCII(bytes, p, 4) === 'FSB5') {
           fsbVersion = view.getUint32(p + 4, true)
           sampleCount = view.getUint32(p + 8, true)

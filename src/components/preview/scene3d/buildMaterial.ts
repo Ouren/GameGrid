@@ -222,6 +222,11 @@ function buildSkyMaterial(sky: SkyMaterialData, panoTex: THREE.Texture | null): 
   })
 }
 
+function disposeTexture(t: THREE.Texture): void {
+  if (t.image && typeof (t.image as ImageBitmap).close === 'function') (t.image as ImageBitmap).close()
+  t.dispose()
+}
+
 /** Builds a Three.js PBR material (StandardMaterial3D / ORMMaterial3D) from resolved textures. */
 export async function buildPbrMaterial(
   pbr: PbrMaterialData,
@@ -232,6 +237,11 @@ export async function buildPbrMaterial(
   const flipY = options?.flipY ?? true
   const ownedTextures: THREE.Texture[] = []
   const uvScaledTextures: THREE.Texture[] = []
+  const ac = new AbortController()
+  const onParentAbort = () => ac.abort()
+  if (signal.aborted) ac.abort()
+  else signal.addEventListener('abort', onParentAbort, { once: true })
+
   const track = <T extends THREE.Texture>(t: T, scaleUv = true): T => {
     ownedTextures.push(t)
     if (scaleUv) uvScaledTextures.push(t)
@@ -247,95 +257,120 @@ export async function buildPbrMaterial(
   ): Promise<THREE.Texture | null> => {
     const entry = textures[slot]
     if (!entry) return null
-    let tex: THREE.Texture | null = null
-    if (entry.url) tex = await loadImageTexture(entry.url, srgb, signal, flipY)
-    else if (entry.procedural) tex = buildProceduralTexture(entry.procedural, srgb)
-    if (!tex) return null
-    if (filter) applyFilter(tex, filter)
-    if (uvScale) tex.repeat.set(uvScale[0], uvScale[1])
-    if (uvOffset) tex.offset.set(uvOffset[0], uvOffset[1])
-    return track(tex)
+    try {
+      let tex: THREE.Texture | null = null
+      if (entry.url) tex = await loadImageTexture(entry.url, srgb, ac.signal, flipY)
+      else if (entry.procedural) tex = buildProceduralTexture(entry.procedural, srgb)
+      if (!tex) return null
+      if (ac.signal.aborted) {
+        disposeTexture(tex)
+        return null
+      }
+      if (filter) applyFilter(tex, filter)
+      if (uvScale) tex.repeat.set(uvScale[0], uvScale[1])
+      if (uvOffset) tex.offset.set(uvOffset[0], uvOffset[1])
+      return track(tex)
+    } catch (err) {
+      ac.abort()
+      throw err
+    }
   }
 
-  const [albedoTex, ormTex, metalRaw, roughRaw, normalTex, emissionTex, aoRaw, clearcoatTex] = await Promise.all([
-    loadSlot('albedo', true, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
-    loadSlot('orm', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
-    loadSlot('metallic', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
-    loadSlot('roughness', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
-    pbr.normalEnabled ? loadSlot('normal', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
-    pbr.emissionEnabled ? loadSlot('emission', true, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
-    pbr.aoEnabled ? loadSlot('ao', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
-    pbr.clearcoatEnabled ? loadSlot('clearcoat', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
-  ])
+  try {
+    const settled = await Promise.allSettled([
+      loadSlot('albedo', true, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
+      loadSlot('orm', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
+      loadSlot('metallic', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
+      loadSlot('roughness', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset),
+      pbr.normalEnabled ? loadSlot('normal', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+      pbr.emissionEnabled ? loadSlot('emission', true, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+      pbr.aoEnabled ? loadSlot('ao', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+      pbr.clearcoatEnabled ? loadSlot('clearcoat', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+    ])
 
-  const missingAlbedo = !albedoTex && Boolean(pbr.hasAlbedoTexture)
-  const mapTex = albedoTex ?? (missingAlbedo ? track(makeMissingTexture()) : null)
-  const [ar, ag, ab, aa] = pbr.albedoColor
-  const color = new THREE.Color().setRGB(ar, ag, ab, THREE.SRGBColorSpace)
-  const side = toThreeSide(pbr.cullMode)
-  const blending = toThreeBlending(pbr.blendMode)
-  const transparent = pbr.transparency === 'alpha' || pbr.transparency === 'alpha-depth-pre-pass' || pbr.blendMode !== 'mix'
-  const alphaTest = pbr.transparency === 'alpha-scissor' ? pbr.alphaScissorThreshold : 0
-  const alphaHash = pbr.transparency === 'alpha-hash'
+    const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+    if (rejected) throw rejected.reason
+    if (ac.signal.aborted) throw new DOMException('Aborted', 'AbortError')
 
-  let material: THREE.Material
-  if (pbr.shadingMode === 'unshaded') {
-    material = new THREE.MeshBasicMaterial({
-      color,
-      opacity: aa,
-      transparent,
-      alphaTest,
-      side,
-      blending,
-      ...(mapTex ? { map: mapTex } : {}),
-    })
-  } else {
-    let metalnessMap: THREE.Texture | null = ormTex
-    let roughnessMap: THREE.Texture | null = ormTex
-    let aoMap: THREE.Texture | null = pbr.aoEnabled && ormTex ? ormTex : null
+    const [albedoTex, ormTex, metalRaw, roughRaw, normalTex, emissionTex, aoRaw, clearcoatTex] = settled.map(
+      (r) => (r as PromiseFulfilledResult<THREE.Texture | null>).value,
+    )
 
-    if (!metalnessMap && metalRaw) {
-      metalnessMap = pbr.metallicTextureChannel === 2 ? metalRaw : track(extractChannelTexture(metalRaw, pbr.metallicTextureChannel) ?? metalRaw)
+    const missingAlbedo = !albedoTex && Boolean(pbr.hasAlbedoTexture)
+    const mapTex = albedoTex ?? (missingAlbedo ? track(makeMissingTexture()) : null)
+    const [ar, ag, ab, aa] = pbr.albedoColor
+    const color = new THREE.Color().setRGB(ar, ag, ab, THREE.SRGBColorSpace)
+    const side = toThreeSide(pbr.cullMode)
+    const blending = toThreeBlending(pbr.blendMode)
+    const transparent = pbr.transparency === 'alpha' || pbr.transparency === 'alpha-depth-pre-pass' || pbr.blendMode !== 'mix'
+    const alphaTest = pbr.transparency === 'alpha-scissor' ? pbr.alphaScissorThreshold : 0
+    const alphaHash = pbr.transparency === 'alpha-hash'
+
+    let material: THREE.Material
+    if (pbr.shadingMode === 'unshaded') {
+      material = new THREE.MeshBasicMaterial({
+        color,
+        opacity: aa,
+        transparent,
+        alphaTest,
+        side,
+        blending,
+        ...(mapTex ? { map: mapTex } : {}),
+      })
+    } else {
+      let metalnessMap: THREE.Texture | null = ormTex
+      let roughnessMap: THREE.Texture | null = ormTex
+      let aoMap: THREE.Texture | null = pbr.aoEnabled && ormTex ? ormTex : null
+
+      if (!metalnessMap && metalRaw) {
+        metalnessMap = pbr.metallicTextureChannel === 2 ? metalRaw : track(extractChannelTexture(metalRaw, pbr.metallicTextureChannel) ?? metalRaw)
+      }
+      if (!roughnessMap && roughRaw) {
+        roughnessMap = pbr.roughnessTextureChannel === 1 ? roughRaw : track(extractChannelTexture(roughRaw, pbr.roughnessTextureChannel) ?? roughRaw)
+      }
+      if (!aoMap && aoRaw) {
+        aoMap = pbr.aoTextureChannel === 0 ? aoRaw : track(extractChannelTexture(aoRaw, pbr.aoTextureChannel) ?? aoRaw)
+      }
+
+      const [er, eg, eb] = pbr.emissionColor
+      const emissive = pbr.emissionEnabled ? new THREE.Color().setRGB(er, eg, eb, THREE.SRGBColorSpace) : new THREE.Color(0x000000)
+
+      material = new THREE.MeshPhysicalMaterial({
+        color,
+        opacity: aa,
+        transparent,
+        alphaTest,
+        alphaHash,
+        side,
+        blending,
+        metalness: pbr.metallic,
+        roughness: pbr.roughness,
+        specularIntensity: pbr.metallicSpecular * 2,
+        ...(mapTex ? { map: mapTex } : {}),
+        ...(metalnessMap ? { metalnessMap } : {}),
+        ...(roughnessMap ? { roughnessMap } : {}),
+        ...(normalTex ? { normalMap: normalTex, normalScale: new THREE.Vector2(pbr.normalScale, pbr.normalScale) } : {}),
+        ...(pbr.emissionEnabled ? { emissive, emissiveIntensity: pbr.emissionEnergy, ...(emissionTex ? { emissiveMap: emissionTex } : {}) } : {}),
+        ...(aoMap ? { aoMap, aoMapIntensity: Math.max(0.25, 1 - pbr.aoLightAffect) } : {}),
+        ...(pbr.clearcoatEnabled
+          ? {
+              clearcoat: pbr.clearcoat,
+              clearcoatRoughness: pbr.clearcoatRoughness,
+              ...(clearcoatTex ? { clearcoatMap: clearcoatTex } : {}),
+            }
+          : {}),
+        ...(pbr.rimEnabled ? { sheen: Math.min(1, pbr.rim), sheenRoughness: 0.4, sheenColor: color.clone().lerp(new THREE.Color(1, 1, 1), 1 - pbr.rimTint) } : {}),
+      })
     }
-    if (!roughnessMap && roughRaw) {
-      roughnessMap = pbr.roughnessTextureChannel === 1 ? roughRaw : track(extractChannelTexture(roughRaw, pbr.roughnessTextureChannel) ?? roughRaw)
-    }
-    if (!aoMap && aoRaw) {
-      aoMap = pbr.aoTextureChannel === 0 ? aoRaw : track(extractChannelTexture(aoRaw, pbr.aoTextureChannel) ?? aoRaw)
-    }
 
-    const [er, eg, eb] = pbr.emissionColor
-    const emissive = pbr.emissionEnabled ? new THREE.Color().setRGB(er, eg, eb, THREE.SRGBColorSpace) : new THREE.Color(0x000000)
-
-    material = new THREE.MeshPhysicalMaterial({
-      color,
-      opacity: aa,
-      transparent,
-      alphaTest,
-      alphaHash,
-      side,
-      blending,
-      metalness: pbr.metallic,
-      roughness: pbr.roughness,
-      specularIntensity: pbr.metallicSpecular * 2,
-      ...(mapTex ? { map: mapTex } : {}),
-      ...(metalnessMap ? { metalnessMap } : {}),
-      ...(roughnessMap ? { roughnessMap } : {}),
-      ...(normalTex ? { normalMap: normalTex, normalScale: new THREE.Vector2(pbr.normalScale, pbr.normalScale) } : {}),
-      ...(pbr.emissionEnabled ? { emissive, emissiveIntensity: pbr.emissionEnergy, ...(emissionTex ? { emissiveMap: emissionTex } : {}) } : {}),
-      ...(aoMap ? { aoMap, aoMapIntensity: Math.max(0.25, 1 - pbr.aoLightAffect) } : {}),
-      ...(pbr.clearcoatEnabled
-        ? {
-            clearcoat: pbr.clearcoat,
-            clearcoatRoughness: pbr.clearcoatRoughness,
-            ...(clearcoatTex ? { clearcoatMap: clearcoatTex } : {}),
-          }
-        : {}),
-      ...(pbr.rimEnabled ? { sheen: Math.min(1, pbr.rim), sheenRoughness: 0.4, sheenColor: color.clone().lerp(new THREE.Color(1, 1, 1), 1 - pbr.rimTint) } : {}),
-    })
+    return { material, ownedTextures, uvScaledTextures }
+  } catch (err) {
+    ac.abort()
+    for (const t of ownedTextures) disposeTexture(t)
+    throw err
+  } finally {
+    signal.removeEventListener('abort', onParentAbort)
   }
-
-  return { material, ownedTextures, uvScaledTextures }
 }
 
 export async function buildMaterialScene(
@@ -399,10 +434,7 @@ export async function buildMaterialScene(
       dispose: () => {
         geo.dispose()
         threeMat.dispose()
-        for (const t of ownedTextures) {
-          if (t.image && typeof (t.image as ImageBitmap).close === 'function') (t.image as ImageBitmap).close()
-          t.dispose()
-        }
+        for (const t of ownedTextures) disposeTexture(t)
       },
     }
   }
@@ -432,7 +464,7 @@ export async function buildMaterialScene(
       dispose: () => {
         geo.dispose()
         threeMat.dispose()
-        for (const t of ownedTextures) t.dispose()
+        for (const t of ownedTextures) disposeTexture(t)
       },
     }
   }
@@ -473,10 +505,7 @@ export async function buildMaterialScene(
     dispose: () => {
       currentGeo.dispose()
       threeMat.dispose()
-      for (const t of ownedTextures) {
-        if (t.image && typeof (t.image as ImageBitmap).close === 'function') (t.image as ImageBitmap).close()
-        t.dispose()
-      }
+      for (const t of ownedTextures) disposeTexture(t)
     },
   }
 }
