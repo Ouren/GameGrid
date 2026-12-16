@@ -117,6 +117,7 @@ const makeInspectorPayload = (overrides: Partial<FileInspectorData> = {}): FileI
   thumbnailUrl: '/files/10/thumbnail',
   subtype: null,
   kindHint: null,
+  engineHint: null,
   tags: [{ name: 'character', source: 'derived', overridden: false }],
   hiddenTags: ['auto-noise'],
   latestVersion: {
@@ -139,10 +140,8 @@ const makeInspectorPayload = (overrides: Partial<FileInspectorData> = {}): FileI
     naniteExempt: false,
     violations: [],
   },
-  godotFacts: null,
+  facts: [],
   gamemakerView: null,
-  unrealFacts: null,
-  quakeFacts: null,
   ...overrides,
 })
 
@@ -481,8 +480,10 @@ describe('GET /files/[id]/inspector (DB-only route)', () => {
     })
     expect(godotRes.status).toBe(200)
     const godotBody = (await godotRes.json()) as FileInspectorData
-    expect(godotBody.godotFacts?.title).toBe('Godot scene')
-    expect(godotBody.godotFacts?.rows.some((r) => r.label === 'Root node type' && r.value === 'Node3D')).toBe(true)
+    const godotCard = godotBody.facts.find((f) => f.testId === 'godot-facts')
+    expect(godotCard?.title).toBe('Godot scene')
+    expect(godotCard?.rows.some((r) => r.label === 'Root node type' && r.value === 'Node3D')).toBe(true)
+    expect(godotBody.engineHint).toBe('godot')
 
     expect(mocks.getFilePagePreview).not.toHaveBeenCalled()
     expect(mocks.getFilePageWithLinks).not.toHaveBeenCalled()
@@ -517,10 +518,9 @@ describe('GET /files/[id]/inspector (DB-only route)', () => {
     expect(body.isCode).toBe(true)
     expect(body.thumbnailUrl).toBeNull()
     expect(body.budgetEval).toBeNull()
-    expect(body.godotFacts).toBeNull()
+    expect(body.facts).toEqual([])
     expect(body.gamemakerView).toBeNull()
-    expect(body.unrealFacts).toBeNull()
-    expect(body.quakeFacts).toBeNull()
+    expect(body.engineHint).toBeNull()
     expect(mocks.getFilePagePreview).not.toHaveBeenCalled()
     expect(mocks.getFilePageWithLinks).not.toHaveBeenCalled()
   })

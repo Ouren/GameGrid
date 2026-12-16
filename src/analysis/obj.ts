@@ -5,8 +5,7 @@
 
 import { scanMtl, scanObj } from '@/engine/mesh'
 
-import './3dKinds'
-import { resolveRelativeTargetPath } from './3dKinds'
+import { resolveRelativeTargetPath } from './relativePath'
 import type { AnalysisResult, Analyzer, ReferenceOut } from './types'
 
 export const MESH_MAX_BYTES = 512 * 1024 * 1024

@@ -4,8 +4,6 @@
  */
 import type { Payload } from 'payload'
 
-import '@/analysis/unityKinds'
-import '@/components/app/godotReferenceKinds'
 import { fileKind, type FileKind } from '@/lib/fileKind'
 import { incomingForMany, outgoingForMany, referenceKindLabels, SIDECAR_KINDS, type GraphEdge } from '@/model/references'
 import { chunked } from '@/model/tx'
@@ -138,7 +136,7 @@ export async function loadDependencyGraph(
       from,
       to,
       kind: edge.kind,
-      kindLabel: referenceKindLabels(edge.kind).uses,
+      kindLabel: referenceKindLabels(edge.kind, edge.analyzer).uses,
       via: edge.via ?? '',
       ambiguous: edge.ambiguous,
     })

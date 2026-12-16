@@ -13,7 +13,6 @@ import {
   deleteForAnalyzer,
   deleteForFile,
   referenceKindLabels,
-  registerReferenceKind,
   relinkUnresolved,
   replaceKeys,
   replaceReferences,
@@ -130,10 +129,11 @@ describe('validation', () => {
     }
   })
 
-  it('labels: a registered kind uses its wording, an unknown one is capitalised', () => {
+  it('labels: resolves by (analyzer, kind) cleanly and capitalises unknown kinds safely', () => {
     expect(referenceKindLabels('sub-resource')).toEqual({ uses: 'Sub resource', usedBy: 'Sub resource' })
-    registerReferenceKind('scene-instance', { uses: 'Instances', usedBy: 'Instanced by' })
-    expect(referenceKindLabels('scene-instance')).toEqual({ uses: 'Instances', usedBy: 'Instanced by' })
+    expect(referenceKindLabels('script', 'godot')).toEqual({ uses: 'Scripts', usedBy: 'Used as a script by' })
+    expect(referenceKindLabels('script', 'unity')).toEqual({ uses: 'Scripts (by GUID)', usedBy: 'Attached to' })
+    expect(referenceKindLabels('wad', 'quake-map')).toEqual({ uses: 'WAD files', usedBy: 'Used by maps' })
     expect(referenceKindLabels('constructor')).toEqual({ uses: 'Constructor', usedBy: 'Constructor' }) // not the object's own property
   })
 })

@@ -12,7 +12,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 vi.mock('next/link', () => ({ default: (p: React.ComponentProps<'a'>) => React.createElement('a', p) }))
 vi.mock('@/components/app/tagActions', () => ({ addTag: async () => {}, hideTag: async () => {}, resetTag: async () => {} }))
 
-import { QuakeFactsCard } from '@/components/app/QuakeFactsCard'
+import { FactsCard } from '@/components/app/FactsCard'
 import { UsedByPanel, UsesPanel } from '@/components/app/ReferencePanels'
 import { TagEditor } from '@/components/app/TagEditor'
 
@@ -66,11 +66,11 @@ describe('the Uses and Used by tables', () => {
   })
 })
 
-describe('QuakeFactsCard', () => {
+describe('FactsCard for Quake facts', () => {
   it('renders an h3 heading while keeping its testid and accessible table names', async () => {
     await mount(
-      React.createElement(QuakeFactsCard, {
-        facts: { title: 'Quake map', rows: [{ label: 'Format', value: 'Valve 220' }], notes: [], warnings: [] },
+      React.createElement(FactsCard, {
+        facts: { testId: 'quake-facts', title: 'Quake map', rows: [{ label: 'Format', value: 'Valve 220' }], notes: [], warnings: [], warningsHeading: 'Warnings' },
       }),
     )
     const mapCard = document.querySelector('[data-testid="quake-facts"]')!
@@ -81,8 +81,8 @@ describe('QuakeFactsCard', () => {
     host.remove()
 
     await mount(
-      React.createElement(QuakeFactsCard, {
-        facts: { title: 'Quake texture file (WAD)', rows: [{ label: 'Type', value: 'WAD2' }], notes: [], warnings: [] },
+      React.createElement(FactsCard, {
+        facts: { testId: 'quake-facts', title: 'Quake texture file (WAD)', rows: [{ label: 'Type', value: 'WAD2' }], notes: [], warnings: [], warningsHeading: 'Warnings' },
       }),
     )
     const wadCard = document.querySelector('[data-testid="quake-facts"]')!

@@ -4,7 +4,6 @@
  * the index nothing. Links are resolved by the reference store and shown by the Uses panel; any
  * named reference whose path cannot be resolved is shown here as plain text rather than lost.
  */
-import '../analysis/gamemakerKinds' // the wording of GameMaker's reference kinds, for the Uses and Used by panels
 import {
   gmBboxModeText,
   gmCurveFunctionText,

@@ -5,29 +5,23 @@ import { useMediaQuery } from '@mantine/hooks'
 import Link from 'next/link'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
+import type { EnginePathHint } from '@/lib/enginePaths'
 import type { FileKind } from '@/lib/fileKind'
 import type { BudgetEvaluation } from '@/model/budgets'
 import type { FileSpecs } from '@/model/fileSpecs'
 import type { GmView } from '@/model/gamemakerView'
 
 import { BudgetStrip } from './BudgetStrip'
+import { FactsCard, type FactsBlock } from './FactsCard'
 import { formatSize } from './format'
 import { GameMakerCard } from './GameMakerCard'
-import { GodotFactsCard } from './GodotFactsCard'
-import type { GodotFacts } from './godotFactsView'
 import { OpenReveal } from './OpenReveal'
-import { QuakeFactsCard } from './QuakeFactsCard'
-import type { QuakeFacts } from './quakeFactsView'
 import { REVIEW_ORDER, REVIEW_UI, ReviewBadge, type ReviewStatusUi } from './ReviewBadge'
 import { changeReview } from './reviewActions'
 import { useFocusFile } from './runtimeActivity'
 import { SpecCard } from './SpecCard'
 import { TagEditor, type EditableTag } from './TagEditor'
 import { TypeIcon } from './TypeIcon'
-import { UnityFactsCard } from './UnityFactsCard'
-import type { UnityFacts } from './unityFactsView'
-import { UnrealFactsCard } from './UnrealFactsCard'
-import type { UnrealFacts } from './unrealFactsView'
 
 /** Delay after selection settles before fetching /files/:id/inspector. */
 export const INSPECTOR_DEBOUNCE_MS = 180
@@ -59,16 +53,14 @@ export interface FileInspectorData {
   thumbnailUrl: string | null
   subtype: string | null
   kindHint: FileKind | null
+  engineHint: EnginePathHint | null
   tags: EditableTag[]
   hiddenTags: string[]
   latestVersion: FileInspectorVersion | null
   specs: FileSpecs
   budgetEval: BudgetEvaluation | null
-  godotFacts: GodotFacts | null
+  facts: FactsBlock[]
   gamemakerView: GmView | null
-  unrealFacts: UnrealFacts | null
-  unityFacts?: UnityFacts | null
-  quakeFacts: QuakeFacts | null
 }
 
 export interface FileInspectorRowHint {
@@ -508,17 +500,7 @@ export function FileBrowserInspector({
                   isCode={data.isCode}
                   ext={data.ext}
                   relPath={data.relPath}
-                  engineHint={
-                    data.godotFacts
-                      ? 'godot'
-                      : data.unityFacts
-                        ? 'unity'
-                        : data.unrealFacts
-                          ? 'unreal'
-                          : data.gamemakerView
-                            ? 'gamemaker'
-                            : null
-                  }
+                  engineHint={data.engineHint}
                 />
 
                 {version && effectiveReviewStatus ? (
@@ -575,30 +557,12 @@ export function FileBrowserInspector({
 
                 <SpecCard specs={data.specs} subtype={data.subtype} />
 
-                {data.quakeFacts ? (
-                  <>
+                {data.facts.map((factBlock, idx) => (
+                  <React.Fragment key={`${factBlock.testId}-${factBlock.title}-${idx}`}>
                     <Divider />
-                    <QuakeFactsCard facts={data.quakeFacts} />
-                  </>
-                ) : null}
-                {data.godotFacts ? (
-                  <>
-                    <Divider />
-                    <GodotFactsCard facts={data.godotFacts} />
-                  </>
-                ) : null}
-                {data.unrealFacts ? (
-                  <>
-                    <Divider />
-                    <UnrealFactsCard facts={data.unrealFacts} />
-                  </>
-                ) : null}
-                {data.unityFacts ? (
-                  <>
-                    <Divider />
-                    <UnityFactsCard facts={data.unityFacts} />
-                  </>
-                ) : null}
+                    <FactsCard facts={factBlock} />
+                  </React.Fragment>
+                ))}
                 {data.gamemakerView ? (
                   <>
                     <Divider />

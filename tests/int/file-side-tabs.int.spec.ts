@@ -14,13 +14,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 vi.mock('next/link', () => ({ default: (p: React.ComponentProps<'a'>) => React.createElement('a', p) }))
 vi.mock('@/components/app/tagActions', () => ({ addTag: async () => {}, hideTag: async () => {}, resetTag: async () => {} }))
 
+import { FactsCard } from '@/components/app/FactsCard'
 import { FileTabsRight } from '@/components/app/FileTabsRight'
-import { GodotFactsCard } from '@/components/app/GodotFactsCard'
 import { StaleBadge } from '@/components/app/LinkedFiles'
-import { QuakeFactsCard } from '@/components/app/QuakeFactsCard'
 import { NOTHING_REFERS, UsedByPanel, UsesPanel } from '@/components/app/ReferencePanels'
 import { TagEditor } from '@/components/app/TagEditor'
-import { UnrealFactsCard } from '@/components/app/UnrealFactsCard'
 
 let host: HTMLDivElement
 let root: Root
@@ -71,15 +69,15 @@ describe('FileTabsRight', () => {
           React.createElement(
             'section',
             { 'data-testid': 'godot-import-card' },
-            React.createElement(GodotFactsCard, {
-              facts: { title: 'Godot import record', rows: [{ label: 'Importer', value: 'texture' }], nodeTypes: [], warnings: [] },
+            React.createElement(FactsCard, {
+              facts: { testId: 'godot-facts', title: 'Godot import record', rows: [{ label: 'Importer', value: 'texture' }], warnings: [] },
             }),
           ),
-          React.createElement(UnrealFactsCard, {
-            facts: { title: 'Unreal asset', rows: [{ label: 'Class', value: 'StaticMesh' }], items: [], warnings: [] },
+          React.createElement(FactsCard, {
+            facts: { testId: 'unreal-facts', title: 'Unreal asset', rows: [{ label: 'Class', value: 'StaticMesh' }], warnings: [] },
           }),
-          React.createElement(QuakeFactsCard, {
-            facts: { title: 'Quake map', rows: [{ label: 'Format', value: 'Valve 220' }], notes: [], warnings: [] },
+          React.createElement(FactsCard, {
+            facts: { testId: 'quake-facts', title: 'Quake map', rows: [{ label: 'Format', value: 'Valve 220' }], notes: [], warnings: [], warningsHeading: 'Warnings' },
           }),
           React.createElement('div', { 'data-testid': 'metadata-block' }, 'stored metadata'),
         ),

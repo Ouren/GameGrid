@@ -151,30 +151,9 @@ export const validateReferences = (list: unknown): Validated<ReferenceOut> =>
 export const validateKeys = (list: unknown): Validated<KeyOut> =>
   validateList(list, validateKey, (k) => JSON.stringify([k.key, k.ownerPath ?? null]), REFERENCE_LIMITS.keysPerFile)
 
-// ------------------------------------------------------------------ labels
+import { referenceKindLabels, type KindLabels } from './referenceKinds'
 
-export interface KindLabels {
-  /** Heading on the referring file's page. */
-  uses: string
-  /** Heading on the target's page. */
-  usedBy: string
-}
-
-/** kind -> wording. Engines add theirs with `registerReferenceKind`; the panel needs no change. */
-export const REFERENCE_KIND_LABELS: Record<string, KindLabels> = {}
-
-export function registerReferenceKind(kind: string, labels: KindLabels): void {
-  REFERENCE_KIND_LABELS[kind] = labels
-}
-
-/** The labels of a kind; an unregistered kind gets its name capitalised ("sub-resource" -> "Sub resource") for both. */
-export function referenceKindLabels(kind: string): KindLabels {
-  const known = Object.prototype.hasOwnProperty.call(REFERENCE_KIND_LABELS, kind) ? REFERENCE_KIND_LABELS[kind] : undefined
-  if (known) return known
-  const words = kind.replace(/-+/g, ' ').trim()
-  const label = words ? words[0]!.toUpperCase() + words.slice(1) : 'Reference'
-  return { uses: label, usedBy: label }
-}
+export { referenceKindLabels, type KindLabels }
 
 // ------------------------------------------------------------------ small helpers
 
@@ -822,6 +801,7 @@ const fileRef = (f: FileInfo): FileRef => ({ id: f.id, name: f.name, relPath: f.
 
 export interface UsedByRow {
   id: string
+  analyzer?: string
   kind: string
   via: ReferenceVia | null
   ambiguous: boolean
@@ -855,7 +835,7 @@ export async function usedBy(
   if (opts.kinds?.length) conds.push({ kind: { in: [...opts.kinds] } })
   if (opts.excludeKinds?.length) conds.push({ kind: { not_in: [...opts.excludeKinds] } })
 
-  const scan = async (from: number, visit: (row: { id: number; kind: string; via: ReferenceVia | null; ambiguous: boolean; src: FileInfo }) => boolean): Promise<boolean> => {
+  const scan = async (from: number, visit: (row: { id: number; analyzer?: string; kind: string; via: ReferenceVia | null; ambiguous: boolean; src: FileInfo }) => boolean): Promise<boolean> => {
     // Returns true when the scan stopped because rows remain (the cap, or the visitor said stop).
     let cursor = from
     let scanned = 0 // rows of present sources: rows of missing sources do not use up the cap
@@ -866,7 +846,7 @@ export async function usedBy(
         await payload.find({
           collection: 'file-references',
           where: { and: [...conds, { id: { greater_than: cursor } }] },
-          select: { sourceFileId: true, kind: true, via: true, ambiguous: true },
+          select: { sourceFileId: true, analyzer: true, kind: true, via: true, ambiguous: true },
           sort: 'id',
           limit: take,
           pagination: false,
@@ -882,7 +862,8 @@ export async function usedBy(
         read++
         if (!src || src.status !== 'present') continue
         scanned++
-        if (visit({ id: Number(p.id), kind: p.kind, via: (p.via as ReferenceVia | null) ?? null, ambiguous: Boolean(p.ambiguous), src })) return true
+        const analyzer = typeof p.analyzer === 'string' && p.analyzer ? p.analyzer : undefined
+        if (visit({ id: Number(p.id), ...(analyzer ? { analyzer } : {}), kind: p.kind, via: (p.via as ReferenceVia | null) ?? null, ambiguous: Boolean(p.ambiguous), src })) return true
       }
       if (page.length < take) return false
     }
@@ -896,7 +877,14 @@ export async function usedBy(
   const byKind: Record<string, number> = Object.create(null)
   const rows: UsedByRow[] = []
   let more = false
-  const toRow = (r: { id: number; kind: string; via: ReferenceVia | null; ambiguous: boolean; src: FileInfo }): UsedByRow => ({ id: String(r.id), kind: r.kind, via: r.via, ambiguous: r.ambiguous, source: fileRef(r.src) })
+  const toRow = (r: { id: number; analyzer?: string; kind: string; via: ReferenceVia | null; ambiguous: boolean; src: FileInfo }): UsedByRow => ({
+    id: String(r.id),
+    ...(r.analyzer ? { analyzer: r.analyzer } : {}),
+    kind: r.kind,
+    via: r.via,
+    ambiguous: r.ambiguous,
+    source: fileRef(r.src),
+  })
 
   const capped = await scan(0, (r) => {
     total++
@@ -923,6 +911,7 @@ export async function usedBy(
 
 export interface UsesRow {
   id: string
+  analyzer?: string
   kind: string
   state: UseState
   via: ReferenceVia | null
@@ -951,7 +940,17 @@ export async function usesOf(payload: Payload, sourceFileId: string, opts: { lim
   return docs.map((d): UsesRow => {
     const via = (d.via as ReferenceVia | null) ?? null
     const t = d.targetFileId ? targets.get(d.targetFileId) : undefined
-    const base = { id: String(d.id), kind: d.kind, via, ambiguous: Boolean(d.ambiguous), target: t ? fileRef(t) : null, targetPath: d.targetPath ?? null, targetKey: d.targetKey ? unscopedKey(d.targetKey) : null }
+    const analyzer = typeof d.analyzer === 'string' && d.analyzer ? d.analyzer : undefined
+    const base = {
+      id: String(d.id),
+      ...(analyzer ? { analyzer } : {}),
+      kind: d.kind,
+      via,
+      ambiguous: Boolean(d.ambiguous),
+      target: t ? fileRef(t) : null,
+      targetPath: d.targetPath ?? null,
+      targetKey: d.targetKey ? unscopedKey(d.targetKey) : null,
+    }
     let state: UseState
     if (!d.targetFileId) state = 'missing'
     else if (!t) state = 'unknown-target'
@@ -969,6 +968,7 @@ export async function usesOf(payload: Payload, sourceFileId: string, opts: { lim
 
 export interface GraphEdge {
   id: string
+  analyzer?: string
   sourceFileId: string
   targetFileId: string | null
   targetPath: string | null
@@ -997,8 +997,10 @@ export interface ReferenceGraph {
 }
 
 function toGraphEdge(d: Record<string, unknown>): GraphEdge {
+  const analyzer = typeof d.analyzer === 'string' && d.analyzer ? d.analyzer : undefined
   return {
     id: String(d.id ?? ''),
+    ...(analyzer ? { analyzer } : {}),
     sourceFileId: String(d.sourceFileId ?? ''),
     targetFileId: typeof d.targetFileId === 'string' || typeof d.targetFileId === 'number' ? String(d.targetFileId) : null,
     targetPath: typeof d.targetPath === 'string' ? d.targetPath : null,
@@ -1023,7 +1025,7 @@ export async function outgoingForMany(
     const res = await payload.find({
       collection: 'file-references',
       where: conds.length === 1 ? conds[0] : { and: conds },
-      select: { sourceFileId: true, targetFileId: true, targetPath: true, kind: true, via: true, ambiguous: true },
+      select: { analyzer: true, sourceFileId: true, targetFileId: true, targetPath: true, kind: true, via: true, ambiguous: true },
       sort: ['analyzer', 'ordinal', 'id'],
       limit: 0,
       pagination: false,
@@ -1056,7 +1058,7 @@ export async function incomingForMany(
     const res = await payload.find({
       collection: 'file-references',
       where: conds.length === 1 ? conds[0] : { and: conds },
-      select: { sourceFileId: true, targetFileId: true, targetPath: true, kind: true, via: true, ambiguous: true },
+      select: { analyzer: true, sourceFileId: true, targetFileId: true, targetPath: true, kind: true, via: true, ambiguous: true },
       sort: ['analyzer', 'ordinal', 'id'],
       limit: 0,
       pagination: false,

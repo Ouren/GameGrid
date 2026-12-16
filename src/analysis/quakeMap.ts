@@ -14,10 +14,8 @@ import { textureSurface } from '@/engine/quake/surface'
 import { offloadQuakeMap, QuakeMemoryError, type QuakeMapOutcome, type QuakeOffloadOptions } from '@/jobs/offload'
 import { WorkerTimeoutError } from '@/jobs/workerPool'
 import { isCodeFile } from '@/lib/codeFiles'
-import { registerReferenceKind } from '@/model/references'
 import type { FileAccess } from '@/storage/fileAccess'
 
-import './3dKinds'
 import { extOf, notApplicable, readHeadToJudge, withoutPaths } from './quakeRead'
 import { encodeQuakeThumbnail } from './quakeThumbnail'
 import type { AnalysisResult, Analyzer, FileDoc, ReferenceOut } from './types'
@@ -25,8 +23,6 @@ import type { AnalysisResult, Analyzer, FileDoc, ReferenceOut } from './types'
 const SUFFIX = '.map'
 /** 2: the thumbnail. 3: a path behind an unseen character is hidden too. 4: `wad` and `texture` references to the files found beside the map. */
 const VERSION = 4
-
-registerReferenceKind('wad', { uses: 'WAD files', usedBy: 'Used by maps' })
 
 // ------------------------------------------------------------------ references
 // Only the file index is asked (never a byte of a WAD or texture), by the places the map preview looks in

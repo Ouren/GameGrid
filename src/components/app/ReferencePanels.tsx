@@ -61,7 +61,7 @@ export function UsesPanel({ rows }: { rows: UsesRow[] }) {
           </TableTr>
         </TableThead>
         {[...groups].map(([kind, list]) => {
-          const label = referenceKindLabels(kind).uses
+          const label = referenceKindLabels(kind, list[0]?.analyzer).uses
           return (
             <TableTbody key={kind} data-testid="uses-group" data-kind={kind}>
               <TableTr>
@@ -123,8 +123,10 @@ export function UsedByPanel({ fileId, used }: { fileId: number; used: UsedBy }) 
   const atLeast = used.totalIsLowerBound ? 'at least ' : ''
   const groups = new Map<string, UsedByRow[]>()
   for (const r of shown) groups.set(r.kind, [...(groups.get(r.kind) ?? []), r])
+  const analyzerByKind = new Map<string, string>()
+  for (const r of shown) if (r.analyzer && !analyzerByKind.has(r.kind)) analyzerByKind.set(r.kind, r.analyzer)
   const labels: Record<string, string> = {}
-  for (const kind of Object.keys(used.byKind)) labels[kind] = referenceKindLabels(kind).usedBy
+  for (const kind of Object.keys(used.byKind)) labels[kind] = referenceKindLabels(kind, analyzerByKind.get(kind)).usedBy
   return (
     <section aria-labelledby="usedby-h" data-testid="used-by-panel">
       <Title order={2} size="h3" id="usedby-h" mb="xs">
@@ -149,7 +151,7 @@ export function UsedByPanel({ fileId, used }: { fileId: number; used: UsedBy }) 
               <TableTbody key={kind} data-testid="used-by-group" data-kind={kind}>
                 <TableTr>
                   <TableTh colSpan={2} scope="colgroup">
-                    {referenceKindLabels(kind).usedBy} ({atLeast}
+                    {referenceKindLabels(kind, analyzerByKind.get(kind)).usedBy} ({atLeast}
                     {used.byKind[kind] ?? list.length})
                   </TableTh>
                 </TableTr>

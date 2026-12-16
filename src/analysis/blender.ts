@@ -2,9 +2,8 @@ import zlib from 'node:zlib'
 
 import { isBlenderMagic, MAX_BLEND_BYTES, parseBlenderBuffer } from '@/engine/blender/parse'
 
-import { resolveRelativeTargetPath } from './3dKinds'
-import './blenderKinds'
 import { notApplicable } from './quakeRead'
+import { resolveRelativeTargetPath } from './relativePath'
 import type { Analyzer, FileDoc, ReferenceOut } from './types'
 
 const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()

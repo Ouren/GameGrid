@@ -13,7 +13,6 @@ import { windowsNameIssues } from '@/storage/paths'
 
 import type { FileAccess } from '@/storage/fileAccess'
 
-import './gamemakerKinds'
 import { notApplicable } from './quakeRead'
 import { readRange } from './readRange'
 import type { Analyzer, FileDoc } from './types'

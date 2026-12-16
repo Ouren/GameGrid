@@ -1,9 +1,8 @@
 import { MAX_USD_BYTES, parseUsdBuffer } from '@/engine/usd/parse'
 
-import { resolveRelativeTargetPath } from './3dKinds'
 import { notApplicable } from './quakeRead'
+import { resolveRelativeTargetPath } from './relativePath'
 import type { Analyzer, FileDoc, ReferenceOut } from './types'
-import './usdKinds'
 
 const USD_EXTS = ['usd', 'usda', 'usdc', 'usdz'] as const
 const USD_EXT_SET = new Set<string>(USD_EXTS)

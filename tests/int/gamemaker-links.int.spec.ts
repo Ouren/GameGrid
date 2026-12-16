@@ -2,7 +2,7 @@
 import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { GAMEMAKER_KINDS } from '@/analysis/gamemakerKinds'
+import { GAMEMAKER_KINDS } from '@/model/referenceKinds'
 import { referenceKindLabels, replaceReferences, resolveReferencesOf, usesOf } from '@/model/references'
 import { identityKey } from '@/storage/paths'
 

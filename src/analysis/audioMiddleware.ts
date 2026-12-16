@@ -1,8 +1,7 @@
 import { MAX_AUDIO_MW_BYTES, parseAudioMiddlewareBuffer } from '@/engine/audioMiddleware/parse'
 
-import { resolveRelativeTargetPath } from './3dKinds'
-import './audioMiddlewareKinds'
 import { notApplicable } from './quakeRead'
+import { resolveRelativeTargetPath } from './relativePath'
 import type { Analyzer, FileDoc, ReferenceOut } from './types'
 
 const MW_EXTS = ['wwu', 'bnk', 'fspro', 'bank'] as const

@@ -4,7 +4,6 @@ import { isUnityYamlText, parseUnityYaml, UNITY_YAML_EXTS, UNITY_YAML_MAX_BYTES,
 import { notApplicable } from './quakeRead'
 import { readRange } from './readRange'
 import type { Analyzer, FileDoc, ReferenceOut } from './types'
-import './unityKinds'
 import { unityProjectRoot } from './unityProject'
 
 const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()

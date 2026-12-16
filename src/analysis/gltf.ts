@@ -9,9 +9,8 @@
 
 import { glbImportClipNames, MAX_IMPORT_BYTES } from '@/engine/godot/glbImport'
 
-import './3dKinds'
-import { resolveRelativeTargetPath } from './3dKinds'
 import { rigIndex } from './gltfRig'
+import { resolveRelativeTargetPath } from './relativePath'
 import type { ReferenceOut } from './types'
 
 // Structural stand-ins for the contract's FileDoc / FileAccess / Analyzer (src/analysis/types.ts and

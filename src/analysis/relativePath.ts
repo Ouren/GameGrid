@@ -1,18 +1,4 @@
-/**
- * Shared 3D mesh/material/texture reference kinds and source-relative path normalization
- * (docs/architecture/references.md). Registered on import by 3D analyzers (`mtl`, `obj`, `dae`,
- * `gltf`, `fbx`) and file detail views.
- */
-import { cleanPath, registerReferenceKind } from '../model/references'
-
-export const MESH_3D_KINDS = {
-  'material-lib': { uses: 'Material libraries', usedBy: 'Used by models' },
-  buffer: { uses: 'Buffers', usedBy: 'Used by models' },
-  texture: { uses: 'Textures', usedBy: 'Used as texture by' },
-  material: { uses: 'Materials', usedBy: 'Used as material by' },
-} as const
-
-for (const [kind, labels] of Object.entries(MESH_3D_KINDS)) registerReferenceKind(kind, labels)
+import { cleanPath } from '../model/references'
 
 const SCHEME_OR_DRIVE = /^[a-z][a-z0-9+.-]*:/i
 

@@ -2,9 +2,8 @@
 // references into the reference store via FileAccess (no fs, read-only).
 import { scanMtl } from '@/engine/mesh'
 
-import './3dKinds'
-import { resolveRelativeTargetPath } from './3dKinds'
 import { FALLBACK_DIRS, MTL_MAX_BYTES } from './obj'
+import { resolveRelativeTargetPath } from './relativePath'
 import type { AnalysisResult, Analyzer, ReferenceOut } from './types'
 
 const SCHEME = /^[a-z][a-z0-9+.-]+:/i

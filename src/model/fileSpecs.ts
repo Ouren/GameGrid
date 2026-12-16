@@ -143,6 +143,22 @@ export function deriveEngineSubtype(metaByAnalyzer: ReadonlyMap<string, Record<s
   }
   const unityProj = metaByAnalyzer.get('unity-project')
   if (unityProj) return { subtypeLabel: 'Unity project', kindHint: 'engine' }
+  const blender = metaByAnalyzer.get('blender')
+  if (blender) {
+    const ver = str(blender.version)
+    return { subtypeLabel: ver ? `Blender ${ver}` : 'Blender scene', kindHint: 'model3d' }
+  }
+  const usd = metaByAnalyzer.get('usd')
+  if (usd) {
+    const fmt = str(usd.format)?.toUpperCase()
+    return { subtypeLabel: fmt ? `OpenUSD (${fmt})` : 'OpenUSD', kindHint: 'model3d' }
+  }
+  const audioMw = metaByAnalyzer.get('audio-middleware')
+  if (audioMw) {
+    const mw = audioMw.middleware === 'fmod' ? 'FMOD' : 'Wwise'
+    const k = str(audioMw.kind)?.replace(/-/g, ' ')
+    return { subtypeLabel: k ? `${mw} ${k}` : mw, kindHint: 'engine' }
+  }
   return {}
 }
 

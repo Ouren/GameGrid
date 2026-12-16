@@ -3,7 +3,6 @@ import { parseUnityMeta, UNITY_META_MAX_BYTES } from '@/engine/unity/meta'
 
 import { notApplicable } from './quakeRead'
 import type { Analyzer, FileDoc } from './types'
-import './unityKinds'
 import { unityProjectRoot } from './unityProject'
 
 const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()

@@ -13,12 +13,13 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { analyzePending, defaultAnalyzers } from '@/analysis'
-import { GODOT_REFERENCE_KINDS } from '@/components/app/godotReferenceKinds'
+import { FactsCard } from '@/components/app/FactsCard'
+import { formatFactsBlock } from '@/components/app/factsRegistry'
 import { godotFacts } from '@/components/app/godotFactsView'
-import { GodotFactsCard } from '@/components/app/GodotFactsCard'
 import { NOTHING_REFERS, UsedByPanel, UsesPanel } from '@/components/app/ReferencePanels'
 import { createIndexer } from '@/indexer'
 import { toStorageSource } from '@/model'
+import { GODOT_REFERENCE_KINDS } from '@/model/referenceKinds'
 import { referenceKindLabels, relinkUnresolved, type UsedBy, type UsesRow } from '@/model/references'
 import { handleUsedBy } from '@/preview/usedBy'
 import { createCacheStore, createFileAccess, localAdapter } from '@/storage'
@@ -134,8 +135,8 @@ describe('godotFacts', () => {
     expect(godotFacts('godot-sidecar', { kind: 'import', importer: 7 })).toBeNull()
   })
   it('renders markup as text', () => {
-    const f = godotFacts('godot', { kind: 'scene', nodeCount: 1, rootType: '<img src=x onerror=alert(1)>' })!
-    const out = html(React.createElement(GodotFactsCard, { facts: f }))
+    const f = formatFactsBlock('godot', { kind: 'scene', nodeCount: 1, rootType: '<img src=x onerror=alert(1)>' })!
+    const out = html(React.createElement(FactsCard, { facts: f }))
     expect(out).not.toContain('<img')
     expect(out).toContain('&lt;img')
     expect(out).toContain('data-testid="godot-facts"')
@@ -143,14 +144,14 @@ describe('godotFacts', () => {
 })
 
 describe('kind wording', () => {
-  it('registers the Godot kinds', () => {
-    for (const [kind, labels] of Object.entries(GODOT_REFERENCE_KINDS)) expect(referenceKindLabels(kind)).toEqual(labels)
-    expect(referenceKindLabels('inherits')).toEqual({ uses: 'Inherits from', usedBy: 'Inherited by' })
-    expect(referenceKindLabels('instances').usedBy).toBe('Instanced by')
-    expect(referenceKindLabels('uses').usedBy).toBe('Used by')
-    expect(referenceKindLabels('script').usedBy).toBe('Used as a script by')
-    expect(referenceKindLabels('import-of').usedBy).toBe('Imported by Godot')
-    expect(referenceKindLabels('uid-of').uses).toBe('Godot id file')
+  it('resolves the Godot kinds cleanly', () => {
+    for (const [kind, labels] of Object.entries(GODOT_REFERENCE_KINDS)) expect(referenceKindLabels(kind, 'godot')).toEqual(labels)
+    expect(referenceKindLabels('inherits', 'godot')).toEqual({ uses: 'Inherits from', usedBy: 'Inherited by' })
+    expect(referenceKindLabels('instances', 'godot').usedBy).toBe('Instanced by')
+    expect(referenceKindLabels('uses', 'godot').usedBy).toBe('Used by')
+    expect(referenceKindLabels('script', 'godot').usedBy).toBe('Used as a script by')
+    expect(referenceKindLabels('import-of', 'godot').usedBy).toBe('Imported by Godot')
+    expect(referenceKindLabels('uid-of', 'godot').uses).toBe('Godot id file')
   })
 })
 

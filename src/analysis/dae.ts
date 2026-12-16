@@ -5,9 +5,8 @@
 
 import { scanDae } from '@/engine/mesh'
 
-import './3dKinds'
-import { resolveRelativeTargetPath } from './3dKinds'
 import { FALLBACK_DIRS, MESH_HIGH_POLY_TRIANGLES } from './obj'
+import { resolveRelativeTargetPath } from './relativePath'
 import type { AnalysisResult, Analyzer, ReferenceOut } from './types'
 
 /** Largest .dae read (the text is decoded whole; V8 strings stop near 512 M characters). */

@@ -21,7 +21,6 @@ import {
 import { REFERENCE_LIMITS } from '@/model/references'
 import type { FileAccess } from '@/storage/fileAccess'
 
-import './unrealKinds'
 import { readRange } from './readRange'
 import type { AnalysisResult, Analyzer, FileDoc } from './types'
 import { encodeUnrealThumbnail } from './unrealThumbnail'
