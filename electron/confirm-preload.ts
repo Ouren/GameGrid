@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('confirmApi', {
   model: (): Promise<unknown> => ipcRenderer.invoke('confirm:model'),
   theme: (): Promise<unknown> => ipcRenderer.invoke('confirm:theme'),
   style: (): Promise<unknown> => ipcRenderer.invoke('confirm:style'),
+  palette: (): Promise<unknown> => ipcRenderer.invoke('confirm:palette'),
   /** The height the content needs, once it is on the page. */
   size: (height: number): Promise<unknown> => ipcRenderer.invoke('confirm:size', height),
   answer: (what: 'confirm' | 'cancel'): Promise<boolean> => ipcRenderer.invoke('confirm:answer', what),

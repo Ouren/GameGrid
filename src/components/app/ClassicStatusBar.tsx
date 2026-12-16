@@ -50,7 +50,9 @@ export function ClassicStatusBar() {
   const statusStore = useOptionalRuntimeStatus()
   const style = prefs.appearance.style ?? 'classic'
   if (style === 'modern') return null
-  const styleLabel = style === 'tournament' ? 'Tournament' : 'Classic'
+  const palette = prefs.appearance.tournamentPalette ?? 'gold'
+  const styleLabel =
+    style === 'tournament' ? `Tournament (${palette === 'ice' ? 'Ice' : 'Gold'})` : 'Classic'
 
   const currentTheme = prefs.appearance.theme
   const nextTheme = THEME_CYCLE[(THEME_CYCLE.indexOf(currentTheme) + 1) % THEME_CYCLE.length]!

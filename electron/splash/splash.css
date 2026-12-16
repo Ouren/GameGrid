@@ -92,95 +92,185 @@
 }
 
 :root[data-style='tournament'] {
-  --face: #ddd5c3;
-  --fg: #17140f;
-  --muted: #4c4437;
-  --hi: #faf6eb;
-  --mid: #cbc1ab;
-  --lo: #756b58;
-  --dark: #383226;
+  --face: #c1ceb5;
+  --fg: #111111;
+  --muted: #2d3626;
+  --hi: #f2efe4;
+  --mid: #b8c2aa;
+  --lo: #6c735e;
+  --dark: #2c3024;
   --field: #ffffff;
-  --accent: #6c4700;
-  --accent-hi: #b87e12;
-  --accent-mid: #855805;
-  --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #3a2d18 0%, #241c10 58%, #151008 100%);
-  --grid-line: rgba(235, 190, 64, 0.12);
+  --accent: #785510;
+  --accent-hi: #b88a2e;
+  --accent-mid: #966b18;
+  --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #2e3824 0%, #1d2417 58%, #12170e 100%);
+  --grid-line: rgba(235, 195, 85, 0.10);
   --frame-border: rgba(235, 200, 108, 0.24);
-  --sub-fg: #f2dfab;
-  --rule-bg: linear-gradient(90deg, #2b1d07 0%, #855805 18%, #e7c268 50%, #855805 82%, #2b1d07 100%);
-  --body-tex: repeating-linear-gradient(180deg, rgba(255, 252, 240, 0.16) 0px, rgba(255, 252, 240, 0.16) 1px, rgba(56, 50, 38, 0.04) 1px, rgba(56, 50, 38, 0.04) 3px);
-  --body-edge-hi: rgba(255, 250, 236, 0.55);
-  --body-edge-lo: rgba(56, 50, 38, 0.26);
+  --sub-fg: #f2dfa8;
+  --rule-bg: linear-gradient(90deg, #4a3508 0%, #c8a45c 18%, #f5e5bd 50%, #c8a45c 82%, #4a3508 100%);
+  --body-tex: linear-gradient(108deg, #aebda1 0%, #c1ceb5 42%, #d6dfd0 78%, #e0e7da 100%);
+  --body-edge-hi: rgba(242, 239, 228, 0.65);
+  --body-edge-lo: rgba(44, 48, 36, 0.26);
+}
+
+:root[data-style='tournament'][data-palette='ice'] {
+  --face: #c2c7dc;
+  --fg: #111111;
+  --muted: #2a2f42;
+  --hi: #f2f4fa;
+  --mid: #b8bfd6;
+  --lo: #666e88;
+  --dark: #252b3b;
+  --field: #ffffff;
+  --accent: #345685;
+  --accent-hi: #6d95c9;
+  --accent-mid: #4e76ab;
+  --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #25304d 0%, #171e32 58%, #0f1422 100%);
+  --grid-line: rgba(155, 195, 245, 0.11);
+  --frame-border: rgba(155, 208, 255, 0.24);
+  --sub-fg: #d4e3fc;
+  --rule-bg: linear-gradient(90deg, #233c5c 0%, #82a8d8 18%, #ebf2fc 50%, #82a8d8 82%, #233c5c 100%);
+  --body-tex: linear-gradient(108deg, #aeb4cc 0%, #c2c7dc 42%, #d8dcea 78%, #e3e6f2 100%);
+  --body-edge-hi: rgba(242, 244, 250, 0.65);
+  --body-edge-lo: rgba(37, 43, 59, 0.26);
 }
 
 @media (prefers-color-scheme: dark) {
   :root[data-style='tournament'] {
-    --face: #1b212a;
-    --fg: #eef3fa;
-    --muted: #b0bccf;
-    --hi: #55647a;
-    --mid: #2c3543;
-    --lo: #0f141c;
-    --dark: #06080c;
-    --field: #0d1117;
-    --accent: #205187;
-    --accent-hi: #4f94db;
-    --accent-mid: #2b63a3;
-    --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #19293d 0%, #101926 58%, #090e16 100%);
-    --grid-line: rgba(125, 200, 255, 0.10);
-    --frame-border: rgba(212, 155, 26, 0.28);
-    --sub-fg: #bdd4ee;
-    --rule-bg: linear-gradient(90deg, #10243d 0%, #2b63a3 18%, #d49b1a 50%, #2b63a3 82%, #10243d 100%);
-    --body-tex: repeating-linear-gradient(180deg, rgba(185, 214, 248, 0.04) 0px, rgba(185, 214, 248, 0.04) 1px, rgba(0, 0, 0, 0.14) 1px, rgba(0, 0, 0, 0.14) 3px);
-    --body-edge-hi: rgba(200, 224, 255, 0.08);
-    --body-edge-lo: rgba(0, 0, 0, 0.40);
+    --face: #232b1f;
+    --fg: #f3efe4;
+    --muted: #c8ccb8;
+    --hi: #6e684f;
+    --mid: #3a4030;
+    --lo: #12160f;
+    --dark: #090b08;
+    --field: #121710;
+    --accent: #8c6b29;
+    --accent-hi: #d4a644;
+    --accent-mid: #b38632;
+    --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #242d1e 0%, #171d13 58%, #0d110b 100%);
+    --grid-line: rgba(235, 195, 85, 0.10);
+    --frame-border: rgba(212, 166, 68, 0.26);
+    --sub-fg: #ebdba8;
+    --rule-bg: linear-gradient(90deg, #1c1303 0%, #8c6b29 18%, #f3cd66 50%, #8c6b29 82%, #1c1303 100%);
+    --body-tex: linear-gradient(108deg, #1b2118 0%, #232b1f 45%, #2c3527 100%);
+    --body-edge-hi: rgba(243, 205, 102, 0.12);
+    --body-edge-lo: rgba(0, 0, 0, 0.42);
+  }
+
+  :root[data-style='tournament'][data-palette='ice'] {
+    --face: #21273b;
+    --fg: #eef3fb;
+    --muted: #bec8e0;
+    --hi: #606d91;
+    --mid: #333c59;
+    --lo: #111521;
+    --dark: #080a12;
+    --field: #101420;
+    --accent: #3a639c;
+    --accent-hi: #8ac8ff;
+    --accent-mid: #5c89bf;
+    --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #202a46 0%, #141a2e 58%, #0b0f1b 100%);
+    --grid-line: rgba(138, 200, 255, 0.10);
+    --frame-border: rgba(138, 200, 255, 0.24);
+    --sub-fg: #c2d7f6;
+    --rule-bg: linear-gradient(90deg, #0a1426 0%, #3a639c 18%, #8ac8ff 50%, #3a639c 82%, #0a1426 100%);
+    --body-tex: linear-gradient(108deg, #1a1e2e 0%, #21273b 45%, #2b334d 100%);
+    --body-edge-hi: rgba(138, 200, 255, 0.10);
+    --body-edge-lo: rgba(0, 0, 0, 0.42);
   }
 }
 
 :root[data-style='tournament'][data-theme='light'] {
   color-scheme: light;
-  --face: #ddd5c3;
-  --fg: #17140f;
-  --muted: #4c4437;
-  --hi: #faf6eb;
-  --mid: #cbc1ab;
-  --lo: #756b58;
-  --dark: #383226;
+  --face: #c1ceb5;
+  --fg: #111111;
+  --muted: #2d3626;
+  --hi: #f2efe4;
+  --mid: #b8c2aa;
+  --lo: #6c735e;
+  --dark: #2c3024;
   --field: #ffffff;
-  --accent: #6c4700;
-  --accent-hi: #b87e12;
-  --accent-mid: #855805;
-  --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #3a2d18 0%, #241c10 58%, #151008 100%);
-  --grid-line: rgba(235, 190, 64, 0.12);
+  --accent: #785510;
+  --accent-hi: #b88a2e;
+  --accent-mid: #966b18;
+  --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #2e3824 0%, #1d2417 58%, #12170e 100%);
+  --grid-line: rgba(235, 195, 85, 0.10);
   --frame-border: rgba(235, 200, 108, 0.24);
-  --sub-fg: #f2dfab;
-  --rule-bg: linear-gradient(90deg, #2b1d07 0%, #855805 18%, #e7c268 50%, #855805 82%, #2b1d07 100%);
-  --body-tex: repeating-linear-gradient(180deg, rgba(255, 252, 240, 0.16) 0px, rgba(255, 252, 240, 0.16) 1px, rgba(56, 50, 38, 0.04) 1px, rgba(56, 50, 38, 0.04) 3px);
-  --body-edge-hi: rgba(255, 250, 236, 0.55);
-  --body-edge-lo: rgba(56, 50, 38, 0.26);
+  --sub-fg: #f2dfa8;
+  --rule-bg: linear-gradient(90deg, #4a3508 0%, #c8a45c 18%, #f5e5bd 50%, #c8a45c 82%, #4a3508 100%);
+  --body-tex: linear-gradient(108deg, #aebda1 0%, #c1ceb5 42%, #d6dfd0 78%, #e0e7da 100%);
+  --body-edge-hi: rgba(242, 239, 228, 0.65);
+  --body-edge-lo: rgba(44, 48, 36, 0.26);
+}
+
+:root[data-style='tournament'][data-palette='ice'][data-theme='light'] {
+  color-scheme: light;
+  --face: #c2c7dc;
+  --fg: #111111;
+  --muted: #2a2f42;
+  --hi: #f2f4fa;
+  --mid: #b8bfd6;
+  --lo: #666e88;
+  --dark: #252b3b;
+  --field: #ffffff;
+  --accent: #345685;
+  --accent-hi: #6d95c9;
+  --accent-mid: #4e76ab;
+  --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #25304d 0%, #171e32 58%, #0f1422 100%);
+  --grid-line: rgba(155, 195, 245, 0.11);
+  --frame-border: rgba(155, 208, 255, 0.24);
+  --sub-fg: #d4e3fc;
+  --rule-bg: linear-gradient(90deg, #233c5c 0%, #82a8d8 18%, #ebf2fc 50%, #82a8d8 82%, #233c5c 100%);
+  --body-tex: linear-gradient(108deg, #aeb4cc 0%, #c2c7dc 42%, #d8dcea 78%, #e3e6f2 100%);
+  --body-edge-hi: rgba(242, 244, 250, 0.65);
+  --body-edge-lo: rgba(37, 43, 59, 0.26);
 }
 
 :root[data-style='tournament'][data-theme='dark'] {
   color-scheme: dark;
-  --face: #1b212a;
-  --fg: #eef3fa;
-  --muted: #b0bccf;
-  --hi: #55647a;
-  --mid: #2c3543;
-  --lo: #0f141c;
-  --dark: #06080c;
-  --field: #0d1117;
-  --accent: #205187;
-  --accent-hi: #4f94db;
-  --accent-mid: #2b63a3;
-  --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #19293d 0%, #101926 58%, #090e16 100%);
-  --grid-line: rgba(125, 200, 255, 0.10);
-  --frame-border: rgba(212, 155, 26, 0.28);
-  --sub-fg: #bdd4ee;
-  --rule-bg: linear-gradient(90deg, #10243d 0%, #2b63a3 18%, #d49b1a 50%, #2b63a3 82%, #10243d 100%);
-  --body-tex: repeating-linear-gradient(180deg, rgba(185, 214, 248, 0.04) 0px, rgba(185, 214, 248, 0.04) 1px, rgba(0, 0, 0, 0.14) 1px, rgba(0, 0, 0, 0.14) 3px);
-  --body-edge-hi: rgba(200, 224, 255, 0.08);
-  --body-edge-lo: rgba(0, 0, 0, 0.40);
+  --face: #232b1f;
+  --fg: #f3efe4;
+  --muted: #c8ccb8;
+  --hi: #6e684f;
+  --mid: #3a4030;
+  --lo: #12160f;
+  --dark: #090b08;
+  --field: #121710;
+  --accent: #8c6b29;
+  --accent-hi: #d4a644;
+  --accent-mid: #b38632;
+  --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #242d1e 0%, #171d13 58%, #0d110b 100%);
+  --grid-line: rgba(235, 195, 85, 0.10);
+  --frame-border: rgba(212, 166, 68, 0.26);
+  --sub-fg: #ebdba8;
+  --rule-bg: linear-gradient(90deg, #1c1303 0%, #8c6b29 18%, #f3cd66 50%, #8c6b29 82%, #1c1303 100%);
+  --body-tex: linear-gradient(108deg, #1b2118 0%, #232b1f 45%, #2c3527 100%);
+  --body-edge-hi: rgba(243, 205, 102, 0.12);
+  --body-edge-lo: rgba(0, 0, 0, 0.42);
+}
+
+:root[data-style='tournament'][data-palette='ice'][data-theme='dark'] {
+  color-scheme: dark;
+  --face: #21273b;
+  --fg: #eef3fb;
+  --muted: #bec8e0;
+  --hi: #606d91;
+  --mid: #333c59;
+  --lo: #111521;
+  --dark: #080a12;
+  --field: #101420;
+  --accent: #3a639c;
+  --accent-hi: #8ac8ff;
+  --accent-mid: #5c89bf;
+  --banner-bg: radial-gradient(ellipse 85% 95% at 50% 42%, #202a46 0%, #141a2e 58%, #0b0f1b 100%);
+  --grid-line: rgba(138, 200, 255, 0.10);
+  --frame-border: rgba(138, 200, 255, 0.24);
+  --sub-fg: #c2d7f6;
+  --rule-bg: linear-gradient(90deg, #0a1426 0%, #3a639c 18%, #8ac8ff 50%, #3a639c 82%, #0a1426 100%);
+  --body-tex: linear-gradient(108deg, #1a1e2e 0%, #21273b 45%, #2b334d 100%);
+  --body-edge-hi: rgba(138, 200, 255, 0.10);
+  --body-edge-lo: rgba(0, 0, 0, 0.42);
 }
 
 * {

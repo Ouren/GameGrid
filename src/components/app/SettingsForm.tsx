@@ -121,7 +121,7 @@ const CATEGORIES: readonly { id: CategoryFilter; label: string }[] = [
 /** Searchable descriptions and keywords for each of the 19 settings sections. */
 const SECTION_KEYWORDS: Record<SectionId, string> = {
   'h-prof': 'profiles people users switch launch picker who is using',
-  'h-appearance': 'theme light dark system classic tournament unreal ut99 modern style panel layout sidebar reset',
+  'h-appearance': 'theme light dark system classic tournament unreal ut99 gold olive ice blue modern style panel layout sidebar reset',
   'h-density': 'compact comfortable spacious row height spacing files list',
   'h-motion': 'reduce animation sprite hover play loading',
   'h-units': 'model length meters centimeters millimeters inches feet file size kib mib kb mb iec si',
@@ -467,9 +467,29 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
             ]}
           />
           <Text size="xs" c="dimmed" mt={4}>
-            Classic uses the beveled 2000s desktop look. Tournament adds Unreal Tournament &rsquo;99 metallic textures in gold (Light) and gunmetal (Dark). Modern uses the flat layout.
+            Classic uses the beveled 2000s desktop look. Tournament uses Unreal Tournament &rsquo;99 metallic chrome in Gold (Olive) or Ice (Blue). Modern uses the flat layout.
           </Text>
         </div>
+        {(prefs.appearance.style ?? 'classic') === 'tournament' ? (
+          <div>
+            <Text id="lbl-tournament-palette" size="sm" fw={500} mb={4}>
+              Tournament color set
+            </Text>
+            <SegmentedControl
+              aria-labelledby="lbl-tournament-palette"
+              data-testid="pref-tournament-palette"
+              value={prefs.appearance.tournamentPalette ?? 'gold'}
+              onChange={(x) => set('appearance', { tournamentPalette: x as 'gold' | 'ice' })}
+              data={[
+                { value: 'gold', label: 'Gold (Olive)' },
+                { value: 'ice', label: 'Ice (Blue)' },
+              ]}
+            />
+            <Text size="xs" c="dimmed" mt={4}>
+              Gold uses UT99 Metal olive panels with warm gold chrome. Ice uses periwinkle panels with steel-blue chrome.
+            </Text>
+          </div>
+        ) : null}
         <div>
           <Text size="sm" fw={500} mb={4}>
             Panel layout

@@ -130,6 +130,14 @@
       })
       .catch(() => undefined)
   }
+  if (typeof api.palette === 'function') {
+    Promise.resolve()
+      .then(() => api.palette())
+      .then((palette) => {
+        if (palette === 'ice') document.documentElement.setAttribute('data-palette', palette)
+      })
+      .catch(() => undefined)
+  }
 
   api.model().then((model) => {
     document.title = model.title

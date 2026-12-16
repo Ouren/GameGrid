@@ -136,7 +136,7 @@ export const DEFAULT_VIEWPORT: ViewportPrefs = {
 
 export const DEFAULT_PREFS: Prefs = {
   version: PREFS_VERSION,
-  appearance: { theme: 'system', style: 'classic' },
+  appearance: { theme: 'system', style: 'classic', tournamentPalette: 'gold' },
   density: 'comfortable',
   motion: 'system',
   currentProject: null,
@@ -177,6 +177,12 @@ function isUiStyle(v: unknown): v is Prefs['appearance']['style'] {
   return v === 'classic' || v === 'tournament' || v === 'modern'
 }
 
+function isTournamentPalette(
+  v: unknown,
+): v is NonNullable<Prefs['appearance']['tournamentPalette']> {
+  return v === 'gold' || v === 'ice'
+}
+
 /**
  * Synchronously produces a complete `Prefs` object without loading Zod.
  * Returns normalized SSR prefs verbatim and shallow-merges partial objects onto `DEFAULT_PREFS`.
@@ -195,6 +201,7 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
     value.version === PREFS_VERSION &&
     isObj(value.appearance) &&
     isUiStyle(value.appearance.style) &&
+    isTournamentPalette(value.appearance.tournamentPalette) &&
     typeof value.density === 'string' &&
     typeof value.motion === 'string' &&
     'currentProject' in value &&
@@ -222,6 +229,10 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
     isObj(r.appearance) && isUiStyle(r.appearance.style)
       ? r.appearance.style
       : DEFAULT_PREFS.appearance.style
+  const paletteVal =
+    isObj(r.appearance) && isTournamentPalette(r.appearance.tournamentPalette)
+      ? r.appearance.tournamentPalette
+      : DEFAULT_PREFS.appearance.tournamentPalette
   const densityVal = r.density === 'compact' || r.density === 'comfortable' || r.density === 'spacious' ? r.density : DEFAULT_PREFS.density
   const motionVal = r.motion === 'system' || r.motion === 'reduce' || r.motion === 'allow' ? r.motion : DEFAULT_PREFS.motion
   const projectVal = typeof r.currentProject === 'number' && Number.isInteger(r.currentProject) && r.currentProject > 0 ? r.currentProject : null
@@ -229,7 +240,7 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
   const vpCand = isObj(r.viewport) ? r.viewport : {}
   return {
     version: PREFS_VERSION,
-    appearance: { theme: themeVal, style: styleVal },
+    appearance: { theme: themeVal, style: styleVal, tournamentPalette: paletteVal },
     density: densityVal,
     motion: motionVal,
     currentProject: projectVal,

@@ -8,7 +8,7 @@ import fs from 'node:fs'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { styleFrom, themeFrom } from '@/desktop/confirmTheme'
+import { paletteFrom, styleFrom, themeFrom } from '@/desktop/confirmTheme'
 import { writeModel } from '@/desktop/confirmModel'
 
 const read = (name: string) => fs.readFileSync(`electron/confirm/${name}`, 'utf8')
@@ -29,6 +29,14 @@ describe('what main accepts from the app page', () => {
   it.each([undefined, null, '', 'ut99', 'Tournament', 1, true])('ignores invalid style %j', (value) => {
     expect(styleFrom(value)).toBeNull()
   })
+
+  it.each(['gold', 'ice'])('accepts palette %s', (value) => {
+    expect(paletteFrom(value)).toBe(value)
+  })
+
+  it.each([undefined, null, '', 'metal', 'Gold', 1, true])('ignores invalid palette %j', (value) => {
+    expect(paletteFrom(value)).toBeNull()
+  })
 })
 
 describe('the page', () => {
@@ -36,6 +44,7 @@ describe('the page', () => {
     vi.useRealTimers()
     document.documentElement.removeAttribute('data-theme')
     document.documentElement.removeAttribute('data-style')
+    document.documentElement.removeAttribute('data-palette')
   })
 
   const model = writeModel({
@@ -51,18 +60,26 @@ describe('the page', () => {
     envelope: '{}',
   })
 
-  async function show(theme: () => Promise<unknown>, style?: () => Promise<unknown>) {
+  async function show(theme: () => Promise<unknown>, style?: () => Promise<unknown>, palette?: () => Promise<unknown>) {
     vi.useFakeTimers()
     document.documentElement.removeAttribute('data-theme')
     document.documentElement.removeAttribute('data-style')
+    document.documentElement.removeAttribute('data-palette')
     const html = read('confirm.html')
     document.documentElement.innerHTML = html.slice(html.indexOf('<head>'), html.lastIndexOf('</html>'))
-    ;(window as unknown as { confirmApi: unknown }).confirmApi = { model: async () => model, answer: async () => true, theme, ...(style ? { style } : {}) }
+    ;(window as unknown as { confirmApi: unknown }).confirmApi = {
+      model: async () => model,
+      answer: async () => true,
+      theme,
+      ...(style ? { style } : {}),
+      ...(palette ? { palette } : {}),
+    }
     new Function(read('confirm.js'))()
     await vi.advanceTimersByTimeAsync(0)
     return {
       theme: document.documentElement.getAttribute('data-theme'),
       style: document.documentElement.getAttribute('data-style'),
+      palette: document.documentElement.getAttribute('data-palette'),
       body: document.body.innerHTML,
       focused: document.activeElement?.textContent,
     }
@@ -81,13 +98,18 @@ describe('the page', () => {
     expect((await show(async () => value)).theme).toBeNull()
   })
 
-  it('applies data-style="tournament" only for tournament while keeping body and focus identical', async () => {
+  it('applies data-style="tournament" and data-palette="ice" only for tournament/ice while keeping body and focus identical', async () => {
     const plain = await system()
-    const ut = await show(async () => 'dark', async () => 'tournament')
+    const ut = await show(async () => 'dark', async () => 'tournament', async () => 'ice')
     expect(ut.theme).toBe('dark')
     expect(ut.style).toBe('tournament')
+    expect(ut.palette).toBe('ice')
     expect(ut.body).toBe(plain.body)
     expect(ut.focused).toBe('Cancel')
+
+    const utGold = await show(async () => 'light', async () => 'tournament', async () => 'gold')
+    expect(utGold.style).toBe('tournament')
+    expect(utGold.palette).toBeNull()
 
     for (const bad of ['classic', 'modern', null, 'ut99']) {
       expect((await show(async () => 'light', async () => bad)).style).toBeNull()
@@ -101,13 +123,13 @@ describe('the page', () => {
   ])('shows everything at once when the theme %s', async (_name, theme) => {
     const plain = await system()
     const out = await show(theme)
-    expect(out).toEqual({ ...plain, theme: null, style: null })
+    expect(out).toEqual({ ...plain, theme: null, style: null, palette: null })
   })
 
   it('has themes that set colours and nothing else', () => {
     const css = read('confirm.css')
     const rules = [...css.matchAll(/([^{}]*\[data-(?:theme|style)[^{}]*)\{([^{}]*)\}/g)]
-    expect(rules.length).toBeGreaterThanOrEqual(6)
+    expect(rules.length).toBeGreaterThanOrEqual(10)
     for (const [, , body] of rules) {
       const names = body!.split(';').map((d) => d.split(':')[0]!.trim()).filter(Boolean)
       expect(names.length).toBeGreaterThan(5)

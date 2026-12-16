@@ -35,13 +35,16 @@ interface ContrastViolation {
 interface ThemeCombo {
   style: 'classic' | 'tournament' | 'modern'
   theme: 'light' | 'dark'
+  palette?: 'gold' | 'ice'
 }
 
 const THEMES: ThemeCombo[] = [
   { style: 'classic', theme: 'light' },
   { style: 'classic', theme: 'dark' },
-  { style: 'tournament', theme: 'light' },
-  { style: 'tournament', theme: 'dark' },
+  { style: 'tournament', theme: 'light', palette: 'gold' },
+  { style: 'tournament', theme: 'light', palette: 'ice' },
+  { style: 'tournament', theme: 'dark', palette: 'gold' },
+  { style: 'tournament', theme: 'dark', palette: 'ice' },
   { style: 'modern', theme: 'light' },
   { style: 'modern', theme: 'dark' },
 ]
@@ -124,8 +127,9 @@ test.afterAll(async () => {
 })
 
 async function setProfileTheme(combo: ThemeCombo) {
+  const palette = combo.style === 'tournament' ? (combo.palette ?? 'gold') : null
   const status = await page.evaluate(
-    async ([pid, s, t]) => {
+    async ([pid, s, t, p]) => {
       const cur = await fetch(`/api/profiles/${encodeURIComponent(pid)}?depth=0`)
       const doc = (await cur.json().catch(() => ({}))) as { preferences?: Record<string, unknown> }
       const prev = doc.preferences ?? {}
@@ -133,11 +137,16 @@ async function setProfileTheme(combo: ThemeCombo) {
       const r = await fetch(`/api/profiles/${encodeURIComponent(pid)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ preferences: { ...prev, appearance: { ...prevApp, style: s, theme: t } } }),
+        body: JSON.stringify({
+          preferences: {
+            ...prev,
+            appearance: { ...prevApp, style: s, theme: t, ...(p ? { tournamentPalette: p } : {}) },
+          },
+        }),
       })
       return r.status
     },
-    [profileId, combo.style, combo.theme] as const,
+    [profileId, combo.style, combo.theme, palette] as const,
   )
   expect(status).toBe(200)
   await page.reload()
@@ -147,10 +156,11 @@ async function setProfileTheme(combo: ThemeCombo) {
         page.evaluate(() => ({
           style: document.documentElement.getAttribute('data-gg-theme'),
           scheme: document.documentElement.getAttribute('data-mantine-color-scheme'),
+          palette: document.documentElement.getAttribute('data-gg-palette'),
         })),
-      { timeout: 15_000, message: `theme ${combo.style}/${combo.theme} to apply` },
+      { timeout: 15_000, message: `theme ${combo.style}/${palette ?? 'default'}/${combo.theme} to apply` },
     )
-    .toEqual({ style: combo.style, scheme: combo.theme })
+    .toEqual({ style: combo.style, scheme: combo.theme, palette })
 }
 
 async function auditPageContrast(routeLabel: string, themeLabel: string): Promise<ContrastViolation[]> {
@@ -383,7 +393,7 @@ test('nested SplitPane panels do not inherit Classic sidebar navy styling', asyn
 })
 
 for (const combo of THEMES) {
-  const themeLabel = `${combo.style}/${combo.theme}`
+  const themeLabel = `${combo.style}${combo.palette ? `/${combo.palette}` : ''}/${combo.theme}`
 
   test(`all core screens pass WCAG 2.2 AA contrast in ${themeLabel}`, async () => {
     test.setTimeout(300_000)
@@ -661,7 +671,7 @@ async function auditClassicSpacing(routeLabel: string, viewportLabel: string): P
   )
 }
 
-async function runStyleSpacingAudit(combo: { style: 'classic' | 'tournament'; theme: 'light' | 'dark' }, fullViewports: boolean) {
+async function runStyleSpacingAudit(combo: ThemeCombo & { style: 'classic' | 'tournament' }, fullViewports: boolean) {
   await setProfileTheme(combo)
 
   const routes: { path: string; readySelector: string }[] = [
@@ -753,10 +763,11 @@ test('classic theme has no margin, padding, bevel clipping, overlap, or overflow
 
 test('tournament theme has no margin, padding, bevel clipping, overlap, or overflow issues and keeps sidebar footer visible at 1440x900', async () => {
   test.setTimeout(480_000)
-  await runStyleSpacingAudit({ style: 'tournament', theme: 'light' }, false)
-  await runStyleSpacingAudit({ style: 'tournament', theme: 'dark' }, false)
+  await runStyleSpacingAudit({ style: 'tournament', theme: 'light', palette: 'gold' }, false)
+  await runStyleSpacingAudit({ style: 'tournament', theme: 'light', palette: 'ice' }, false)
+  await runStyleSpacingAudit({ style: 'tournament', theme: 'dark', palette: 'ice' }, false)
 
-  await setProfileTheme({ style: 'tournament', theme: 'light' })
+  await setProfileTheme({ style: 'tournament', theme: 'light', palette: 'gold' })
   await setWindowWidth(app, page, 1440, 900)
   await page.route('**/runtime/tasks/sync-summary*', async (route) => {
     await route.fulfill({

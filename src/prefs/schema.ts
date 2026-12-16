@@ -62,6 +62,8 @@ export {
 export const THEMES = ['light', 'dark', 'system'] as const
 export const UI_STYLES = ['classic', 'tournament', 'modern'] as const
 export type UiStyle = (typeof UI_STYLES)[number]
+export const TOURNAMENT_PALETTES = ['gold', 'ice'] as const
+export type TournamentPalette = (typeof TOURNAMENT_PALETTES)[number]
 export const DENSITIES = ['compact', 'comfortable', 'spacious'] as const
 export const MOTIONS = ['system', 'reduce', 'allow'] as const
 export const SORT_KEYS = ['name', 'relPath', 'size', 'assetType', 'mtimeMs'] as const
@@ -77,8 +79,9 @@ const appearance = z
   .object({
     theme: z.enum(THEMES).catch('system'),
     style: z.enum(UI_STYLES).catch('classic'),
+    tournamentPalette: z.enum(TOURNAMENT_PALETTES).catch('gold'),
   })
-  .catch({ theme: 'system', style: 'classic' })
+  .catch({ theme: 'system', style: 'classic', tournamentPalette: 'gold' })
 
 const units = z
   .object({

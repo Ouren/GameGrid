@@ -26,6 +26,11 @@ const RECENT_GROUPS: ReadonlySet<PaletteGroup> = new Set(['Files', 'Assets', 'Ve
 // Kept here rather than imported from the prefs schema, so the palette chunk does not pull in zod.
 const THEMES = ['light', 'dark', 'system'] as const satisfies readonly Prefs['appearance']['theme'][]
 const STYLES = ['classic', 'tournament', 'modern'] as const satisfies readonly Prefs['appearance']['style'][]
+const TOURNAMENT_PALETTES = ['gold', 'ice'] as const satisfies readonly Prefs['appearance']['tournamentPalette'][]
+const PALETTE_LABELS: Record<Prefs['appearance']['tournamentPalette'], string> = {
+  gold: 'Gold (Olive)',
+  ice: 'Ice (Blue)',
+}
 const DENSITIES = ['compact', 'comfortable', 'spacious'] as const satisfies readonly Prefs['density'][]
 const recentKey = (projectId: number) => `gg-palette-recent:${projectId}`
 
@@ -217,6 +222,7 @@ export function CommandPalette({
     const toItem = (hit: PaletteHit, idPrefix = ''): PaletteItem => ({ id: idPrefix + hit.id, label: hit.label, description: hit.description, keywords: hit.keywords, run: () => openHit(hit) })
 
     const currentStyle = prefs.appearance.style ?? 'classic'
+    const currentPalette = prefs.appearance.tournamentPalette ?? 'gold'
     const commands: PaletteItem[] = [
       ...THEMES.map((theme) => ({
         id: `cmd-theme-${theme}`,
@@ -232,9 +238,19 @@ export function CommandPalette({
         id: `cmd-style-${style}`,
         label: `Style: ${capitalize(style)}`,
         description: currentStyle === style ? 'Current' : undefined,
-        keywords: ['appearance', 'theme', 'classic', 'tournament', 'unreal', 'ut99', 'metal', 'gold', '2000s', 'installer', 'modern'],
+        keywords: ['appearance', 'theme', 'classic', 'tournament', 'unreal', 'ut99', 'metal', 'gold', 'olive', 'ice', 'blue', '2000s', 'installer', 'modern'],
         run: () => {
           set('appearance', { style })
+          close()
+        },
+      })),
+      ...TOURNAMENT_PALETTES.map((palette) => ({
+        id: `cmd-tournament-palette-${palette}`,
+        label: `Tournament Color Set: ${PALETTE_LABELS[palette]}`,
+        description: currentStyle === 'tournament' && currentPalette === palette ? 'Current' : undefined,
+        keywords: ['appearance', 'tournament', 'unreal', 'ut99', 'gold', 'olive', 'ice', 'blue', 'metal', 'color'],
+        run: () => {
+          set('appearance', { style: 'tournament', tournamentPalette: palette })
           close()
         },
       })),
@@ -301,7 +317,7 @@ export function CommandPalette({
       STATIC_PALETTE_ROUTES.filter((r) => matches(r.label, r.description, r.keywords)).map((r) => ({ ...toItem(r), run: () => go(r.href) })),
     )
     return PALETTE_GROUP_ORDER.filter((g) => byGroup.has(g)).map((g) => ({ group: g, items: byGroup.get(g)! }))
-  }, [hits, query, recent, projects, prefs.appearance.theme, prefs.appearance.style, prefs.density, prefs.paletteRecents, prefs.pinnedWork, switching, set, syncCurrentProject, router, onOpenChange])
+  }, [hits, query, recent, projects, prefs.appearance.theme, prefs.appearance.style, prefs.appearance.tournamentPalette, prefs.density, prefs.paletteRecents, prefs.pinnedWork, switching, set, syncCurrentProject, router, onOpenChange])
 
   return (
     <Spotlight.Root

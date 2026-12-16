@@ -2050,6 +2050,8 @@ button.gg-quake-tile {
   --mantine-color-anchor: #0a246a;
   --mantine-primary-color-filled: #0a246a;
   --mantine-primary-color-filled-hover: #081d56;
+  --mantine-color-installer-filled: var(--mantine-primary-color-filled);
+  --mantine-color-installer-filled-hover: var(--mantine-primary-color-filled-hover);
   --mantine-primary-color-contrast: #ffffff;
   --mantine-color-error: #b42318;
   --mantine-color-red-text: #b42318;
@@ -2126,6 +2128,8 @@ button.gg-quake-tile {
   --mantine-color-anchor: #9ec5fe;
   --mantine-primary-color-filled: #2b5797;
   --mantine-primary-color-filled-hover: #3a6ea5;
+  --mantine-color-installer-filled: var(--mantine-primary-color-filled);
+  --mantine-color-installer-filled-hover: var(--mantine-primary-color-filled-hover);
   --mantine-primary-color-contrast: #ffffff;
   --mantine-color-error: #ff9b91;
   --mantine-color-red-text: #ff9b91;
@@ -2477,9 +2481,17 @@ button.gg-quake-tile {
   border-bottom: 2px solid var(--gg-wiz-hi);
 }
 
-:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .mantine-Button-root[data-variant='filled']:not(.gg-wiz-btn),
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .mantine-Button-root:is(
+  [data-variant='filled']:not([style*='--button-bg']),
+  [data-variant='filled'][style*='--mantine-color-installer-filled'],
+  [data-variant='filled'][style*='--mantine-color-tournament-filled'],
+  [data-variant='filled'][style*='--mantine-primary-color-filled'],
+  :not([data-variant]):not([style*='--button-bg'])
+):not(.gg-wiz-btn),
 :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .gg-minibtn-primary {
-  background: var(--gg-classic-primary-bg);
+  background-color: var(--mantine-primary-color-filled);
+  background-image: var(--gg-classic-primary-bg);
+  --button-color: var(--gg-classic-primary-ink);
   color: var(--gg-classic-primary-ink);
   border-radius: 2px;
   border-top: 2px solid rgba(185, 216, 248, 0.72);
@@ -2489,9 +2501,16 @@ button.gg-quake-tile {
   box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.16), inset -1px -1px 0 rgba(0, 0, 0, 0.35);
 }
 
-:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .mantine-Button-root[data-variant='filled']:not(.gg-wiz-btn):hover:not(:disabled),
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .mantine-Button-root:is(
+  [data-variant='filled']:not([style*='--button-bg']),
+  [data-variant='filled'][style*='--mantine-color-installer-filled'],
+  [data-variant='filled'][style*='--mantine-color-tournament-filled'],
+  [data-variant='filled'][style*='--mantine-primary-color-filled'],
+  :not([data-variant]):not([style*='--button-bg'])
+):not(.gg-wiz-btn):hover:not(:disabled),
 :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .gg-minibtn-primary:hover:not(:disabled) {
-  background: var(--gg-classic-primary-hover);
+  background-color: var(--mantine-primary-color-filled-hover);
+  background-image: var(--gg-classic-primary-hover);
 }
 
 /* Sunken classic inputs, selects and textareas */
@@ -2936,180 +2955,294 @@ button.gg-quake-tile {
   box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.08);
 }
 
-/* ---- Tournament Theme (UT99 Classic Variant: Gold & Metal Sets) ------------------------------ */
+/* ---- Tournament Theme (UT99 Classic Variant: Gold (Olive) & Ice (Blue) Sets) ---------------- */
 :root:root[data-gg-theme='tournament'][data-mantine-color-scheme='light'] {
-  --gg-wiz-desktop: #524632;
-  --gg-wiz-desktop-edge: #352d1f;
-  --gg-wiz-face: #ddd5c3;
-  --gg-wiz-pane: #f6f2e8;
+  --gg-wiz-desktop: #3e4736;
+  --gg-wiz-desktop-edge: #242b1e;
+  --gg-wiz-face: #c1ceb5;
+  --gg-wiz-pane: #e0e7da;
   --gg-wiz-field: #ffffff;
-  --gg-wiz-ink: #17140f;
-  --gg-wiz-muted: #4c4437;
-  --gg-wiz-hi: #faf6eb;
-  --gg-wiz-mid: #cbc1ab;
-  --gg-wiz-lo: #756b58;
-  --gg-wiz-dark: #383226;
-  --gg-wiz-title-bg: linear-gradient(90deg, #2a2010 0%, #5c4314 55%, #3d2c0d 100%);
-  --gg-wiz-title-ink: #ffffff;
-  --gg-wiz-title-pill-bg: rgba(26, 20, 10, 0.45);
-  --gg-wiz-title-pill-border: rgba(242, 223, 171, 0.48);
-  --gg-wiz-btn-face: #dcd2bd;
-  --gg-wiz-btn-active: #c7bca4;
-  --gg-wiz-accent: #6c4700;
-  --gg-wiz-focus: #6c4700;
-  --gg-wiz-sidebar-bg: linear-gradient(180deg, #1a150d 0%, #2c2314 52%, #16120b 100%);
+  --gg-wiz-ink: #111111;
+  --gg-wiz-muted: #2d3626;
+  --gg-wiz-hi: #f2efe4;
+  --gg-wiz-mid: #b8c2aa;
+  --gg-wiz-lo: #6c735e;
+  --gg-wiz-dark: #2c3024;
+  --gg-wiz-title-bg: linear-gradient(180deg, #c8a45c 0%, #f5e5bd 52%, #d2b068 100%);
+  --gg-wiz-title-ink: #111111;
+  --gg-wiz-title-pill-bg: rgba(255, 255, 255, 0.58);
+  --gg-wiz-title-pill-border: rgba(44, 48, 36, 0.45);
+  --gg-wiz-btn-face: #e6c88a;
+  --gg-wiz-btn-active: #c89f58;
+  --gg-wiz-accent: #664708;
+  --gg-wiz-focus: #664708;
+  --gg-wiz-sidebar-bg: linear-gradient(180deg, #1b2217 0%, #2a3324 52%, #151b12 100%);
   --gg-wiz-sidebar-ink: #ffffff;
-  --gg-wiz-sidebar-muted: #f2dfab;
-  --mantine-color-body: #ddd5c3;
-  --mantine-color-text: #17140f;
-  --mantine-color-dimmed: #4c4437;
-  --mantine-color-default-border: #756b58;
-  --mantine-color-default-hover: #d1c7b2;
-  --mantine-color-anchor: #6c4700;
-  --mantine-primary-color-filled: #6c4700;
-  --mantine-primary-color-filled-hover: #553800;
-  --mantine-primary-color-contrast: #ffffff;
-  --mantine-color-error: #a61d14;
-  --mantine-color-red-text: #a61d14;
+  --gg-wiz-sidebar-muted: #f2dfa8;
+  --mantine-color-body: #c1ceb5;
+  --mantine-color-text: #111111;
+  --mantine-color-dimmed: #2d3626;
+  --mantine-color-default-border: #6c735e;
+  --mantine-color-default-hover: #d8c89c;
+  --mantine-color-anchor: #5f4408;
+  --mantine-primary-color-filled: #cfa03a;
+  --mantine-primary-color-filled-hover: #d9ab44;
+  --mantine-color-tournament-filled: var(--mantine-primary-color-filled);
+  --mantine-color-tournament-filled-hover: var(--mantine-primary-color-filled-hover);
+  --mantine-primary-color-contrast: #111111;
+  --mantine-color-error: #780f12;
+  --mantine-color-red-text: #780f12;
   --mantine-color-red-filled: #b42318;
   --mantine-color-red-filled-hover: #911b12;
-  --mantine-color-red-light-color: #a61d14;
-  --mantine-color-red-outline: #a61d14;
+  --mantine-color-red-light-color: #780f12;
+  --mantine-color-red-outline: #780f12;
   --mantine-color-red-7: #b42318;
-  --mantine-color-orange-text: #8a330c;
+  --mantine-color-orange-text: #6e2200;
   --mantine-color-orange-filled: #9a3412;
   --mantine-color-orange-filled-hover: #7c2a0d;
-  --mantine-color-orange-light-color: #8a330c;
-  --mantine-color-orange-outline: #8a330c;
+  --mantine-color-orange-light-color: #6e2200;
+  --mantine-color-orange-outline: #6e2200;
   --mantine-color-orange-7: #9a3412;
-  --mantine-color-green-text: #145932;
+  --mantine-color-green-text: #124f27;
   --mantine-color-green-filled: #145932;
   --mantine-color-green-filled-hover: #0f4627;
-  --mantine-color-green-light-color: #145932;
-  --mantine-color-green-outline: #145932;
-  --mantine-color-blue-text: #12438f;
+  --mantine-color-green-light-color: #124f27;
+  --mantine-color-green-outline: #124f27;
+  --mantine-color-blue-text: #113b82;
   --mantine-color-blue-filled: #12438f;
   --mantine-color-blue-filled-hover: #0d3470;
-  --mantine-color-blue-light-color: #12438f;
-  --mantine-color-blue-outline: #12438f;
-  --mantine-color-yellow-text: #6e4800;
-  --mantine-color-yellow-light-color: #6e4800;
-  --mantine-color-yellow-outline: #6e4800;
+  --mantine-color-blue-light-color: #113b82;
+  --mantine-color-blue-outline: #113b82;
+  --mantine-color-yellow-text: #5f4408;
+  --mantine-color-yellow-light-color: #5f4408;
+  --mantine-color-yellow-outline: #5f4408;
   --mantine-color-yellow-light: #fef3c7;
-  --mantine-color-gray-text: #484237;
-  --mantine-color-gray-filled: #494338;
-  --mantine-color-gray-filled-hover: #39342b;
-  --mantine-color-gray-light-color: #484237;
-  --mantine-color-gray-outline: #484237;
-  --mantine-color-teal-text: #0c574a;
+  --mantine-color-gray-text: #2d3626;
+  --mantine-color-gray-filled: #3d4635;
+  --mantine-color-gray-filled-hover: #2d3626;
+  --mantine-color-gray-light-color: #2d3626;
+  --mantine-color-gray-outline: #2d3626;
+  --mantine-color-teal-text: #0c4f44;
   --mantine-color-teal-filled: #0c574a;
   --mantine-color-teal-filled-hover: #08443a;
-  --mantine-color-teal-light-color: #0c574a;
-  --mantine-color-teal-outline: #0c574a;
-  --mantine-color-cyan-text: #0b4f63;
+  --mantine-color-teal-light-color: #0c4f44;
+  --mantine-color-teal-outline: #0c4f44;
+  --mantine-color-cyan-text: #0b485b;
   --mantine-color-cyan-filled: #0b4f63;
   --mantine-color-cyan-filled-hover: #083d4d;
-  --mantine-color-cyan-light-color: #0b4f63;
-  --mantine-color-cyan-outline: #0b4f63;
-  --mantine-color-grape-text: #6e2685;
-  --gg-panel: #ddd5c3;
-  --gg-card: #f6f2e8;
-  --gg-handle: #685f4d;
-  --gg-warn: #8a330c;
+  --mantine-color-cyan-light-color: #0b485b;
+  --mantine-color-cyan-outline: #0b485b;
+  --mantine-color-grape-text: #521866;
+  --gg-panel: #c1ceb5;
+  --gg-card: #d6dfd0;
+  --gg-handle: #5b634f;
+  --gg-warn: #6e2200;
   --gg-warn-bg: #fff2e5;
   --gg-warn-bd: #d9a06c;
-  --gg-bad: #a61d14;
+  --gg-bad: #780f12;
   --gg-bad-bg: #fdecea;
   --gg-bad-bd: #e39a93;
-  --gg-ok: #145932;
+  --gg-ok: #124f27;
   --gg-ok-bg: #e4f3ea;
   --gg-tint: #efe4c6;
-  --gg-classic-header-bg: linear-gradient(90deg, #f6f2e8 0%, #eae2ce 58%, #ddd2b4 100%);
-  --gg-classic-header-rule: #855805;
-  --gg-classic-table-head-bg: #d8cfba;
-  --gg-classic-btn-bg: #dcd2bd;
-  --gg-classic-btn-hover: #e7decb;
-  --gg-classic-btn-active: #c7bca4;
-  --gg-classic-primary-bg: linear-gradient(180deg, #855805 0%, #6b4503 50%, #573702 100%);
-  --gg-classic-primary-hover: linear-gradient(180deg, #946308 0%, #764c04 50%, #613d02 100%);
-  --gg-classic-primary-ink: #ffffff;
-  --gg-ut-body-tex: repeating-linear-gradient(180deg, rgba(255, 252, 240, 0.14) 0px, rgba(255, 252, 240, 0.14) 1px, rgba(56, 50, 38, 0.03) 1px, rgba(56, 50, 38, 0.03) 3px);
-  --gg-ut-btn-tex:
-    repeating-linear-gradient(180deg, rgba(255, 252, 242, 0.18) 0px, rgba(255, 252, 242, 0.18) 1px, rgba(56, 50, 38, 0.05) 1px, rgba(56, 50, 38, 0.05) 3px),
-    linear-gradient(180deg, #ece6d7 0%, #dcd2bd 46%, #cec3ab 52%, #dbd2be 100%);
-  --gg-ut-btn-hover-tex:
-    repeating-linear-gradient(180deg, rgba(255, 253, 246, 0.22) 0px, rgba(255, 253, 246, 0.22) 1px, rgba(56, 50, 38, 0.04) 1px, rgba(56, 50, 38, 0.04) 3px),
-    linear-gradient(180deg, #f5f0e2 0%, #e7decb 46%, #d9ceb7 52%, #e6decb 100%);
-  --gg-ut-btn-active-tex:
-    repeating-linear-gradient(180deg, rgba(56, 50, 38, 0.06) 0px, rgba(56, 50, 38, 0.06) 1px, rgba(255, 252, 242, 0.08) 1px, rgba(255, 252, 242, 0.08) 3px),
-    linear-gradient(180deg, #c7bca4 0%, #d4cab4 55%, #ded5c1 100%);
-  --gg-ut-primary-tex:
-    repeating-linear-gradient(180deg, rgba(255, 236, 179, 0.12) 0px, rgba(255, 236, 179, 0.12) 1px, rgba(0, 0, 0, 0.14) 1px, rgba(0, 0, 0, 0.14) 3px),
-    linear-gradient(180deg, #855805 0%, #6b4503 48%, #573702 52%, #684303 100%);
-  --gg-ut-primary-hover-tex:
-    repeating-linear-gradient(180deg, rgba(255, 240, 194, 0.14) 0px, rgba(255, 240, 194, 0.14) 1px, rgba(0, 0, 0, 0.12) 1px, rgba(0, 0, 0, 0.12) 3px),
-    linear-gradient(180deg, #946308 0%, #764c04 48%, #613d02 52%, #744a04 100%);
-  --gg-ut-primary-hi: #e7c268;
-  --gg-ut-primary-lo: #2b1a00;
-  --gg-ut-chrome-tex:
-    repeating-linear-gradient(180deg, rgba(255, 252, 242, 0.16) 0px, rgba(255, 252, 242, 0.16) 1px, rgba(56, 50, 38, 0.04) 1px, rgba(56, 50, 38, 0.04) 3px),
-    linear-gradient(180deg, #e7dfd0 0%, #d7ceba 100%);
-  --gg-ut-title-tex:
-    repeating-linear-gradient(180deg, rgba(255, 232, 163, 0.12) 0px, rgba(255, 232, 163, 0.12) 1px, rgba(0, 0, 0, 0.22) 1px, rgba(0, 0, 0, 0.22) 3px),
-    linear-gradient(90deg, #2a2010 0%, #5c4314 55%, #3d2c0d 100%);
-  --gg-ut-header-tex:
-    repeating-linear-gradient(180deg, rgba(255, 250, 235, 0.16) 0px, rgba(255, 250, 235, 0.16) 1px, rgba(80, 62, 24, 0.035) 1px, rgba(80, 62, 24, 0.035) 3px),
-    linear-gradient(90deg, #f6f2e8 0%, #eae2ce 58%, #ddd2b4 100%);
+  --gg-classic-header-bg: linear-gradient(90deg, #e0e7da 0%, #efe4c6 55%, #dfca98 100%);
+  --gg-classic-header-rule: #785510;
+  --gg-classic-table-head-bg: #dfca98;
+  --gg-classic-btn-bg: #e6c88a;
+  --gg-classic-btn-hover: #edd39b;
+  --gg-classic-btn-active: #c89f58;
+  --gg-classic-primary-bg: linear-gradient(180deg, #fcebb8 0%, #e7bd58 46%, #cfa03a 100%);
+  --gg-classic-primary-hover: linear-gradient(180deg, #fff2c9 0%, #efc96b 46%, #d9ab44 100%);
+  --gg-classic-primary-ink: #111111;
+  --gg-ut-body-tex: linear-gradient(108deg, #aebda1 0%, #c1ceb5 42%, #d6dfd0 78%, #e0e7da 100%);
+  --gg-ut-btn-tex: linear-gradient(180deg, #faf0d7 0%, #e6c88a 46%, #cfa660 100%);
+  --gg-ut-btn-hover-tex: linear-gradient(180deg, #fff6e2 0%, #edd39b 46%, #d9b26e 100%);
+  --gg-ut-btn-active-tex: linear-gradient(180deg, #c89f58 0%, #dec082 55%, #e8d29d 100%);
+  --gg-ut-primary-tex: linear-gradient(180deg, #fcebb8 0%, #e7bd58 46%, #cfa03a 100%);
+  --gg-ut-primary-hover-tex: linear-gradient(180deg, #fff2c9 0%, #efc96b 46%, #d9ab44 100%);
+  --gg-ut-primary-hi: #fff2cc;
+  --gg-ut-primary-lo: #4a3508;
+  --gg-ut-chrome-tex: linear-gradient(180deg, #f3e4be 0%, #dfca98 100%);
+  --gg-ut-title-tex: linear-gradient(180deg, #c8a45c 0%, #f5e5bd 52%, #d2b068 100%);
+  --gg-ut-header-tex: linear-gradient(90deg, #e0e7da 0%, #efe4c6 55%, #dfca98 100%);
   --gg-ut-sidebar-tex:
-    linear-gradient(rgba(235, 190, 64, 0.10) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(235, 190, 64, 0.10) 1px, transparent 1px),
-    repeating-linear-gradient(135deg, rgba(255, 235, 175, 0.03) 0px, rgba(255, 235, 175, 0.03) 2px, transparent 2px, transparent 6px),
-    linear-gradient(180deg, #1a150d 0%, #2c2314 52%, #16120b 100%);
-  --gg-ut-sidebar-accent: #f0b92b;
+    linear-gradient(rgba(235, 195, 85, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(235, 195, 85, 0.08) 1px, transparent 1px),
+    linear-gradient(180deg, #1b2217 0%, #2a3324 52%, #151b12 100%);
+  --gg-ut-sidebar-accent: #f0c458;
   --gg-ut-sidebar-label: #ebd084;
-  --gg-ut-sidebar-dim: #f2dfab;
+  --gg-ut-sidebar-dim: #f2dfa8;
   --gg-ut-sidebar-divider: rgba(235, 208, 132, 0.28);
-  --gg-ut-sidebar-active-bg: linear-gradient(90deg, rgba(240, 185, 43, 0.28) 0%, rgba(168, 118, 18, 0.16) 100%);
-  --gg-ut-sidebar-active-bd: rgba(240, 185, 43, 0.68);
-  --gg-ut-sidebar-seam: rgba(240, 185, 43, 0.28);
-  --gg-ut-hover-rim: #f3d57c;
-  --gg-ut-tab-accent: #855805;
-  --gg-ut-title-trim: #e7c268;
-  --gg-ut-active-row-bg: #6b4503;
-  --gg-ut-active-row-dim: #fef3c7;
+  --gg-ut-sidebar-active-bg: linear-gradient(90deg, rgba(240, 196, 88, 0.28) 0%, rgba(168, 128, 36, 0.16) 100%);
+  --gg-ut-sidebar-active-bd: rgba(240, 196, 88, 0.68);
+  --gg-ut-sidebar-seam: rgba(240, 196, 88, 0.28);
+  --gg-ut-hover-rim: #fff1c2;
+  --gg-ut-tab-accent: #785510;
+  --gg-ut-title-trim: #6c5320;
+  --gg-ut-active-row-bg: #e6c88a;
+  --gg-ut-active-row-dim: #2b2008;
+}
+
+:root:root[data-gg-theme='tournament'][data-gg-palette='ice'][data-mantine-color-scheme='light'] {
+  --gg-wiz-desktop: #38405a;
+  --gg-wiz-desktop-edge: #212638;
+  --gg-wiz-face: #c2c7dc;
+  --gg-wiz-pane: #e3e6f2;
+  --gg-wiz-field: #ffffff;
+  --gg-wiz-ink: #111111;
+  --gg-wiz-muted: #2a2f42;
+  --gg-wiz-hi: #f2f4fa;
+  --gg-wiz-mid: #b8bfd6;
+  --gg-wiz-lo: #666e88;
+  --gg-wiz-dark: #252b3b;
+  --gg-wiz-title-bg: linear-gradient(180deg, #acc3e2 0%, #ebf2fc 52%, #9eb9db 100%);
+  --gg-wiz-title-ink: #111111;
+  --gg-wiz-title-pill-bg: rgba(255, 255, 255, 0.58);
+  --gg-wiz-title-pill-border: rgba(37, 43, 59, 0.45);
+  --gg-wiz-btn-face: #bed4ed;
+  --gg-wiz-btn-active: #95b5da;
+  --gg-wiz-accent: #1d467a;
+  --gg-wiz-focus: #1d467a;
+  --gg-wiz-sidebar-bg: linear-gradient(180deg, #151b2c 0%, #232c45 52%, #111626 100%);
+  --gg-wiz-sidebar-ink: #ffffff;
+  --gg-wiz-sidebar-muted: #d4e3fc;
+  --mantine-color-body: #c2c7dc;
+  --mantine-color-text: #111111;
+  --mantine-color-dimmed: #2a2f42;
+  --mantine-color-default-border: #666e88;
+  --mantine-color-default-hover: #cddaf0;
+  --mantine-color-anchor: #1d467a;
+  --mantine-primary-color-filled: #82a8d8;
+  --mantine-primary-color-filled-hover: #91b5e2;
+  --mantine-color-tournament-filled: var(--mantine-primary-color-filled);
+  --mantine-color-tournament-filled-hover: var(--mantine-primary-color-filled-hover);
+  --mantine-primary-color-contrast: #111111;
+  --mantine-color-error: #780f12;
+  --mantine-color-red-text: #780f12;
+  --mantine-color-red-filled: #b42318;
+  --mantine-color-red-filled-hover: #911b12;
+  --mantine-color-red-light-color: #780f12;
+  --mantine-color-red-outline: #780f12;
+  --mantine-color-red-7: #b42318;
+  --mantine-color-orange-text: #6e2200;
+  --mantine-color-orange-filled: #9a3412;
+  --mantine-color-orange-filled-hover: #7c2a0d;
+  --mantine-color-orange-light-color: #6e2200;
+  --mantine-color-orange-outline: #6e2200;
+  --mantine-color-orange-7: #9a3412;
+  --mantine-color-green-text: #124f27;
+  --mantine-color-green-filled: #145932;
+  --mantine-color-green-filled-hover: #0f4627;
+  --mantine-color-green-light-color: #124f27;
+  --mantine-color-green-outline: #124f27;
+  --mantine-color-blue-text: #113b82;
+  --mantine-color-blue-filled: #12438f;
+  --mantine-color-blue-filled-hover: #0d3470;
+  --mantine-color-blue-light-color: #113b82;
+  --mantine-color-blue-outline: #113b82;
+  --mantine-color-yellow-text: #5f4408;
+  --mantine-color-yellow-light-color: #5f4408;
+  --mantine-color-yellow-outline: #5f4408;
+  --mantine-color-yellow-light: #fef3c7;
+  --mantine-color-gray-text: #2a2f42;
+  --mantine-color-gray-filled: #38405a;
+  --mantine-color-gray-filled-hover: #2a2f42;
+  --mantine-color-gray-light-color: #2a2f42;
+  --mantine-color-gray-outline: #2a2f42;
+  --mantine-color-teal-text: #0c4f44;
+  --mantine-color-teal-filled: #0c574a;
+  --mantine-color-teal-filled-hover: #08443a;
+  --mantine-color-teal-light-color: #0c4f44;
+  --mantine-color-teal-outline: #0c4f44;
+  --mantine-color-cyan-text: #0b485b;
+  --mantine-color-cyan-filled: #0b4f63;
+  --mantine-color-cyan-filled-hover: #083d4d;
+  --mantine-color-cyan-light-color: #0b485b;
+  --mantine-color-cyan-outline: #0b485b;
+  --mantine-color-grape-text: #521866;
+  --gg-panel: #c2c7dc;
+  --gg-card: #d8dcea;
+  --gg-handle: #5c6582;
+  --gg-warn: #6e2200;
+  --gg-warn-bg: #fff2e5;
+  --gg-warn-bd: #d9a06c;
+  --gg-bad: #780f12;
+  --gg-bad-bg: #fdecea;
+  --gg-bad-bd: #e39a93;
+  --gg-ok: #124f27;
+  --gg-ok-bg: #e4f3ea;
+  --gg-tint: #d4e0f2;
+  --gg-classic-header-bg: linear-gradient(90deg, #e3e6f2 0%, #d4e0f0 55%, #b7cbe3 100%);
+  --gg-classic-header-rule: #345685;
+  --gg-classic-table-head-bg: #c6d6ea;
+  --gg-classic-btn-bg: #bed4ed;
+  --gg-classic-btn-hover: #cce0f5;
+  --gg-classic-btn-active: #95b5da;
+  --gg-classic-primary-bg: linear-gradient(180deg, #e6f1ff 0%, #a5c4ea 46%, #82a8d8 100%);
+  --gg-classic-primary-hover: linear-gradient(180deg, #f0f6ff 0%, #b4d0f2 46%, #91b5e2 100%);
+  --gg-classic-primary-ink: #111111;
+  --gg-ut-body-tex: linear-gradient(108deg, #aeb4cc 0%, #c2c7dc 42%, #d8dcea 78%, #e3e6f2 100%);
+  --gg-ut-btn-tex: linear-gradient(180deg, #edf4ff 0%, #bed4ed 46%, #9bbbe0 100%);
+  --gg-ut-btn-hover-tex: linear-gradient(180deg, #f5f9ff 0%, #cce0f5 46%, #aac7e8 100%);
+  --gg-ut-btn-active-tex: linear-gradient(180deg, #95b5da 0%, #b5cde8 55%, #cde0f5 100%);
+  --gg-ut-primary-tex: linear-gradient(180deg, #e6f1ff 0%, #a5c4ea 46%, #82a8d8 100%);
+  --gg-ut-primary-hover-tex: linear-gradient(180deg, #f0f6ff 0%, #b4d0f2 46%, #91b5e2 100%);
+  --gg-ut-primary-hi: #f2f7ff;
+  --gg-ut-primary-lo: #233c5c;
+  --gg-ut-chrome-tex: linear-gradient(180deg, #e1ebf7 0%, #b7cbe3 100%);
+  --gg-ut-title-tex: linear-gradient(180deg, #acc3e2 0%, #ebf2fc 52%, #9eb9db 100%);
+  --gg-ut-header-tex: linear-gradient(90deg, #e3e6f2 0%, #d4e0f0 55%, #b7cbe3 100%);
+  --gg-ut-sidebar-tex:
+    linear-gradient(rgba(155, 195, 245, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(155, 195, 245, 0.08) 1px, transparent 1px),
+    linear-gradient(180deg, #151b2c 0%, #232c45 52%, #111626 100%);
+  --gg-ut-sidebar-accent: #8ac8ff;
+  --gg-ut-sidebar-label: #b8d7fc;
+  --gg-ut-sidebar-dim: #d4e3fc;
+  --gg-ut-sidebar-divider: rgba(184, 215, 252, 0.28);
+  --gg-ut-sidebar-active-bg: linear-gradient(90deg, rgba(138, 200, 255, 0.28) 0%, rgba(64, 112, 176, 0.18) 100%);
+  --gg-ut-sidebar-active-bd: rgba(155, 208, 255, 0.68);
+  --gg-ut-sidebar-seam: rgba(155, 208, 255, 0.28);
+  --gg-ut-hover-rim: #f2f7ff;
+  --gg-ut-tab-accent: #345685;
+  --gg-ut-title-trim: #3b5578;
+  --gg-ut-active-row-bg: #bed4ed;
+  --gg-ut-active-row-dim: #142236;
 }
 
 :root:root[data-gg-theme='tournament'][data-mantine-color-scheme='dark'] {
-  --gg-wiz-desktop: #0c1017;
-  --gg-wiz-desktop-edge: #06080c;
-  --gg-wiz-face: #1b212a;
-  --gg-wiz-pane: #141921;
-  --gg-wiz-field: #0d1117;
-  --gg-wiz-ink: #eef3fa;
-  --gg-wiz-muted: #b0bccf;
-  --gg-wiz-hi: #55647a;
-  --gg-wiz-mid: #2c3543;
-  --gg-wiz-lo: #0f141c;
-  --gg-wiz-dark: #06080c;
-  --gg-wiz-title-bg: linear-gradient(90deg, #10243d 0%, #1f4875 58%, #153154 100%);
+  --gg-wiz-desktop: #10140e;
+  --gg-wiz-desktop-edge: #070906;
+  --gg-wiz-face: #232b1f;
+  --gg-wiz-pane: #1c2319;
+  --gg-wiz-field: #121710;
+  --gg-wiz-ink: #f3efe4;
+  --gg-wiz-muted: #c8ccb8;
+  --gg-wiz-hi: #6e684f;
+  --gg-wiz-mid: #3a4030;
+  --gg-wiz-lo: #12160f;
+  --gg-wiz-dark: #090b08;
+  --gg-wiz-title-bg: linear-gradient(180deg, #634918 0%, #8c6b29 48%, #543e14 100%);
   --gg-wiz-title-ink: #ffffff;
-  --gg-wiz-title-pill-bg: rgba(9, 18, 32, 0.5);
-  --gg-wiz-title-pill-border: rgba(140, 197, 248, 0.38);
-  --gg-wiz-btn-face: #29323f;
-  --gg-wiz-btn-active: #1b222c;
-  --gg-wiz-accent: #7ec8ff;
-  --gg-wiz-focus: #f2c94c;
-  --gg-wiz-sidebar-bg: linear-gradient(180deg, #0d131c 0%, #172333 52%, #0c1119 100%);
-  --gg-wiz-sidebar-ink: #eef4fc;
-  --gg-wiz-sidebar-muted: #bdd4ee;
-  --mantine-color-body: #1b212a;
-  --mantine-color-text: #eef3fa;
-  --mantine-color-dimmed: #b0bccf;
-  --mantine-color-default-border: #46546a;
-  --mantine-color-default-hover: #29323f;
-  --mantine-color-anchor: #7ec8ff;
-  --mantine-primary-color-filled: #205187;
-  --mantine-primary-color-filled-hover: #2b63a3;
+  --gg-wiz-title-pill-bg: rgba(15, 19, 12, 0.55);
+  --gg-wiz-title-pill-border: rgba(242, 223, 171, 0.45);
+  --gg-wiz-btn-face: #3d341d;
+  --gg-wiz-btn-active: #241e10;
+  --gg-wiz-accent: #f3cd66;
+  --gg-wiz-focus: #f3cd66;
+  --gg-wiz-sidebar-bg: linear-gradient(180deg, #131810 0%, #1f271a 52%, #0e120c 100%);
+  --gg-wiz-sidebar-ink: #f5f2e8;
+  --gg-wiz-sidebar-muted: #ebdba8;
+  --mantine-color-body: #232b1f;
+  --mantine-color-text: #f3efe4;
+  --mantine-color-dimmed: #c8ccb8;
+  --mantine-color-default-border: #555942;
+  --mantine-color-default-hover: #3d341d;
+  --mantine-color-anchor: #f3cd66;
+  --mantine-primary-color-filled: #6b4c12;
+  --mantine-primary-color-filled-hover: #7a5715;
+  --mantine-color-tournament-filled: var(--mantine-primary-color-filled);
+  --mantine-color-tournament-filled-hover: var(--mantine-primary-color-filled-hover);
   --mantine-primary-color-contrast: #ffffff;
   --mantine-color-error: #ff9b91;
   --mantine-color-red-text: #ff9b91;
@@ -3135,11 +3268,11 @@ button.gg-quake-tile {
   --mantine-color-yellow-text: #fde047;
   --mantine-color-yellow-light-color: #fde047;
   --mantine-color-yellow-outline: #fde047;
-  --mantine-color-gray-text: #c1c8d6;
-  --mantine-color-gray-filled: #465063;
-  --mantine-color-gray-filled-hover: #374050;
-  --mantine-color-gray-light-color: #c1c8d6;
-  --mantine-color-gray-outline: #c1c8d6;
+  --mantine-color-gray-text: #c8ccb8;
+  --mantine-color-gray-filled: #4b5240;
+  --mantine-color-gray-filled-hover: #3b4232;
+  --mantine-color-gray-light-color: #c8ccb8;
+  --mantine-color-gray-outline: #c8ccb8;
   --mantine-color-teal-text: #5eead4;
   --mantine-color-teal-filled: #0c574a;
   --mantine-color-teal-filled-hover: #08443a;
@@ -3151,9 +3284,9 @@ button.gg-quake-tile {
   --mantine-color-cyan-light-color: #67e8f9;
   --mantine-color-cyan-outline: #67e8f9;
   --mantine-color-grape-text: #d8b4fe;
-  --gg-panel: #1b212a;
-  --gg-card: #141921;
-  --gg-handle: #4b5a70;
+  --gg-panel: #232b1f;
+  --gg-card: #2b3426;
+  --gg-handle: #5b5944;
   --gg-warn: #fdba74;
   --gg-warn-bg: #362717;
   --gg-warn-bd: #70502a;
@@ -3162,60 +3295,167 @@ button.gg-quake-tile {
   --gg-bad-bd: #7a3a3f;
   --gg-ok: #7ddba3;
   --gg-ok-bg: #183024;
-  --gg-tint: #182b44;
-  --gg-classic-header-bg: linear-gradient(90deg, #161c25 0%, #1c2737 55%, #1f324b 100%);
-  --gg-classic-header-rule: #d49b1a;
-  --gg-classic-table-head-bg: #222a36;
-  --gg-classic-btn-bg: #29323f;
-  --gg-classic-btn-hover: #333e4f;
-  --gg-classic-btn-active: #1b222c;
-  --gg-classic-primary-bg: linear-gradient(180deg, #2b63a3 0%, #1d497d 50%, #153761 100%);
-  --gg-classic-primary-hover: linear-gradient(180deg, #3470b5 0%, #23558f 50%, #1a4270 100%);
+  --gg-tint: #2d2918;
+  --gg-classic-header-bg: linear-gradient(90deg, #1f261b 0%, #2b3222 55%, #3d3520 100%);
+  --gg-classic-header-rule: #d4a644;
+  --gg-classic-table-head-bg: #323424;
+  --gg-classic-btn-bg: #3d341d;
+  --gg-classic-btn-hover: #4b4024;
+  --gg-classic-btn-active: #241e10;
+  --gg-classic-primary-bg: linear-gradient(180deg, #8a641b 0%, #6b4c12 46%, #4f370c 100%);
+  --gg-classic-primary-hover: linear-gradient(180deg, #9c7221 0%, #7a5715 46%, #5c400e 100%);
   --gg-classic-primary-ink: #ffffff;
-  --gg-ut-body-tex: repeating-linear-gradient(180deg, rgba(200, 224, 255, 0.03) 0px, rgba(200, 224, 255, 0.03) 1px, rgba(0, 0, 0, 0.10) 1px, rgba(0, 0, 0, 0.10) 3px);
-  --gg-ut-btn-tex:
-    repeating-linear-gradient(180deg, rgba(185, 214, 248, 0.06) 0px, rgba(185, 214, 248, 0.06) 1px, rgba(0, 0, 0, 0.18) 1px, rgba(0, 0, 0, 0.18) 3px),
-    linear-gradient(180deg, #374252 0%, #29323f 46%, #202834 52%, #2b3443 100%);
-  --gg-ut-btn-hover-tex:
-    repeating-linear-gradient(180deg, rgba(200, 224, 255, 0.08) 0px, rgba(200, 224, 255, 0.08) 1px, rgba(0, 0, 0, 0.15) 1px, rgba(0, 0, 0, 0.15) 3px),
-    linear-gradient(180deg, #424f63 0%, #333e4f 46%, #293241 52%, #354153 100%);
-  --gg-ut-btn-active-tex:
-    repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.22) 0px, rgba(0, 0, 0, 0.22) 1px, rgba(185, 214, 248, 0.04) 1px, rgba(185, 214, 248, 0.04) 3px),
-    linear-gradient(180deg, #1b222c 0%, #232c39 55%, #2a3444 100%);
-  --gg-ut-primary-tex:
-    repeating-linear-gradient(180deg, rgba(190, 225, 255, 0.09) 0px, rgba(190, 225, 255, 0.09) 1px, rgba(0, 0, 0, 0.20) 1px, rgba(0, 0, 0, 0.20) 3px),
-    linear-gradient(180deg, #2b63a3 0%, #1d497d 48%, #153761 52%, #1d487a 100%);
-  --gg-ut-primary-hover-tex:
-    repeating-linear-gradient(180deg, rgba(205, 232, 255, 0.11) 0px, rgba(205, 232, 255, 0.11) 1px, rgba(0, 0, 0, 0.18) 1px, rgba(0, 0, 0, 0.18) 3px),
-    linear-gradient(180deg, #3470b5 0%, #23558f 48%, #1a4270 52%, #23548c 100%);
-  --gg-ut-primary-hi: #8cc5f8;
-  --gg-ut-primary-lo: #071326;
-  --gg-ut-chrome-tex:
-    repeating-linear-gradient(180deg, rgba(185, 214, 248, 0.04) 0px, rgba(185, 214, 248, 0.04) 1px, rgba(0, 0, 0, 0.16) 1px, rgba(0, 0, 0, 0.16) 3px),
-    linear-gradient(180deg, #242c38 0%, #1a212b 100%);
-  --gg-ut-title-tex:
-    repeating-linear-gradient(180deg, rgba(160, 210, 255, 0.11) 0px, rgba(160, 210, 255, 0.11) 1px, rgba(0, 0, 0, 0.28) 1px, rgba(0, 0, 0, 0.28) 3px),
-    linear-gradient(90deg, #10243d 0%, #1f4875 58%, #153154 100%);
-  --gg-ut-header-tex:
-    repeating-linear-gradient(180deg, rgba(185, 214, 248, 0.04) 0px, rgba(185, 214, 248, 0.04) 1px, rgba(0, 0, 0, 0.14) 1px, rgba(0, 0, 0, 0.14) 3px),
-    linear-gradient(90deg, #161c25 0%, #1c2737 55%, #1f324b 100%);
+  --gg-ut-body-tex: linear-gradient(108deg, #1b2118 0%, #232b1f 45%, #2c3527 100%);
+  --gg-ut-btn-tex: linear-gradient(180deg, #524628 0%, #3d341d 46%, #2c2514 100%);
+  --gg-ut-btn-hover-tex: linear-gradient(180deg, #635531 0%, #4b4024 46%, #38301a 100%);
+  --gg-ut-btn-active-tex: linear-gradient(180deg, #241e10 0%, #342c18 55%, #423820 100%);
+  --gg-ut-primary-tex: linear-gradient(180deg, #8a641b 0%, #6b4c12 46%, #4f370c 100%);
+  --gg-ut-primary-hover-tex: linear-gradient(180deg, #9c7221 0%, #7a5715 46%, #5c400e 100%);
+  --gg-ut-primary-hi: #e2be6e;
+  --gg-ut-primary-lo: #1c1303;
+  --gg-ut-chrome-tex: linear-gradient(180deg, #3c3624 0%, #272418 100%);
+  --gg-ut-title-tex: linear-gradient(180deg, #634918 0%, #8c6b29 48%, #543e14 100%);
+  --gg-ut-header-tex: linear-gradient(90deg, #1f261b 0%, #2b3222 55%, #3d3520 100%);
   --gg-ut-sidebar-tex:
-    linear-gradient(rgba(125, 200, 255, 0.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(125, 200, 255, 0.08) 1px, transparent 1px),
-    repeating-linear-gradient(135deg, rgba(180, 215, 255, 0.03) 0px, rgba(180, 215, 255, 0.03) 2px, transparent 2px, transparent 6px),
-    linear-gradient(180deg, #0d131c 0%, #172333 52%, #0c1119 100%);
-  --gg-ut-sidebar-accent: #f5b800;
-  --gg-ut-sidebar-label: #f2c94c;
-  --gg-ut-sidebar-dim: #bdd4ee;
-  --gg-ut-sidebar-divider: rgba(242, 201, 76, 0.28);
-  --gg-ut-sidebar-active-bg: linear-gradient(90deg, rgba(54, 116, 188, 0.40) 0%, rgba(30, 74, 128, 0.20) 100%);
-  --gg-ut-sidebar-active-bd: rgba(140, 197, 248, 0.62);
-  --gg-ut-sidebar-seam: rgba(140, 197, 248, 0.24);
+    linear-gradient(rgba(235, 195, 85, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(235, 195, 85, 0.08) 1px, transparent 1px),
+    linear-gradient(180deg, #131810 0%, #1f271a 52%, #0e120c 100%);
+  --gg-ut-sidebar-accent: #f3cd66;
+  --gg-ut-sidebar-label: #ebd084;
+  --gg-ut-sidebar-dim: #ebdba8;
+  --gg-ut-sidebar-divider: rgba(235, 208, 132, 0.28);
+  --gg-ut-sidebar-active-bg: linear-gradient(90deg, rgba(212, 166, 68, 0.28) 0%, rgba(128, 96, 28, 0.16) 100%);
+  --gg-ut-sidebar-active-bd: rgba(243, 205, 102, 0.62);
+  --gg-ut-sidebar-seam: rgba(243, 205, 102, 0.24);
+  --gg-ut-hover-rim: #cfa84e;
+  --gg-ut-tab-accent: #d4a644;
+  --gg-ut-title-trim: #b8913b;
+  --gg-ut-active-row-bg: #6b4c12;
+  --gg-ut-active-row-dim: #fef3c7;
+}
+
+:root:root[data-gg-theme='tournament'][data-gg-palette='ice'][data-mantine-color-scheme='dark'] {
+  --gg-wiz-desktop: #0e111b;
+  --gg-wiz-desktop-edge: #07080e;
+  --gg-wiz-face: #21273b;
+  --gg-wiz-pane: #181d2c;
+  --gg-wiz-field: #101420;
+  --gg-wiz-ink: #eef3fb;
+  --gg-wiz-muted: #bec8e0;
+  --gg-wiz-hi: #606d91;
+  --gg-wiz-mid: #333c59;
+  --gg-wiz-lo: #111521;
+  --gg-wiz-dark: #080a12;
+  --gg-wiz-title-bg: linear-gradient(180deg, #27446e 0%, #3a639c 48%, #20395c 100%);
+  --gg-wiz-title-ink: #ffffff;
+  --gg-wiz-title-pill-bg: rgba(11, 16, 28, 0.55);
+  --gg-wiz-title-pill-border: rgba(145, 198, 250, 0.42);
+  --gg-wiz-btn-face: #2c3854;
+  --gg-wiz-btn-active: #1a2133;
+  --gg-wiz-accent: #8ac8ff;
+  --gg-wiz-focus: #8ac8ff;
+  --gg-wiz-sidebar-bg: linear-gradient(180deg, #101421 0%, #1a2238 52%, #0c101a 100%);
+  --gg-wiz-sidebar-ink: #eef4fc;
+  --gg-wiz-sidebar-muted: #c2d7f6;
+  --mantine-color-body: #21273b;
+  --mantine-color-text: #eef3fb;
+  --mantine-color-dimmed: #bec8e0;
+  --mantine-color-default-border: #495578;
+  --mantine-color-default-hover: #2c3854;
+  --mantine-color-anchor: #8ac8ff;
+  --mantine-primary-color-filled: #22426b;
+  --mantine-primary-color-filled-hover: #2a4f80;
+  --mantine-color-tournament-filled: var(--mantine-primary-color-filled);
+  --mantine-color-tournament-filled-hover: var(--mantine-primary-color-filled-hover);
+  --mantine-primary-color-contrast: #ffffff;
+  --mantine-color-error: #ff9b91;
+  --mantine-color-red-text: #ff9b91;
+  --mantine-color-red-filled: #b42318;
+  --mantine-color-red-filled-hover: #911b12;
+  --mantine-color-red-light-color: #ff9b91;
+  --mantine-color-red-outline: #ff9b91;
+  --mantine-color-orange-text: #fdba74;
+  --mantine-color-orange-filled: #9a3412;
+  --mantine-color-orange-filled-hover: #7c2a0d;
+  --mantine-color-orange-light-color: #fdba74;
+  --mantine-color-orange-outline: #fdba74;
+  --mantine-color-green-text: #7ddba3;
+  --mantine-color-green-filled: #145932;
+  --mantine-color-green-filled-hover: #0f4627;
+  --mantine-color-green-light-color: #7ddba3;
+  --mantine-color-green-outline: #7ddba3;
+  --mantine-color-blue-text: #9ec5fe;
+  --mantine-color-blue-filled: #1e4b8f;
+  --mantine-color-blue-filled-hover: #173a70;
+  --mantine-color-blue-light-color: #9ec5fe;
+  --mantine-color-blue-outline: #9ec5fe;
+  --mantine-color-yellow-text: #fde047;
+  --mantine-color-yellow-light-color: #fde047;
+  --mantine-color-yellow-outline: #fde047;
+  --mantine-color-gray-text: #bec8e0;
+  --mantine-color-gray-filled: #434f6e;
+  --mantine-color-gray-filled-hover: #343f59;
+  --mantine-color-gray-light-color: #bec8e0;
+  --mantine-color-gray-outline: #bec8e0;
+  --mantine-color-teal-text: #5eead4;
+  --mantine-color-teal-filled: #0c574a;
+  --mantine-color-teal-filled-hover: #08443a;
+  --mantine-color-teal-light-color: #5eead4;
+  --mantine-color-teal-outline: #5eead4;
+  --mantine-color-cyan-text: #67e8f9;
+  --mantine-color-cyan-filled: #0b4f63;
+  --mantine-color-cyan-filled-hover: #083d4d;
+  --mantine-color-cyan-light-color: #67e8f9;
+  --mantine-color-cyan-outline: #67e8f9;
+  --mantine-color-grape-text: #d8b4fe;
+  --gg-panel: #21273b;
+  --gg-card: #283047;
+  --gg-handle: #515d80;
+  --gg-warn: #fdba74;
+  --gg-warn-bg: #362717;
+  --gg-warn-bd: #70502a;
+  --gg-bad: #ff9b91;
+  --gg-bad-bg: #381d20;
+  --gg-bad-bd: #7a3a3f;
+  --gg-ok: #7ddba3;
+  --gg-ok-bg: #183024;
+  --gg-tint: #1d2945;
+  --gg-classic-header-bg: linear-gradient(90deg, #1c2133 0%, #252d45 55%, #2b3a59 100%);
+  --gg-classic-header-rule: #70a7e0;
+  --gg-classic-table-head-bg: #2a344d;
+  --gg-classic-btn-bg: #2c3854;
+  --gg-classic-btn-hover: #364566;
+  --gg-classic-btn-active: #1a2133;
+  --gg-classic-primary-bg: linear-gradient(180deg, #315a8f 0%, #22426b 46%, #18304f 100%);
+  --gg-classic-primary-hover: linear-gradient(180deg, #3b69a6 0%, #2a4f80 46%, #1f3b61 100%);
+  --gg-classic-primary-ink: #ffffff;
+  --gg-ut-body-tex: linear-gradient(108deg, #1a1e2e 0%, #21273b 45%, #2b334d 100%);
+  --gg-ut-btn-tex: linear-gradient(180deg, #3c4b6e 0%, #2c3854 46%, #20293e 100%);
+  --gg-ut-btn-hover-tex: linear-gradient(180deg, #485b85 0%, #364566 46%, #293550 100%);
+  --gg-ut-btn-active-tex: linear-gradient(180deg, #1a2133 0%, #26314a 55%, #32405f 100%);
+  --gg-ut-primary-tex: linear-gradient(180deg, #315a8f 0%, #22426b 46%, #18304f 100%);
+  --gg-ut-primary-hover-tex: linear-gradient(180deg, #3b69a6 0%, #2a4f80 46%, #1f3b61 100%);
+  --gg-ut-primary-hi: #8ac4f7;
+  --gg-ut-primary-lo: #0a1426;
+  --gg-ut-chrome-tex: linear-gradient(180deg, #2c3752 0%, #1d2538 100%);
+  --gg-ut-title-tex: linear-gradient(180deg, #27446e 0%, #3a639c 48%, #20395c 100%);
+  --gg-ut-header-tex: linear-gradient(90deg, #1c2133 0%, #252d45 55%, #2b3a59 100%);
+  --gg-ut-sidebar-tex:
+    linear-gradient(rgba(155, 195, 245, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(155, 195, 245, 0.08) 1px, transparent 1px),
+    linear-gradient(180deg, #101421 0%, #1a2238 52%, #0c101a 100%);
+  --gg-ut-sidebar-accent: #8ac8ff;
+  --gg-ut-sidebar-label: #b8d7fc;
+  --gg-ut-sidebar-dim: #c2d7f6;
+  --gg-ut-sidebar-divider: rgba(184, 215, 252, 0.28);
+  --gg-ut-sidebar-active-bg: linear-gradient(90deg, rgba(58, 99, 156, 0.42) 0%, rgba(32, 57, 92, 0.22) 100%);
+  --gg-ut-sidebar-active-bd: rgba(138, 200, 255, 0.62);
+  --gg-ut-sidebar-seam: rgba(138, 200, 255, 0.24);
   --gg-ut-hover-rim: #7eaee0;
-  --gg-ut-tab-accent: #d49b1a;
-  --gg-ut-title-trim: #d49b1a;
-  --gg-ut-active-row-bg: #1f4f85;
-  --gg-ut-active-row-dim: #dbeafe;
+  --gg-ut-tab-accent: #70a7e0;
+  --gg-ut-title-trim: #5c89bf;
+  --gg-ut-active-row-bg: #22426b;
+  --gg-ut-active-row-dim: #e0edff;
 }
 
 :root[data-gg-theme='tournament'] body {
@@ -3226,7 +3466,7 @@ button.gg-quake-tile {
 :root[data-gg-theme='tournament'] .gg-rail.gg-side[data-side-region='sidebar'],
 :root[data-gg-theme='tournament'] [data-testid='drawer-sidebar'] .mantine-Drawer-body {
   background-image: var(--gg-ut-sidebar-tex);
-  background-size: 24px 24px, 24px 24px, 12px 12px, 100% 100%;
+  background-size: 24px 24px, 24px 24px, 100% 100%;
   --mantine-color-dimmed: var(--gg-ut-sidebar-dim);
   --mantine-color-anchor: var(--gg-ut-sidebar-dim);
   box-shadow: inset -1px 0 0 var(--gg-ut-sidebar-seam);
@@ -3310,13 +3550,20 @@ button.gg-quake-tile {
 }
 
 /* Primary filled UT99 forged gold / cobalt-steel buttons */
-:root[data-gg-theme='tournament'] .mantine-Button-root[data-variant='filled']:not(.gg-wiz-btn),
+:root[data-gg-theme='tournament'] .mantine-Button-root:is(
+  [data-variant='filled']:not([style*='--button-bg']),
+  [data-variant='filled'][style*='--mantine-color-installer-filled'],
+  [data-variant='filled'][style*='--mantine-color-tournament-filled'],
+  [data-variant='filled'][style*='--mantine-primary-color-filled'],
+  :not([data-variant]):not([style*='--button-bg'])
+):not(.gg-wiz-btn),
 :root[data-gg-theme='tournament'] .gg-minibtn-primary,
 :root[data-gg-theme='tournament'] .gg-send,
 :root[data-gg-theme='tournament'] .gg-wiz-btn-primary,
 :root[data-gg-theme='tournament'] :is(.gg-viewer-toggle[aria-pressed='true'], .gg-viewer-help-btn[aria-expanded='true']) {
   background-color: var(--mantine-primary-color-filled);
   background-image: var(--gg-ut-primary-tex);
+  --button-color: var(--gg-classic-primary-ink);
   color: var(--gg-classic-primary-ink);
   border-radius: 1px;
   border-top-color: var(--gg-ut-primary-hi);
@@ -3325,7 +3572,13 @@ button.gg-quake-tile {
   border-bottom-color: var(--gg-ut-primary-lo);
 }
 
-:root[data-gg-theme='tournament'] .mantine-Button-root[data-variant='filled']:not(.gg-wiz-btn):hover:not(:disabled),
+:root[data-gg-theme='tournament'] .mantine-Button-root:is(
+  [data-variant='filled']:not([style*='--button-bg']),
+  [data-variant='filled'][style*='--mantine-color-installer-filled'],
+  [data-variant='filled'][style*='--mantine-color-tournament-filled'],
+  [data-variant='filled'][style*='--mantine-primary-color-filled'],
+  :not([data-variant]):not([style*='--button-bg'])
+):not(.gg-wiz-btn):hover:not(:disabled),
 :root[data-gg-theme='tournament'] .gg-minibtn-primary:hover:not(:disabled),
 :root[data-gg-theme='tournament'] .gg-send:hover:not(:disabled),
 :root[data-gg-theme='tournament'] .gg-wiz-btn-primary:hover:not(:disabled) {
@@ -3386,6 +3639,8 @@ button.gg-quake-tile {
 :root[data-gg-theme='tournament'] [data-testid='file-row'][data-active] {
   background-color: var(--gg-ut-active-row-bg) !important;
   background-image: var(--gg-ut-primary-tex) !important;
+  color: var(--gg-classic-primary-ink) !important;
+  --mantine-color-text: var(--gg-classic-primary-ink);
   --mantine-color-dimmed: var(--gg-ut-active-row-dim);
 }
 

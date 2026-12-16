@@ -328,6 +328,10 @@ export function SetupWizard(props: SetupWizardProps) {
           onThemeChange={(next: Prefs['appearance']['theme']) => set('appearance', { theme: next })}
           style={prefs.appearance.style ?? 'classic'}
           onStyleChange={(next: Prefs['appearance']['style']) => set('appearance', { style: next })}
+          tournamentPalette={prefs.appearance.tournamentPalette ?? 'gold'}
+          onTournamentPaletteChange={(next: Prefs['appearance']['tournamentPalette']) =>
+            set('appearance', { tournamentPalette: next })
+          }
           density={prefs.density}
           onDensityChange={(next: Prefs['density']) => set('density', next)}
           error={profileError}

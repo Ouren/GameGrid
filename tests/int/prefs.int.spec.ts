@@ -180,25 +180,63 @@ describe('palette recents preference', () => {
 })
 
 describe('appearance style preference', () => {
-  it('defaults to classic, keeps modern, and falls back to classic for invalid or older profiles', async () => {
-    expect(DEFAULT_PREFS.appearance).toEqual({ theme: 'system', style: 'classic' })
-    expect(parsePrefs({ appearance: { theme: 'dark' } }).appearance).toEqual({ theme: 'dark', style: 'classic' })
-    expect(parsePrefs({ appearance: { theme: 'light', style: 'modern' } }).appearance).toEqual({ theme: 'light', style: 'modern' })
-    expect(parsePrefs({ appearance: { theme: 'dark', style: 'tournament' } }).appearance).toEqual({ theme: 'dark', style: 'tournament' })
-    expect(parsePrefs({ appearance: { theme: 'light', style: 'futuristic' } }).appearance).toEqual({ theme: 'light', style: 'classic' })
+  it('defaults to classic/gold, keeps modern and tournament palettes, and falls back for invalid or older profiles', async () => {
+    expect(DEFAULT_PREFS.appearance).toEqual({ theme: 'system', style: 'classic', tournamentPalette: 'gold' })
+    expect(parsePrefs({ appearance: { theme: 'dark' } }).appearance).toEqual({
+      theme: 'dark',
+      style: 'classic',
+      tournamentPalette: 'gold',
+    })
+    expect(parsePrefs({ appearance: { theme: 'light', style: 'modern' } }).appearance).toEqual({
+      theme: 'light',
+      style: 'modern',
+      tournamentPalette: 'gold',
+    })
+    expect(parsePrefs({ appearance: { theme: 'dark', style: 'tournament', tournamentPalette: 'ice' } }).appearance).toEqual({
+      theme: 'dark',
+      style: 'tournament',
+      tournamentPalette: 'ice',
+    })
+    expect(parsePrefs({ appearance: { theme: 'light', style: 'futuristic', tournamentPalette: 'titanium' } }).appearance).toEqual({
+      theme: 'light',
+      style: 'classic',
+      tournamentPalette: 'gold',
+    })
 
     const { mergeInitialPrefs } = await import('@/prefs/constants')
     const legacy = { ...DEFAULT_PREFS, appearance: { theme: 'dark' } }
-    expect(mergeInitialPrefs(legacy).appearance).toEqual({ theme: 'dark', style: 'classic' })
-    expect(mergeInitialPrefs({ appearance: { theme: 'dark', style: 'modern' } }).appearance).toEqual({ theme: 'dark', style: 'modern' })
-    expect(mergeInitialPrefs({ appearance: { theme: 'light', style: 'tournament' } }).appearance).toEqual({ theme: 'light', style: 'tournament' })
+    expect(mergeInitialPrefs(legacy).appearance).toEqual({
+      theme: 'dark',
+      style: 'classic',
+      tournamentPalette: 'gold',
+    })
+    expect(mergeInitialPrefs({ appearance: { theme: 'dark', style: 'modern' } }).appearance).toEqual({
+      theme: 'dark',
+      style: 'modern',
+      tournamentPalette: 'gold',
+    })
+    expect(
+      mergeInitialPrefs({ appearance: { theme: 'light', style: 'tournament', tournamentPalette: 'ice' } }).appearance,
+    ).toEqual({ theme: 'light', style: 'tournament', tournamentPalette: 'ice' })
 
     const updated = setPref(DEFAULT_PREFS, 'appearance', { style: 'modern' })
-    expect(updated.appearance).toEqual({ theme: 'system', style: 'modern' })
-    expect(parsePrefs(JSON.stringify(updated)).appearance).toEqual({ theme: 'system', style: 'modern' })
-    const updatedUt = setPref(DEFAULT_PREFS, 'appearance', { style: 'tournament' })
-    expect(updatedUt.appearance).toEqual({ theme: 'system', style: 'tournament' })
-    expect(parsePrefs(JSON.stringify(updatedUt)).appearance).toEqual({ theme: 'system', style: 'tournament' })
-    expect(resetSection(updated, 'appearance').appearance).toEqual({ theme: 'system', style: 'classic' })
+    expect(updated.appearance).toEqual({ theme: 'system', style: 'modern', tournamentPalette: 'gold' })
+    expect(parsePrefs(JSON.stringify(updated)).appearance).toEqual({
+      theme: 'system',
+      style: 'modern',
+      tournamentPalette: 'gold',
+    })
+    const updatedUt = setPref(DEFAULT_PREFS, 'appearance', { style: 'tournament', tournamentPalette: 'ice' })
+    expect(updatedUt.appearance).toEqual({ theme: 'system', style: 'tournament', tournamentPalette: 'ice' })
+    expect(parsePrefs(JSON.stringify(updatedUt)).appearance).toEqual({
+      theme: 'system',
+      style: 'tournament',
+      tournamentPalette: 'ice',
+    })
+    expect(resetSection(updated, 'appearance').appearance).toEqual({
+      theme: 'system',
+      style: 'classic',
+      tournamentPalette: 'gold',
+    })
   })
 })

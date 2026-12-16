@@ -3,10 +3,11 @@
 import { Group, Radio, Stack, Text, TextInput } from '@mantine/core'
 import React from 'react'
 
-import { DENSITIES, THEMES, UI_STYLES, type Prefs } from '@/prefs/schema'
+import { DENSITIES, THEMES, TOURNAMENT_PALETTES, UI_STYLES, type Prefs } from '@/prefs/schema'
 
 type ThemeChoice = Prefs['appearance']['theme']
 type StyleChoice = Prefs['appearance']['style']
+type PaletteChoice = Prefs['appearance']['tournamentPalette']
 type DensityChoice = Prefs['density']
 
 const THEME_OPTIONS: { value: ThemeChoice; label: string }[] = [
@@ -19,6 +20,11 @@ const STYLE_OPTIONS: { value: StyleChoice; label: string }[] = [
   { value: 'classic', label: 'Classic (Default)' },
   { value: 'tournament', label: 'Tournament' },
   { value: 'modern', label: 'Modern' },
+]
+
+const PALETTE_OPTIONS: { value: PaletteChoice; label: string }[] = [
+  { value: 'gold', label: 'Gold (Olive)' },
+  { value: 'ice', label: 'Ice (Blue)' },
 ]
 
 const DENSITY_OPTIONS: { value: DensityChoice; label: string }[] = [
@@ -38,6 +44,8 @@ export function ProfileStep({
   onThemeChange,
   style,
   onStyleChange,
+  tournamentPalette = 'gold',
+  onTournamentPaletteChange,
   density,
   onDensityChange,
   error,
@@ -52,6 +60,8 @@ export function ProfileStep({
   onThemeChange: (theme: ThemeChoice) => void
   style: StyleChoice
   onStyleChange: (style: StyleChoice) => void
+  tournamentPalette?: PaletteChoice
+  onTournamentPaletteChange?: (palette: PaletteChoice) => void
   density: DensityChoice
   onDensityChange: (density: DensityChoice) => void
   error: string | null
@@ -118,6 +128,23 @@ export function ProfileStep({
               ))}
             </Group>
           </Radio.Group>
+
+          {style === 'tournament' && onTournamentPaletteChange ? (
+            <Radio.Group
+              value={tournamentPalette}
+              onChange={(v) => {
+                if ((TOURNAMENT_PALETTES as readonly string[]).includes(v)) onTournamentPaletteChange(v as PaletteChoice)
+              }}
+              name="setup-tournament-palette"
+              label="Tournament color set"
+            >
+              <Group gap="md" mt={4}>
+                {PALETTE_OPTIONS.map((opt) => (
+                  <Radio key={opt.value} value={opt.value} label={opt.label} data-testid={`setup-tournament-palette-${opt.value}`} />
+                ))}
+              </Group>
+            </Radio.Group>
+          ) : null}
 
           <Radio.Group
             value={density}
