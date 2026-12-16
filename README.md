@@ -93,8 +93,7 @@ Full details are in [CHANGELOG.md](CHANGELOG.md).
 
 | Release | Date | Highlights |
 |---|---|---|
-| **v1.4.3** | 2026-12-16 | Native **Blender**, **OpenUSD**, and **Wwise/FMOD** analyzers; interactive Three.js **Unity** `.mat` Material Ball & `.unity`/`.prefab` 3D scene previews; **Portable HTML5 Review Packs** + offline `.gg-review-reply.json` import; **Git-native Team Production Ledger** on orphan `refs/heads/gamegrid-state`; themed Classic/Tournament sliders, Tournament Light active-row contrast fix, shared 3D/appearance architecture, and 12 stability fixes. |
-| **v1.4.2** | 2026-12-15 | UT99 **Tournament** metallic gradients with selectable **Gold (Olive)** and **Ice (Blue)** color sets (Light & Dark), persistent boot splash theming, beveled Classic/Tournament scrollbars in GitHub confirmation dialogs, 1440×900 sidebar spacing fix, and WCAG 2.2 AA readability E2E checks across all 8 style combinations. |
+| **v1.4.2** | 2026-12-16 | UT99 **Tournament** metallic gradients (**Gold (Olive)** & **Ice (Blue)**, Light & Dark), persistent boot splash theming, beveled scrollbars & themed Classic/Tournament sliders, Tournament Light contrast fixes; native **Blender**, **OpenUSD**, and **Wwise/FMOD** analyzers; interactive Three.js **Unity** `.mat` Material Ball & `.unity`/`.prefab` 3D scene previews; **Portable HTML5 Review Packs** + **Git-native Team Production Ledger**; and 12 stability fixes. |
 | **v1.4.1** | 2026-12-15 | Initial `Tournament` Classic variant, Classic theme parity in Asset Viewer, task-sync warning badge, Godot 3D/WebGL & `ShaderMaterial` texture fixes, `.svg` PNG previews, and faster Overview SSR + V8 cache startup. |
 | **v1.4.0** | 2026-12-14 | First-class Unity `.meta`/YAML support, Classic 2000s workstation default theme & boot splash, bundled CC0 HDRI studio lighting + 3D Material Ball PBR pairing, My Tools DCC launcher, Build Ship Gate & Spec Progression tables, hygiene audits, and bulk File Browser actions. |
 
