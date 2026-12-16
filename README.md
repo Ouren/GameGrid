@@ -13,7 +13,7 @@ Point it at your project folders and immediately see every model, texture, scene
 
 Free and open source (MIT) for Windows. No GameGrid account required — GitHub issue & milestone sync is completely optional.
 
-**[Download for Windows](../../releases/latest)** · **[Themes](#desktop-themes)** · **[Get started](#get-started)** · **[Changelog](CHANGELOG.md)**
+**[Download for Windows](../../releases/latest)** · **[Engine support](#native-engine--asset-file-support)** · **[Themes](#desktop-themes)** · **[Get started](#get-started)** · **[Changelog](CHANGELOG.md)**
 
 <p align="center"><img src="assets/readme/gamegrid-3d-preview.png" alt="GameGrid showing a 3D model of six material test spheres in its viewer, with the library sidebar on the left and the file&#39;s tags, tasks and details on the right" width="880"><br><em>Inspect 3D models, materials, budgets, tags, and tasks side by side — without opening Blender or your engine.</em></p>
 
@@ -31,6 +31,23 @@ Most game teams outgrow sticky notes and spreadsheets long before they want to p
 | **Versions, stale exports & Ship Gate** | Track asset versions, mark published build outputs, catch exports older than `.blend`/`.psd`/`.kra` sources, run review queues with draw-overs & camera pins, and export Markdown/JSON Build Ship Gate reports. |
 | **Tasks & two-way GitHub sync** | Local boards, milestones, saved views, and custom fields — plus optional two-way sync with GitHub issues, comments, labels, and milestones ([GitHub setup](docs/integrations/github-sign-in.md)). Nothing leaves your PC until you confirm in GameGrid's own dialog. |
 | **Private & predictable by design** | Localhost-only server, OS-encrypted tokens, strict bounds on untrusted file readers, zero parsing of `.gd`/`.cs`/`.cpp`/`.gml` scripts, and bundled LGPL/MPL/MIT notices in **Settings > Credits**. |
+
+---
+
+## Native engine & asset file support
+
+GameGrid reads native project and asset formats directly through its own clean-room, bounded TypeScript readers — no engine installation or vendor SDKs required.
+
+| Engine / Format | Native files covered | What GameGrid reads & previews |
+|---|---|---|
+| **Unity** | `ProjectVersion.txt`, `Packages/manifest.json`, `.meta`, `.unity`, `.prefab`, `.mat`, `.asset`, `.anim`, `.controller`, `.overridecontroller`, `.playable`, `.spriteatlas`, `.rendertexture`, `.physicmaterial` | Editor version & URP/HDRP/Built-in pipeline detection, `.meta` GUID indexing & importer settings, Force-Text YAML dependency graphs (`Uses` / `Used by`), scene readiness, and 1-click `Assets/…` path copy (non-YAML `.mat` files outside Unity stay untouched). |
+| **Godot 4** | `project.godot`, `.tscn`, `.tres`, `.material`, `.gdshader`, `.gdshaderinc`, `.import` | Interactive 3D scene & CSG/`WorldEnvironment` composition, inherited-scene child material overrides, PBR `ShaderMaterial` + transitive `#include` live previews, `SpriteFrames` playback & thumbnails, `Sky` HDR/EXR panoramas, `res://` reference graphs, and `.gdignore`/dotfile hiding. |
+| **Unreal Engine 5 (5.0–5.7)** | `.uproject`, `.uplugin`, `.uasset`, `.umap` | Package summaries, embedded WebP thumbnails, `/Game/…` & plugin dependency links, `.umap` actor counts & World Partition OFPA hiding, and `AssetRegistryData` triangle/material/LOD budget specs. |
+| **GameMaker** | `.yyp`, `.yy` | IDE folder tree layout, composited room previews & `parentRoom` compare, sprites, animated tilesets, sequences, fonts, paths, curves, and loose-image sprite-set grouping. |
+| **Quake & TrenchBroom** | `.map`, `.wad`, `palette.lmp` | Textured 3D `.map` fly/orbit preview with Valve 220 UVs, entity inspector & picking, WAD texture sheets, and FuncGodot map/scene links ([engine notes](docs/engines/)). |
+| **3D, 2D, audio, video & fonts** | glTF/GLB (`EXT_meshopt_compression`), FBX, OBJ/MTL, DAE, STL, PLY; PNG, JPEG, WebP, GIF, SVG, TGA, BMP, DDS, PCX, TIFF, HDR/EXR, KTX2, PSD/PSB, Aseprite (`.ase`/`.aseprite`); WAV/RF64/BWF, Ogg/Opus, MP3, FLAC, M4A, AIFF; MP4/M4V/WebM/MOV; TTF/OTF/WOFF/WOFF2 | 3D stats/rigs/animations/wireframe & Material Ball, channel isolation & `Tile 2x2`, DDS mips/cubemaps, tone-mapped HDR/EXR, bounded header specs for KTX2/PSD/Aseprite, audio waveforms/loop & cue points, and font specimens. |
+
+Code and script source files (`.cs`, `.gd`, `.cpp`, `.gml`, `.glsl`, `.hlsl`, `.usf`) are fingerprinted for change tracking only and are never parsed or previewed.
 
 ---
 
