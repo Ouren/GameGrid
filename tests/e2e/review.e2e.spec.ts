@@ -186,12 +186,12 @@ test.describe('1. review status', () => {
 
   test('the file browser shows the badge for files in the version, and none for files in no version', async () => {
     await openFiles()
-    await page.getByTestId('files-filter-q').fill('photo.png')
+    await main().getByTestId('files-filter-q').fill('photo.png')
     await expect(rowFor('photo.png').first()).toBeVisible({ timeout: 30_000 })
     const badge = rowFor('photo.png').first().getByTestId('file-review-badge')
     await expect(badge).toHaveAttribute('data-status', 'approved')
     await expect(badge, 'status is icon + word, never colour alone').toContainText(/approved/i)
-    await page.getByTestId('files-filter-q').fill('project.godot')
+    await main().getByTestId('files-filter-q').fill('project.godot')
     await expect(rowFor('project.godot').first()).toBeVisible({ timeout: 30_000 })
     await expect(rowFor('project.godot').first().getByTestId('file-review-badge')).toHaveCount(0)
   })
