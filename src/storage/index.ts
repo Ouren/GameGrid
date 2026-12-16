@@ -28,7 +28,7 @@ export {
 export type { FileAccess, FileDoc } from './fileAccess'
 export { createCacheStore, InvalidCacheKeyError } from './cacheStore'
 export type { CacheStore } from './cacheStore'
-export { gitFs } from './gitFs'
+export { gitFs, LEDGER_BRANCH, LEDGER_REF } from './gitFs'
 export type { GitFs } from './gitFs'
 export type { WorktreeLink, WorktreeRefusal } from './types'
 export { APP_DATA_MESSAGE, rootHoldsAppData } from './appData'

@@ -37,6 +37,9 @@ vi.mock('@/components/app/NamingSettings', () => ({
 vi.mock('@/components/app/TaskSettings', () => ({
   TaskSettings: () => createElement('section', { 'aria-labelledby': 'h-tasks', 'data-testid': 'settings-tasks' }, createElement('h3', { id: 'h-tasks' }, 'Tasks')),
 }))
+vi.mock('@/components/app/TeamLedgerPanel', () => ({
+  TeamLedgerPanel: () => createElement('section', { 'aria-labelledby': 'h-ledger', 'data-testid': 'settings-team-ledger' }, createElement('h3', { id: 'h-ledger' }, 'Team ledger')),
+}))
 vi.mock('@/components/tasks/github/TaskGithubSettings', () => ({
   TaskGithubSettings: () => createElement('div', { 'data-testid': 'task-github-settings' }),
 }))
@@ -76,6 +79,7 @@ const ALL_SECTION_IDS = [
   'h-cf',
   'h-hl',
   'h-gh',
+  'h-ledger',
   'h-diag',
   'h-io',
   'h-setup',
@@ -205,7 +209,7 @@ describe('SettingsForm IA: category filter, live search, hash routing & copy', (
     expect(byTestId('settings-search-clear')).not.toBeNull()
     expect(document.getElementById('h-quake-palette')).not.toBeNull()
     expect(document.getElementById('h-appearance')).toBeNull()
-    expect(byTestId('settings-filter-count')?.textContent).toContain('Showing 1 of 20 settings.')
+    expect(byTestId('settings-filter-count')?.textContent).toContain('Showing 1 of 21 settings.')
 
     // Clear button restores all sections.
     await click(byTestId('settings-search-clear'))

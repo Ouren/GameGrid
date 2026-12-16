@@ -29,6 +29,7 @@ import {
   type NoteAnnotation,
 } from '@/model/noteAnnotation'
 import type { PlaylistView } from '@/model/playlists'
+import type { ReviewReplyPreview } from '@/model/reviewPack'
 import { createViewSync } from '@/preview/sync'
 
 import { EmptyState } from './EmptyState'
@@ -109,6 +110,9 @@ export function ReviewQueuePlayer({
   const liveCameraRef = useRef<Camera3DPose | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLDivElement>(null)
+  const replyInputRef = useRef<HTMLInputElement>(null)
+  const [replyPending, setReplyPending] = useState(false)
+  const [replyDraft, setReplyDraft] = useState<{ raw: unknown; preview: ReviewReplyPreview } | null>(null)
 
   const [drawing, setDrawing] = useState(false)
   const [tool, setTool] = useState<AnnotationTool>('freehand')
@@ -287,6 +291,95 @@ export function ReviewQueuePlayer({
     })
   }
 
+  const exportReviewPack = async () => {
+    setReplyPending(true)
+    setMsg(null)
+    try {
+      const res = await fetch(`/runtime/review/${playlist.id}/pack`)
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null
+        setMsg({ text: body?.error || 'Could not export portable review pack.', bad: true })
+        return
+      }
+      const html = await res.text()
+      const slug = playlist.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'queue'
+      const filename = `review-pack-${slug}.html`
+      const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }))
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      setMsg({ text: `Exported offline review pack ${filename}.`, bad: false })
+    } catch {
+      setMsg({ text: 'Could not export portable review pack.', bad: true })
+    } finally {
+      setReplyPending(false)
+    }
+  }
+
+  const handleReplyFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.currentTarget.files?.[0]
+    e.currentTarget.value = ''
+    if (!file) return
+    setReplyPending(true)
+    setMsg(null)
+    try {
+      const text = await file.text()
+      const raw = JSON.parse(text) as unknown
+      const res = await fetch(`/runtime/review/${playlist.id}/import-reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'preview', reply: raw }),
+      })
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; preview?: ReviewReplyPreview; error?: string } | null
+      if (!res.ok || !data?.ok || !data.preview) {
+        setMsg({ text: data?.error || 'Could not read feedback reply file.', bad: true })
+        return
+      }
+      setReplyDraft({ raw, preview: data.preview })
+    } catch {
+      setMsg({ text: 'Invalid JSON in selected feedback reply file.', bad: true })
+    } finally {
+      setReplyPending(false)
+    }
+  }
+
+  const applyImportedReply = async () => {
+    if (!replyDraft) return
+    setReplyPending(true)
+    setMsg(null)
+    try {
+      const res = await fetch(`/runtime/review/${playlist.id}/import-reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'apply', reply: replyDraft.raw }),
+      })
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean
+        applied?: { appliedStatuses: number; notesCreated: number; skippedMissing: number }
+        error?: string
+      } | null
+      if (!res.ok || !data?.ok || !data.applied) {
+        setMsg({ text: data?.error || 'Could not apply feedback reply.', bad: true })
+        return
+      }
+      const { appliedStatuses, notesCreated, skippedMissing } = data.applied
+      setReplyDraft(null)
+      setMsg({
+        text: `Imported feedback: ${appliedStatuses} status update(s), ${notesCreated} note(s)${skippedMissing ? `, ${skippedMissing} missing skipped` : ''}.`,
+        bad: false,
+      })
+      reloadCurrent()
+    } catch {
+      setMsg({ text: 'Could not apply feedback reply.', bad: true })
+    } finally {
+      setReplyPending(false)
+    }
+  }
+
   // WCAG 2.1.4 guarded single-key review shortcuts (A, N, C, J, K)
   useEffect(() => {
     if (!shortcutsEnabled) return
@@ -422,8 +515,55 @@ export function ReviewQueuePlayer({
           >
             Export Markdown
           </Button>
+          <Button
+            size="compact-sm"
+            variant="default"
+            loading={replyPending}
+            onClick={exportReviewPack}
+            data-testid="review-queue-export-pack"
+          >
+            Export Review Pack
+          </Button>
+          <Button
+            size="compact-sm"
+            variant="default"
+            loading={replyPending}
+            onClick={() => replyInputRef.current?.click()}
+            data-testid="review-queue-import-reply"
+          >
+            Import Feedback
+          </Button>
+          <input
+            ref={replyInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleReplyFileChange}
+            style={{ display: 'none' }}
+            aria-label="Import offline review feedback JSON"
+          />
         </Group>
       </Group>
+
+      {replyDraft ? (
+        <Alert color="blue" title={`Feedback from ${replyDraft.preview.reviewer}`} data-testid="review-reply-preview">
+          <Stack gap="xs">
+            <Text size="sm">
+              {replyDraft.preview.statusChanges} status change(s), {replyDraft.preview.notesToAdd} note(s), and {replyDraft.preview.strokesToAdd} draw-over stroke(s) across {replyDraft.preview.totalDecisions} version(s).
+              {replyDraft.preview.missingVersions.length
+                ? ` ${replyDraft.preview.missingVersions.length} version(s) not found in this workspace and will be skipped.`
+                : ''}
+            </Text>
+            <Group gap="xs">
+              <Button size="compact-sm" color="blue" loading={replyPending} onClick={applyImportedReply} data-testid="review-reply-apply">
+                Apply feedback
+              </Button>
+              <Button size="compact-sm" variant="default" disabled={replyPending} onClick={() => setReplyDraft(null)}>
+                Cancel
+              </Button>
+            </Group>
+          </Stack>
+        </Alert>
+      ) : null}
 
       {/* Main screening stage + triage/notes side panel: two columns only when the player is >= 960px wide. */}
       <style>{LAYOUT_CSS}</style>

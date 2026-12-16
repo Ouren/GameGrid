@@ -121,16 +121,35 @@ async function localRealPath(target: string, drives: ReadonlySet<string>): Promi
   throw new Refused('missing')
 }
 
+export const LEDGER_BRANCH = 'gamegrid-state'
+export const LEDGER_REF = 'refs/heads/gamegrid-state'
+
+function isAllowedLedgerWritePath(abs: string, kind: 'mkdir' | 'write' | 'unlink' | 'rmdir'): boolean {
+  const norm = abs.replace(/\\/g, '/')
+  const marker = '/.git/'
+  const idx = norm.lastIndexOf(marker)
+  if (idx < 0) return false
+  const rel = norm.slice(idx + marker.length)
+  if (kind === 'mkdir') {
+    return rel === 'objects' || rel.startsWith('objects/') || rel === 'refs' || rel === 'refs/heads'
+  }
+  return (
+    rel.startsWith('objects/') ||
+    rel === 'refs/heads/gamegrid-state' ||
+    rel === 'refs/heads/gamegrid-state.lock'
+  )
+}
+
 export interface GitFsPromises {
   readFile(p: string, opts?: unknown): Promise<Uint8Array | string>
   readdir(p: string, opts?: unknown): Promise<string[]>
   stat(p: string): Promise<fs.Stats>
   lstat(p: string): Promise<fs.Stats>
   readlink(p: string): Promise<string>
-  writeFile(p: string, ...rest: unknown[]): Promise<never>
-  unlink(p: string): Promise<never>
-  mkdir(p: string, ...rest: unknown[]): Promise<never>
-  rmdir(p: string): Promise<never>
+  writeFile(p: string, data?: unknown, opts?: unknown): Promise<void>
+  unlink(p: string): Promise<void>
+  mkdir(p: string, opts?: unknown): Promise<void>
+  rmdir(p: string): Promise<void>
   rm(p: string, ...rest: unknown[]): Promise<never>
   symlink(...args: unknown[]): Promise<never>
   chmod(...args: unknown[]): Promise<never>
@@ -155,7 +174,7 @@ export interface GitFs {
   linkWorktree(rel: RelPath | ''): Promise<WorktreeLink | null>
 }
 
-export function gitFs(source: FolderSource): GitFs {
+export function gitFs(source: FolderSource, opts: { allowLedgerWrites?: boolean } = {}): GitFs {
   const root = rootFor(source, currentOs())
   let realRootP: Promise<string> | undefined
   const realRoot = () => (realRootP ??= fs.promises.realpath(/* turbopackIgnore: true */ root))
@@ -236,6 +255,8 @@ export function gitFs(source: FolderSource): GitFs {
     return abs
   }
 
+  const allowLedgerWrites = opts.allowLedgerWrites === true
+
   const refuseWrite = (what: string) => async (): Promise<never> => {
     throw fail('EROFS', `read-only: ${what}`)
   }
@@ -262,10 +283,30 @@ export function gitFs(source: FolderSource): GitFs {
     async readlink(p) {
       return fs.promises.readlink(/* turbopackIgnore: true */ await allow(p, { link: true }))
     },
-    writeFile: refuseWrite('writeFile'),
-    unlink: refuseWrite('unlink'),
-    mkdir: refuseWrite('mkdir'),
-    rmdir: refuseWrite('rmdir'),
+    async writeFile(p, data, wOpts) {
+      if (!allowLedgerWrites) throw fail('EROFS', 'read-only: writeFile')
+      const abs = await allow(p)
+      if (!isAllowedLedgerWritePath(abs, 'write')) throw fail('EROFS', 'writeFile restricted to gamegrid-state objects and ref')
+      await fs.promises.writeFile(/* turbopackIgnore: true */ abs, data as never, wOpts as never)
+    },
+    async unlink(p) {
+      if (!allowLedgerWrites) throw fail('EROFS', 'read-only: unlink')
+      const abs = await allow(p, { link: true })
+      if (!isAllowedLedgerWritePath(abs, 'unlink')) throw fail('EROFS', 'unlink restricted to gamegrid-state objects and ref')
+      await fs.promises.unlink(/* turbopackIgnore: true */ abs)
+    },
+    async mkdir(p, mOpts) {
+      if (!allowLedgerWrites) throw fail('EROFS', 'read-only: mkdir')
+      const abs = await allow(p)
+      if (!isAllowedLedgerWritePath(abs, 'mkdir')) throw fail('EROFS', 'mkdir restricted to gamegrid-state objects and refs')
+      await fs.promises.mkdir(/* turbopackIgnore: true */ abs, mOpts as never)
+    },
+    async rmdir(p) {
+      if (!allowLedgerWrites) throw fail('EROFS', 'read-only: rmdir')
+      const abs = await allow(p)
+      if (!isAllowedLedgerWritePath(abs, 'rmdir')) throw fail('EROFS', 'rmdir restricted to gamegrid-state objects')
+      await fs.promises.rmdir(/* turbopackIgnore: true */ abs)
+    },
     rm: refuseWrite('rm'),
     symlink: refuseWrite('symlink'),
     chmod: refuseWrite('chmod'),

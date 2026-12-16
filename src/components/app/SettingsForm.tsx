@@ -19,6 +19,7 @@ import { NamingSettings } from './NamingSettings'
 import { QuakePaletteSettings } from './QuakePaletteSettings'
 import { TaskSettings } from './TaskSettings'
 import { TaskGithubSettings } from '../tasks/github/TaskGithubSettings'
+import { TeamLedgerPanel } from './TeamLedgerPanel'
 import { ThirdPartyNotices } from './ThirdPartyNotices'
 import { ToolsSettings } from './ToolsSettings'
 import { Tip } from './Tip'
@@ -93,8 +94,11 @@ const GROUPS = [
   {
     id: 'g-connect',
     title: 'Connections',
-    hint: 'Other services GameGrid can talk to.',
-    items: [['h-gh', 'GitHub']],
+    hint: 'Other services and team repositories GameGrid can sync with.',
+    items: [
+      ['h-gh', 'GitHub'],
+      ['h-ledger', 'Team ledger'],
+    ],
   },
   {
     id: 'g-app',
@@ -136,6 +140,7 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   'h-cf': 'field definitions metadata assets versions tasks shared across projects',
   'h-hl': 'rules badge icon color colour filter files list profile',
   'h-gh': 'sign in account client id repositories commits issues sync labels polling',
+  'h-ledger': 'git team ledger gamegrid-state branch sync export import json conflicts waivers reviews',
   'h-diag': 'logs debug logging folder copy server',
   'h-io': 'json backup restore reset everything preferences',
   'h-setup': 'rerun onboarding guided wizard folders',
@@ -723,6 +728,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         </div>
       </section>
       ) : null}
+      {showSection('h-ledger') ? <TeamLedgerPanel project={project ?? null} /> : null}
       </SettingsGroup>
       ) : null}
 

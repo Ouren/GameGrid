@@ -8,6 +8,12 @@ export function gitHandle(source: FolderSource): GitFsHandle {
   return { fs: g.fs, dir: g.dirFor(''), source }
 }
 
+/** Git handle whose writes are strictly scoped to `.git/objects/` and `refs/heads/gamegrid-state`. */
+export function gitLedgerHandle(source: FolderSource): GitFsHandle {
+  const g = gitFs(source, { allowLedgerWrites: true })
+  return { fs: g.fs, dir: g.dirFor(''), source }
+}
+
 /** A link check that takes longer is given up on: a disk that is slow to answer must not stall detection. */
 export const LINK_CHECK_TIMEOUT_MS = 5000
 
