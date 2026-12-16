@@ -72,6 +72,17 @@ Engine previews cover Godot 3D scenes, `.tres` materials, `.gdshader` shaders an
 ### Fits how teams sit
 Named profiles for shared workstations, resizable and collapsible panels, background indexing that pauses thumbnails while you work, and a log in Settings with known token formats and your home path removed.
 
+### Desktop themes & boot splash
+Switch between **Classic** (default 2000s beveled workstation look), **Tournament** (Unreal Tournament ’99 inspired metallic chrome in **Gold (Olive)** and **Ice (Blue)**), and **Modern**, each with Light and Dark modes. Your selection persists to the boot splash screen.
+
+| Tournament — Gold (Olive, Light) | Tournament — Ice (Blue, Light) |
+|---|---|
+| <img src="assets/readme/gamegrid-tournament-gold-light.png" alt="GameGrid Settings in Tournament Gold (Olive) Light theme" width="440"> | <img src="assets/readme/gamegrid-tournament-ice-light.png" alt="GameGrid Settings in Tournament Ice (Blue) Light theme" width="440"> |
+| **Tournament — Gold (Olive, Dark)** | **Tournament — Ice (Blue, Dark)** |
+| <img src="assets/readme/gamegrid-tournament-gold-dark.png" alt="GameGrid Settings in Tournament Gold (Olive) Dark theme" width="440"> | <img src="assets/readme/gamegrid-tournament-ice-dark.png" alt="GameGrid Settings in Tournament Ice (Blue) Dark theme" width="440"> |
+
+<p align="center"><img src="assets/readme/gamegrid-splash-classic.png" alt="GameGrid Classic startup splash screen with blueprint grid banner and progress bar" width="420"></p>
+
 ---
 
 ## Built to be trusted
@@ -89,6 +100,10 @@ Each release is a version tag with a Windows installer and portable zip on the R
 
 | Release | Date | Highlights |
 |---|---|---|
+| **v1.4.2** | 2026-12-15 | Refined Unreal Tournament ’99 **Tournament** theme with smooth metallic gradients and selectable **Gold (Olive)** and **Ice (Blue)** color sets across Settings, Setup Wizard, Command Palette, status bar, boot splash persistence, and beveled scrollbars in GitHub confirmation dialogs, plus 1440×900 sidebar spacing and WCAG 2.2 AA readability E2E checks across all 8 theme combinations. |
+| **v1.4.1** | 2026-12-15 | Initial `Tournament` Classic variant, Classic theme coverage across Asset Viewer tabs, warning badge beside task sync notices, Godot 3D/WebGL texture & `ShaderMaterial` fixes, `.svg` PNG previews, and faster Overview SSR + V8 compile cache startup. |
+| **v1.4.0** | 2026-12-14 | First-class Unity `.meta`/YAML support, Classic 2000s workstation default theme & boot splash, bundled offline CC0 HDRI environment presets + 3D Material Ball PBR inspection, My Tools DCC launcher, Build Ship Gate & Spec Progression tables, audio/texture/mesh hygiene audits, and bulk File Browser actions. |
+| **v1.3.1** | 2026-12-07 | Live shell/project sync across Settings & Command Palette, `.gdignore`/dotfile filtering and `.gdshader` transitive `#include` transpiler improvements, and GitHub commit poller repo-switch safety. |
 | **v1.3.0** | 2026-12-07 | >=60% faster cold & warm startup (`bench:startup`), Actionable Overview & `Ctrl+K` Command Palette, Review Queues (`/review`) with `perfect-freehand` SVG draw-over / 3D camera pose bookmarks / timecode pins, Game Budgets & Level Readiness (`/readiness`) with UE `AssetRegistry.bin` specs, Pipeline Steps & `/assets?view=matrix` & Milestone Timelines, Godot CSG/WorldEnvironment/outliner/scene posters/`SpriteFrames` thumbnails, GameMaker `parentRoom`/Room Compare/animated tilesets/`GmSequenceViewer`/live room posters, Project Delete guard recreating `"My project"`, security hardening, idempotent `v1.3` SQLite baseline migration (seamless 1.0–1.2 upgrades), and portable Windows `.zip` release artifact. |
 | **v1.2.0** | 2026-12-05 | GitHub two-way issue comments, read-only issue history, milestone writes, PR status/checks, repo labels, offline resend queue and online-first tasks. Godot 3D `.tscn` scenes, `.tres` materials, `.gdshader` previews and `SpriteFrames`. GameMaker rooms, posters, tilesets, fonts, paths, curves and sprite-set grouping. Unreal 5.0–5.7 thumbnails, links and `.umap` actors. TGA/BMP/DDS/PCX/TIFF and COLLADA `.dae`. Safe folder removal, inline version preview/`v(n-1)` compare, `+ New version`, new audits and startup splash. |
 | **v1.1.4** | 2026-12-04 | People and cached avatars in the Assignees column when a tracker is connected, a search box on Tasks and My tasks, and a fix for tasks whose status already matches GitHub. |
