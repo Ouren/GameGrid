@@ -1,6 +1,7 @@
 import { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import type { PbrMaterialData } from '@/engine/scene3d'
 import { parseUnityMaterialYaml, parseUnityScene3dYaml } from '@/engine/unity/scene3d'
 import { getPreviewSource } from '@/preview'
 import { unityMaterialSource, unitySceneSource } from '@/preview/unityScene'
@@ -149,14 +150,18 @@ describe('Unity 3D prefab/scene & material composition preview', () => {
     })
 
     const matSource = await getPreviewSource(payload, matFile.id)
-    expect(matSource.kind).toBe('godot-material')
-    if (matSource.kind === 'godot-material') {
-      expect(matSource.textures['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']?.url).toBe(`/files/${texAlbedo.id}/raw`)
+    expect(matSource.kind).toBe('material')
+    if (matSource.kind === 'material') {
+      expect(matSource.engine).toBe('unity')
+      expect(matSource.textures.albedo?.url).toBe(`/files/${texAlbedo.id}/raw`)
+      expect(matSource.textures['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']).toBeUndefined()
+      expect((matSource.material as PbrMaterialData).hasAlbedoTexture).toBe(true)
     }
 
     const prefabSource = await getPreviewSource(payload, prefabFile.id)
-    expect(prefabSource.kind).toBe('godot-scene')
-    if (prefabSource.kind === 'godot-scene') {
+    expect(prefabSource.kind).toBe('scene-3d')
+    if (prefabSource.kind === 'scene-3d') {
+      expect(prefabSource.engine).toBe('unity')
       expect(prefabSource.stats?.meshCount).toBe(1)
       expect(prefabSource.stats?.lightCount).toBe(1)
       expect(Object.keys(prefabSource.materials)).toContain('umat:cccccccccccccccccccccccccccccccc')

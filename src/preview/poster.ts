@@ -3,7 +3,7 @@
  * Pure data, no three.js. The poster is rendered by `PosterRenderer` (src/components/preview) and
  * stored by File IO under the key below; it is never written inside a user folder.
  */
-import type { GodotMaterialSource, GodotSceneSource, GodotShaderSource, ModelSource, PreviewSource } from './types'
+import type { GodotShaderSource, MaterialSource, ModelSource, PreviewSource, Scene3dSource } from './types'
 
 export const POSTER_SIZE = 512
 /** Hard limit for one poster render in the hidden window (model load + render + encode). */
@@ -11,7 +11,7 @@ export const POSTER_TIMEOUT_MS = 60_000
 /** Tighter limit for shader poster renders (guards against expensive fragment loops). */
 export const SHADER_POSTER_TIMEOUT_MS = 10_000
 
-export type PosterableSource = ModelSource | GodotMaterialSource | GodotSceneSource | GodotShaderSource
+export type PosterableSource = ModelSource | MaterialSource | Scene3dSource | GodotShaderSource
 
 /** `thumbnails/<checksum>-poster-512.webp`, agreed with File IO. Returns null for a checksum that is not hex. */
 export function posterCacheKey(checksum: string, size: number = POSTER_SIZE): string | null {
@@ -28,8 +28,8 @@ export function isModelSource(source: PreviewSource): source is ModelSource {
 /** True for sources that can render a 3D, material, or shader poster thumbnail in the hidden window. */
 export function isPosterable(source: PreviewSource): source is PosterableSource {
   if (isModelSource(source)) return true
-  if (source.kind === 'godot-material') return true
-  if (source.kind === 'godot-scene' && source.nodes.length > 0) return true
+  if (source.kind === 'material') return true
+  if (source.kind === 'scene-3d' && source.nodes.length > 0) return true
   if (source.kind === 'godot-shader' && source.compatibility !== 'unsupported') return true
   return false
 }

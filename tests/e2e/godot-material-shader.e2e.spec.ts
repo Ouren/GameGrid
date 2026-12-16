@@ -206,7 +206,7 @@ test('StandardMaterial3D renders interactive Three.js preview, facts card, and t
   await open('materials/brick.tres')
 
   const preview = page.getByTestId('preview')
-  await expect(preview).toHaveAttribute('data-kind', 'godot-material', { timeout: 60_000 })
+  await expect(preview).toHaveAttribute('data-kind', 'material', { timeout: 60_000 })
   await expect(preview).toHaveAttribute('data-rendered', 'true', { timeout: 60_000 })
 
   const viewer = page.getByTestId('godot-material-viewer')
@@ -301,7 +301,7 @@ test('3D .tscn scene renders Three.js composition, unresolved notice, lighting t
   await open('scenes/stage.tscn')
 
   const preview = page.getByTestId('preview')
-  await expect(preview).toHaveAttribute('data-kind', 'godot-scene', { timeout: 60_000 })
+  await expect(preview).toHaveAttribute('data-kind', 'scene-3d', { timeout: 60_000 })
   await expect(preview).toHaveAttribute('data-rendered', 'true', { timeout: 60_000 })
 
   const viewer = page.getByTestId('godot-scene-viewer')

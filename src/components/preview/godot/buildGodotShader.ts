@@ -13,8 +13,8 @@ import { LIGHTING_PRESET_DATA } from '@/preview/lightingPresets'
 import type { GodotShaderSource } from '@/preview/types'
 import type { ViewportPrefs } from '@/preview/viewport'
 
-import { buildProceduralTexture, makeTestTexture, type BuiltinTestTexture } from './proceduralTextures'
-import type { PreviewShape } from './buildGodotMaterial'
+import { buildProceduralTexture, makeTestTexture, type BuiltinTestTexture } from '../scene3d/proceduralTextures'
+import type { PreviewShape } from '../scene3d/buildMaterial'
 
 export interface UniformValueMap {
   [name: string]: boolean | number | number[] | string

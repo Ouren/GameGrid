@@ -103,7 +103,8 @@ describe('Godot v1.3 depth: CSG, WorldEnvironment, diagnostics, posters, and Spr
     })
     expect(
       isPosterable({
-        kind: 'godot-scene',
+        kind: 'scene-3d',
+        engine: 'godot',
         fileRecordId: 1,
         nodes: scene!.nodes,
         materials: {},

@@ -5,67 +5,56 @@
  */
 import type { Payload } from 'payload'
 
-import type { GodotPbrMaterialData, MaterialTexRef } from '@/engine/godot/material'
+import { DECODED_IMAGE_EXTS } from '@/engine/image/exts'
 import {
   MAX_SCENE_NESTING_DEPTH,
   MAX_SCENE_TOTAL_NODES,
   MAX_SCENE_TOTAL_SUBSCENES,
-  type GodotPrimitiveMesh,
-} from '@/engine/godot/scene3d'
+  type PbrMaterialData,
+  type ScenePrimitiveMesh,
+} from '@/engine/scene3d'
 import type { UnityPbrMaterialData, UnityPrimitiveKind, UnityScene3dData } from '@/engine/unity/scene3d'
-import { DECODED_IMAGE_EXTS } from '@/engine/image/exts'
 import { usesOf } from '@/model/references'
 
+import {
+  createMissingTracker,
+  createPreviewLoader,
+  isSceneObj as isObj,
+  resolveSceneModelFile,
+  sceneExtOf as extOf,
+  sceneRawUrl as rawUrl,
+  type PreviewId as Id,
+  type SceneFileRow as FileRow,
+} from './scene3d'
 import type {
-  GodotSceneModelAsset,
-  GodotSceneResolvedMaterial,
-  GodotSceneResolvedNode,
   PreviewSource,
+  SceneModelAsset,
+  SceneResolvedMaterial,
+  SceneResolvedNode,
 } from './types'
 
-type Id = string | number
-interface FileRow {
-  id: Id
-  name: string
-  relPath?: string
-  ext?: string | null
-  class: string
-  status: string
-  size?: number
-}
-
-const SCENE_MODEL_MAX_BYTES = 128 * 1024 * 1024
-const MODEL_EXTS = new Set(['glb', 'gltf', 'fbx', 'obj', 'stl', 'ply', 'dae'])
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'dib', 'tga', 'targa', 'pcx', 'dds', 'tif', 'tiff', 'svg'])
-const rawUrl = (id: Id) => `/files/${id}/raw`
 const texUrl = (f: FileRow) => (DECODED_IMAGE_EXTS.has(extOf(f)) ? `/files/${f.id}/image` : rawUrl(f.id))
-const extOf = (f: { name: string; ext?: string | null }) => (f.ext ?? f.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-function toGodotPbr(m: UnityPbrMaterialData): GodotPbrMaterialData {
-  const mkRef = (guid: string | undefined): MaterialTexRef | undefined => (guid ? { kind: 'ext', id: guid, path: guid } : undefined)
+function toNeutralPbr(m: UnityPbrMaterialData): PbrMaterialData {
   return {
     materialType: 'StandardMaterial3D',
     previewSupport: 'full',
     albedoColor: m.baseColor,
-    ...(mkRef(m.albedoGuid) ? { albedoTexture: mkRef(m.albedoGuid) } : {}),
+    ...(m.albedoGuid ? { hasAlbedoTexture: true } : {}),
     metallic: m.metallic,
     metallicSpecular: 0.5,
-    ...(mkRef(m.metallicGuid) ? { metallicTexture: mkRef(m.metallicGuid) } : {}),
     metallicTextureChannel: 0,
     roughness: m.roughness,
     roughnessTextureChannel: 0,
     normalEnabled: Boolean(m.normalGuid),
     normalScale: m.normalScale,
-    ...(mkRef(m.normalGuid) ? { normalTexture: mkRef(m.normalGuid) } : {}),
     emissionEnabled: m.emissionEnabled,
     emissionColor: m.emissionColor,
     emissionEnergy: 1,
     emissionOperator: 'add',
-    ...(mkRef(m.emissionGuid) ? { emissionTexture: mkRef(m.emissionGuid) } : {}),
     aoEnabled: Boolean(m.aoGuid),
     aoLightAffect: 0,
-    ...(mkRef(m.aoGuid) ? { aoTexture: mkRef(m.aoGuid) } : {}),
     aoTextureChannel: 0,
     clearcoatEnabled: false,
     clearcoat: 0,
@@ -87,7 +76,7 @@ function toGodotPbr(m: UnityPbrMaterialData): GodotPbrMaterialData {
   }
 }
 
-function toGodotPrimitive(kind: UnityPrimitiveKind): GodotPrimitiveMesh {
+function toNeutralPrimitive(kind: UnityPrimitiveKind): ScenePrimitiveMesh {
   if (kind === 'box') return { kind: 'box', size: [1, 1, 1] }
   if (kind === 'sphere') return { kind: 'sphere', radius: 0.5, height: 1 }
   if (kind === 'cylinder') return { kind: 'cylinder', topRadius: 0.5, bottomRadius: 0.5, height: 2 }
@@ -96,13 +85,7 @@ function toGodotPrimitive(kind: UnityPrimitiveKind): GodotPrimitiveMesh {
   return { kind: 'plane', size: [10, 10] }
 }
 
-function modelKindOf(ext: string): GodotSceneModelAsset['kind'] | null {
-  if (ext === 'glb' || ext === 'gltf') return 'mesh'
-  if (ext === 'fbx' || ext === 'obj' || ext === 'stl' || ext === 'ply' || ext === 'dae') return ext
-  return null
-}
-
-/** Resolves a Unity `.mat` file into a 3D Material Ball preview source (`godot-material`). */
+/** Resolves a Unity `.mat` file into an engine-neutral `material` preview source (`engine: 'unity'`). */
 export async function unityMaterialSource(
   payload: Payload,
   rootFile: FileRow,
@@ -132,7 +115,7 @@ export async function unityMaterialSource(
       missingSlots.push({ slot, rawPath: target.relPath ?? guid, reason: 'Unsupported texture format for WebGL preview.' })
       return
     }
-    textures[guid] = { url: texUrl(target), rawPath: target.relPath ?? target.name }
+    textures[slot] = { url: texUrl(target), rawPath: target.relPath ?? target.name }
   }
 
   resolveTex('albedo', uMat.albedoGuid)
@@ -142,15 +125,16 @@ export async function unityMaterialSource(
   resolveTex('emission', uMat.emissionGuid)
 
   return {
-    kind: 'godot-material',
+    kind: 'material',
+    engine: 'unity',
     fileRecordId: rootFile.id,
-    material: toGodotPbr(uMat),
+    material: toNeutralPbr(uMat),
     textures,
     missingSlots,
   }
 }
 
-/** Resolves a Unity `.unity` scene or `.prefab` file into an interactive 3D `godot-scene` PreviewSource. */
+/** Resolves a Unity `.unity` scene or `.prefab` file into an engine-neutral `scene-3d` PreviewSource. */
 export async function unitySceneSource(
   payload: Payload,
   rootFile: FileRow,
@@ -158,39 +142,8 @@ export async function unitySceneSource(
 ): Promise<PreviewSource | null> {
   if (!isObj(rootMeta.scene3d) || !Array.isArray(rootMeta.scene3d.nodes)) return null
 
-  const fileCache = new Map<string, FileRow | null>()
-  const metaCache = new Map<string, Record<string, unknown> | null>()
+  const { getFile, getMeta } = createPreviewLoader(payload)
   const guidCache = new Map<string, Map<string, FileRow>>()
-
-  const getFile = async (id: Id): Promise<FileRow | null> => {
-    const key = String(id)
-    if (fileCache.has(key)) return fileCache.get(key) ?? null
-    const res = await payload
-      .find({ collection: 'files', where: { id: { equals: id } }, depth: 0, limit: 1, overrideAccess: true })
-      .catch(() => null)
-    const doc = (res?.docs[0] as unknown as FileRow | undefined) ?? null
-    fileCache.set(key, doc)
-    return doc
-  }
-
-  const getMeta = async (id: Id): Promise<Record<string, unknown> | null> => {
-    const key = String(id)
-    if (metaCache.has(key)) return metaCache.get(key) ?? null
-    const res = await payload
-      .find({
-        collection: 'file-metadata',
-        where: { and: [{ fileRecordId: { equals: key } }, { analyzer: { equals: 'unity' } }] },
-        depth: 0,
-        limit: 1,
-        pagination: false,
-        overrideAccess: true,
-      })
-      .catch(() => null)
-    const row = res?.docs[0] as unknown as { error?: string | null; data?: unknown } | undefined
-    const data = row && !row.error && isObj(row.data) ? row.data : null
-    metaCache.set(key, data)
-    return data
-  }
 
   const getGuidMap = async (fileId: Id): Promise<Map<string, FileRow>> => {
     const key = String(fileId)
@@ -206,9 +159,9 @@ export async function unitySceneSource(
     return m
   }
 
-  const nodes: GodotSceneResolvedNode[] = []
-  const materials: Record<string, GodotSceneResolvedMaterial> = {}
-  const missingAssets: { path: string; reason: string }[] = []
+  const nodes: SceneResolvedNode[] = []
+  const materials: Record<string, SceneResolvedMaterial> = {}
+  const { missingAssets, noteMissing } = createMissingTracker()
   let subSceneCount = 0
   let meshCount = 0
   let lightCount = 0
@@ -220,12 +173,12 @@ export async function unitySceneSource(
     const map = await getGuidMap(ownerFileId)
     const matFile = map.get(matGuid.toLowerCase())
     if (!matFile || extOf(matFile) !== 'mat') return undefined
-    const matMeta = await getMeta(matFile.id)
+    const matMeta = await getMeta(matFile.id, 'unity')
     if (!matMeta || !isObj(matMeta.pbrMaterial)) return undefined
     const matSrc = await unityMaterialSource(payload, matFile, matMeta)
-    if (!matSrc || matSrc.kind !== 'godot-material') return undefined
+    if (!matSrc || matSrc.kind !== 'material') return undefined
     materials[cacheKey] = {
-      material: matSrc.material as GodotPbrMaterialData,
+      material: matSrc.material as PbrMaterialData,
       textures: matSrc.textures,
       missingSlots: matSrc.missingSlots,
     }
@@ -250,23 +203,10 @@ export async function unitySceneSource(
       const sn = sceneData.nodes[i]!
       const globalParent = sn.parent === -1 ? parentIdxOffset : (localIdxToGlobal.get(sn.parent) ?? parentIdxOffset)
 
-      let model: GodotSceneModelAsset | undefined
+      let model: SceneModelAsset | undefined
       if (sn.meshGuid) {
         const mf = guidMap.get(sn.meshGuid.toLowerCase())
-        if (mf && mf.class !== 'code') {
-          const ext = extOf(mf)
-          const mk = modelKindOf(ext)
-          if (mk && MODEL_EXTS.has(ext) && (typeof mf.size !== 'number' || mf.size <= SCENE_MODEL_MAX_BYTES)) {
-            model = {
-              kind: mk,
-              url: rawUrl(mf.id),
-              resolveBase: ext === 'gltf' ? `/files/${mf.id}/sibling?ref=` : '',
-              fileRecordId: mf.id,
-            }
-          }
-        } else if (missingAssets.length < 32) {
-          missingAssets.push({ path: sn.meshGuid, reason: 'Referenced mesh GUID not found in project.' })
-        }
+        model = await resolveSceneModelFile(mf, sn.meshGuid, getMeta, noteMissing)
       }
 
       let materialKey: string | undefined
@@ -280,7 +220,7 @@ export async function unitySceneSource(
         parent: globalParent,
         ...(sn.visible === false ? { visible: false } : {}),
         ...(sn.transform ? { transform: sn.transform } : {}),
-        ...(sn.primitive ? { primitive: toGodotPrimitive(sn.primitive) } : {}),
+        ...(sn.primitive ? { primitive: toNeutralPrimitive(sn.primitive) } : {}),
         ...(model ? { model } : {}),
         ...(materialKey ? { materialKey } : {}),
         ...(sn.light ? { light: sn.light } : {}),
@@ -293,7 +233,7 @@ export async function unitySceneSource(
         const pf = guidMap.get(sn.prefabGuid.toLowerCase())
         if (pf && extOf(pf) === 'prefab' && !stack.has(String(pf.id))) {
           const full = await getFile(pf.id)
-          const pfMeta = await getMeta(pf.id)
+          const pfMeta = await getMeta(pf.id, 'unity')
           if (full && pfMeta && isObj(pfMeta.scene3d) && Array.isArray(pfMeta.scene3d.nodes)) {
             subSceneCount++
             stack.add(String(pf.id))
@@ -306,10 +246,11 @@ export async function unitySceneSource(
   }
 
   await expandScene(rootFile, rootMeta.scene3d as unknown as UnityScene3dData, -1, 0, new Set([String(rootFile.id)]))
-  if (meshCount === 0 && lightCount === 0) return null
+  if (meshCount === 0) return null
 
   return {
-    kind: 'godot-scene',
+    kind: 'scene-3d',
+    engine: 'unity',
     fileRecordId: rootFile.id,
     nodes,
     materials,

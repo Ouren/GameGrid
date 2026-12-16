@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three'
 
-import type { ProceduralTextureDef } from '@/engine/godot/material'
+import type { ProceduralTextureDef } from '@/engine/scene3d'
 
 const MAX_PACK_SIDE = 4096
 

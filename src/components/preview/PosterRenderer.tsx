@@ -14,8 +14,8 @@ import {
 } from '@/preview/poster'
 import { defaultViewport } from '@/preview/viewport'
 
-import { buildGodotMaterialScene, type BuiltGodotMaterial } from './godot/buildGodotMaterial'
-import { buildGodotScene, type BuiltGodotScene } from './godot/buildGodotScene'
+import { buildMaterialScene, type BuiltMaterial } from './scene3d/buildMaterial'
+import { buildScene3d, type BuiltScene3d } from './scene3d/buildScene3d'
 import { buildGodotShaderScene, type BuiltGodotShader } from './godot/buildGodotShader'
 import { disposeObject, fitCamera, loadModel } from './loadModel'
 
@@ -42,8 +42,8 @@ export function PosterRenderer({ source, uploadUrl, size = POSTER_SIZE }: { sour
     const timer = setTimeout(() => abort.abort(new Error('timeout')), timeoutMs)
     let renderer: THREE.WebGLRenderer | null = null
     let loadedScene: THREE.Object3D | null = null
-    let builtMat: BuiltGodotMaterial | null = null
-    let builtScene: BuiltGodotScene | null = null
+    let builtMat: BuiltMaterial | null = null
+    let builtScene: BuiltScene3d | null = null
     let builtShader: BuiltGodotShader | null = null
     const fail = (why: string) => {
       setReason(why)
@@ -85,8 +85,8 @@ export function PosterRenderer({ source, uploadUrl, size = POSTER_SIZE }: { sour
           key.position.set(4 * loaded.radius, 3.5 * loaded.radius, 4 * loaded.radius)
           scene.add(key, new THREE.AmbientLight('#ffffff', 0.15), loaded.scene)
           fitCamera(camera, loaded.scene, null)
-        } else if (source.kind === 'godot-material') {
-          builtMat = await buildGodotMaterialScene(source, abort.signal, 'sphere')
+        } else if (source.kind === 'material') {
+          builtMat = await buildMaterialScene(source, abort.signal, 'sphere')
           if (abort.signal.aborted) throw new Error('timeout')
           if (!builtMat.isSky && !builtMat.is2d) {
             pmrem = new THREE.PMREMGenerator(renderer)
@@ -106,8 +106,8 @@ export function PosterRenderer({ source, uploadUrl, size = POSTER_SIZE }: { sour
             camera.lookAt(0, 0, -1)
           }
           scene.add(builtMat.scene)
-        } else if (source.kind === 'godot-scene') {
-          builtScene = await buildGodotScene(source, abort.signal)
+        } else if (source.kind === 'scene-3d') {
+          builtScene = await buildScene3d(source, abort.signal)
           if (abort.signal.aborted) throw new Error('timeout')
           if (builtScene.empty) throw new Error('no geometry')
           pmrem = new THREE.PMREMGenerator(renderer)

@@ -87,8 +87,8 @@ const mockBuiltDispose = vi.fn(() => {
   callOrder.push('built.dispose')
 })
 
-vi.mock('@/components/preview/godot/buildGodotScene', () => ({
-  buildGodotScene: vi.fn(async () => ({
+vi.mock('@/components/preview/scene3d/buildScene3d', () => ({
+  buildScene3d: vi.fn(async () => ({
     scene: new THREE.Group(),
     radius: 2,
     empty: false,
@@ -100,13 +100,14 @@ vi.mock('@/components/preview/godot/buildGodotScene', () => ({
   })),
 }))
 
-import { SceneViewer } from '@/components/preview/godot/SceneViewer'
+import { SceneViewer } from '@/components/preview/scene3d/SceneViewer'
 import { ViewportControls } from '@/components/preview/ViewportControls'
-import type { GodotSceneSource } from '@/preview/types'
+import type { Scene3dSource } from '@/preview/types'
 import { defaultViewport } from '@/preview/viewport'
 
-const SAMPLE_SCENE: GodotSceneSource = {
-  kind: 'godot-scene',
+const SAMPLE_SCENE: Scene3dSource = {
+  kind: 'scene-3d',
+  engine: 'godot',
   fileRecordId: 1,
   nodes: [
     { name: 'World', type: 'Node3D', parent: -1 },

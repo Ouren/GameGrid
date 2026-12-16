@@ -1,11 +1,14 @@
+import type { GodotShaderParam } from '@/engine/godot/material'
 import type {
-  GodotCanvasMaterialData,
-  GodotPbrMaterialData,
-  GodotShaderParam,
-  GodotSkyMaterialData,
+  MaterialPreviewData,
+  PbrMaterialData,
   ProceduralTextureDef,
-} from '@/engine/godot/material'
-import type { GodotNodeTransform, GodotPrimitiveMesh, GodotSceneEnvironment, GodotSceneLight } from '@/engine/godot/scene3d'
+  SceneEnvironment,
+  SceneLight,
+  SceneNodeTransform,
+  ScenePreviewEngine,
+  ScenePrimitiveMesh,
+} from '@/engine/scene3d'
 import type { AudioFacts } from './audio'
 
 /** Most files the palette list holds (GET /quake/palette), beside a saved choice from past it. */
@@ -28,12 +31,19 @@ export interface QuakePaletteFields {
   paletteWrongSize?: { relPath: string; size: number }
 }
 
-/** Resolved Godot material preview source (StandardMaterial3D, ORMMaterial3D, CanvasItemMaterial, Sky). */
-export interface GodotMaterialSource {
-  kind: 'godot-material'
+export interface ResolvedTextureEntry {
+  url?: string
+  procedural?: ProceduralTextureDef
+  rawPath?: string
+}
+
+/** Resolved 3D / 2D / Sky material preview source (shared by Godot and Unity). */
+export interface MaterialSource {
+  kind: 'material'
+  engine: ScenePreviewEngine
   fileRecordId: string | number
-  material: GodotPbrMaterialData | GodotCanvasMaterialData | GodotSkyMaterialData
-  textures: Record<string, { url?: string; procedural?: ProceduralTextureDef; rawPath?: string }>
+  material: MaterialPreviewData
+  textures: Record<string, ResolvedTextureEntry>
   missingSlots: { slot: string; rawPath: string; reason: string }[]
 }
 
@@ -65,13 +75,13 @@ export interface GodotShaderSource {
   compatibilityNotes: string[]
 }
 
-export interface GodotSceneResolvedMaterial {
-  material: GodotPbrMaterialData
-  textures: Record<string, { url?: string; procedural?: ProceduralTextureDef; rawPath?: string }>
+export interface SceneResolvedMaterial {
+  material: PbrMaterialData
+  textures: Record<string, ResolvedTextureEntry>
   missingSlots: { slot: string; rawPath: string; reason: string }[]
 }
 
-export interface GodotSceneModelAsset {
+export interface SceneModelAsset {
   kind: 'mesh' | 'fbx' | 'obj' | 'stl' | 'ply' | 'dae'
   url: string
   resolveBase: string
@@ -80,29 +90,30 @@ export interface GodotSceneModelAsset {
   upAxis?: number
 }
 
-export interface GodotSceneResolvedNode {
+export interface SceneResolvedNode {
   name: string
   type?: string
   /** Parent index in `nodes`, or `-1` for root. */
   parent: number
   visible?: false
-  transform?: GodotNodeTransform
-  model?: GodotSceneModelAsset
-  primitive?: GodotPrimitiveMesh
+  transform?: SceneNodeTransform
+  model?: SceneModelAsset
+  primitive?: ScenePrimitiveMesh
   materialKey?: string
   surfaceMaterialKeys?: Record<number, string>
   subNodePath?: string
-  light?: GodotSceneLight
+  light?: SceneLight
 }
 
-/** Resolved Godot `.tscn` 3D scene composition preview source. */
-export interface GodotSceneSource {
-  kind: 'godot-scene'
+/** Resolved engine 3D scene or prefab hierarchy preview source (Godot / Unity). */
+export interface Scene3dSource {
+  kind: 'scene-3d'
+  engine: ScenePreviewEngine
   fileRecordId: string | number
-  nodes: GodotSceneResolvedNode[]
-  materials: Record<string, GodotSceneResolvedMaterial>
+  nodes: SceneResolvedNode[]
+  materials: Record<string, SceneResolvedMaterial>
   missingAssets: { path: string; reason: string }[]
-  environment?: GodotSceneEnvironment
+  environment?: SceneEnvironment
   truncated?: boolean
   stats: {
     nodeCount: number
@@ -256,9 +267,9 @@ export type PreviewSource =
     })
   /** The texture sheet of a .wad. Never a ModelSource. The palette is for a WAD2. */
   | (QuakePaletteFields & { kind: 'quake-wad'; name: string; url: string; fileRecordId: string | number; paletteUrl?: string; paletteUnsearched?: boolean })
-  | GodotMaterialSource
+  | MaterialSource
   | GodotShaderSource
-  | GodotSceneSource
+  | Scene3dSource
   | { kind: 'none'; reason: string }
 
 /** Every source the 3D viewer, the poster renderer and loadModel can draw. */

@@ -15,7 +15,7 @@ import type {
 import { usesOf } from '@/model/references'
 import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS, HDR_IMAGE_EXTS } from '@/engine/image/exts'
 
-import type { GodotMaterialSource, PreviewSource } from './types'
+import type { MaterialSource, PreviewSource } from './types'
 
 type Id = string | number
 interface FileRow {
@@ -39,11 +39,11 @@ export async function resolveGodotTextureMap(
   extResources: Record<string, unknown>[],
   slots: { slot: string; ref: MaterialTexRef | undefined }[],
 ): Promise<{
-  textures: GodotMaterialSource['textures']
-  missingSlots: GodotMaterialSource['missingSlots']
+  textures: MaterialSource['textures']
+  missingSlots: MaterialSource['missingSlots']
 }> {
-  const textures: GodotMaterialSource['textures'] = {}
-  const missingSlots: GodotMaterialSource['missingSlots'] = []
+  const textures: MaterialSource['textures'] = {}
+  const missingSlots: MaterialSource['missingSlots'] = []
 
   const extNeeded = slots.filter((s): s is { slot: string; ref: Extract<MaterialTexRef, { kind: 'ext' }> } => s.ref?.kind === 'ext')
   const byPath = new Map<string, Id>()
@@ -114,7 +114,12 @@ export async function resolveGodotTextureMap(
   return { textures, missingSlots }
 }
 
-/** Builds a `godot-material` PreviewSource for PBR/Canvas/Sky Godot materials, or null if not one. */
+/** Copies a Godot PBR material payload with neutral `hasAlbedoTexture` flag for shared Three.js builders. */
+export function withNeutralPbrFlags(pbr: GodotPbrMaterialData): GodotPbrMaterialData {
+  return pbr.albedoTexture && !pbr.hasAlbedoTexture ? { ...pbr, hasAlbedoTexture: true } : pbr
+}
+
+/** Builds an engine-neutral `material` PreviewSource (`engine: 'godot'`) for PBR/Canvas/Sky materials, or null if not one. */
 export async function godotMaterialSource(
   payload: Payload,
   file: FileRow,
@@ -132,9 +137,12 @@ export async function godotMaterialSource(
 
   const ext = Array.isArray(meta.extResources) ? meta.extResources.filter(isObj) : []
   const slots: { slot: string; ref: MaterialTexRef | undefined }[] = []
+  let resolvedMaterial: GodotPbrMaterialData | GodotCanvasMaterialData | GodotSkyMaterialData =
+    mat as GodotPbrMaterialData | GodotCanvasMaterialData | GodotSkyMaterialData
 
   if (mat.materialType === 'StandardMaterial3D' || mat.materialType === 'ORMMaterial3D') {
     const pbr = mat as GodotPbrMaterialData
+    resolvedMaterial = withNeutralPbrFlags(pbr)
     slots.push(
       { slot: 'albedo', ref: pbr.albedoTexture },
       { slot: 'orm', ref: pbr.ormTexture },
@@ -151,9 +159,10 @@ export async function godotMaterialSource(
 
   const { textures, missingSlots } = await resolveGodotTextureMap(payload, file.id, ext, slots)
   return {
-    kind: 'godot-material',
+    kind: 'material',
+    engine: 'godot',
     fileRecordId: file.id,
-    material: mat as GodotPbrMaterialData | GodotCanvasMaterialData | GodotSkyMaterialData,
+    material: resolvedMaterial,
     textures,
     missingSlots,
   }

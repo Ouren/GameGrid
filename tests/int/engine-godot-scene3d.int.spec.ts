@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { godotAnalyzer } from '@/analysis/godot'
 import type { FileDoc } from '@/analysis/types'
-import { applyGodotNodeTransform, makeGodotPrimitiveGeometry } from '@/components/preview/godot/buildGodotScene'
+import { applySceneNodeTransform, makePrimitiveGeometry } from '@/components/preview/scene3d/buildScene3d'
 import { parseGodotText } from '@/engine/godot/parse'
 import { extractGodotScene3d, MAX_SCENE_NODES } from '@/engine/godot/scene3d'
 import { resolveRef, type FileAccess } from '@/storage/fileAccess'
@@ -263,7 +263,7 @@ material_override = SubResource("ShaderMaterial_inline")
 describe('Three.js Godot scene helpers', () => {
   it('applies Transform3D row-major matrix and YXZ rotation / scale faithfully', () => {
     const obj = new THREE.Group()
-    applyGodotNodeTransform(obj, {
+    applySceneNodeTransform(obj, {
       matrix: [0, 0, 1, 0, 1, 0, -1, 0, 0, 3, 4, -5],
     })
     expect(obj.position.toArray()).toEqual([3, 4, -5])
@@ -272,21 +272,21 @@ describe('Three.js Godot scene helpers', () => {
     expect(forward.z).toBeCloseTo(0, 5)
 
     const obj2 = new THREE.Group()
-    applyGodotNodeTransform(obj2, { position: [1, 2, 3], rotation: [0.2, 0.5, 0], scale: [2, 3, 4] })
+    applySceneNodeTransform(obj2, { position: [1, 2, 3], rotation: [0.2, 0.5, 0], scale: [2, 3, 4] })
     expect(obj2.position.toArray()).toEqual([1, 2, 3])
     expect(obj2.rotation.order).toBe('YXZ')
     expect(obj2.scale.toArray()).toEqual([2, 3, 4])
   })
 
   it('orients Godot PlaneMesh horizontally on XZ and QuadMesh on XY', () => {
-    const plane = makeGodotPrimitiveGeometry({ kind: 'plane', size: [4, 2] })
+    const plane = makePrimitiveGeometry({ kind: 'plane', size: [4, 2] })
     plane.computeBoundingBox()
     expect(plane.boundingBox!.max.y - plane.boundingBox!.min.y).toBeCloseTo(0, 5)
     expect(plane.boundingBox!.max.x - plane.boundingBox!.min.x).toBeCloseTo(4, 4)
     expect(plane.boundingBox!.max.z - plane.boundingBox!.min.z).toBeCloseTo(2, 4)
     plane.dispose()
 
-    const quad = makeGodotPrimitiveGeometry({ kind: 'quad', size: [4, 2] })
+    const quad = makePrimitiveGeometry({ kind: 'quad', size: [4, 2] })
     quad.computeBoundingBox()
     expect(quad.boundingBox!.max.z - quad.boundingBox!.min.z).toBeCloseTo(0, 5)
     quad.dispose()

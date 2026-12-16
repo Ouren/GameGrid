@@ -126,8 +126,9 @@ emission_texture = ExtResource("3")
       ],
     }
     const src = await godotMaterialSource(payload, { id: 1, name: 'brick.tres', ext: 'tres', class: 'asset', status: 'present' }, meta)
-    expect(src?.kind).toBe('godot-material')
-    if (!src || src.kind !== 'godot-material') return
+    expect(src?.kind).toBe('material')
+    if (!src || src.kind !== 'material') return
+    expect(src.engine).toBe('godot')
     expect(src.textures.albedo?.url).toBe('/files/2/raw')
     expect(src.missingSlots).toHaveLength(2)
     expect(src.missingSlots.map((m) => m.slot)).toEqual(['normal', 'emission'])
@@ -252,8 +253,9 @@ sky_material = SubResource("1_pano")
       { id: 30, name: 'night.tres', ext: 'tres', class: 'asset', status: 'present' },
       analyzed.metadata,
     )
-    expect(skySrc?.kind).toBe('godot-material')
-    if (skySrc?.kind === 'godot-material') {
+    expect(skySrc?.kind).toBe('material')
+    if (skySrc?.kind === 'material') {
+      expect(skySrc.engine).toBe('godot')
       expect(skySrc.textures.panorama).toEqual({ url: `/files/${exrId}/raw`, rawPath: './sky.exr' })
       expect(skySrc.missingSlots).toEqual([])
     }

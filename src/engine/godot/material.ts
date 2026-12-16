@@ -5,117 +5,45 @@
  * Pure: consumes a parsed GodotDoc and returns plain JSON-safe structured data. Never touches fs.
  */
 import { capText } from '../limits'
+import type {
+  AlphaMode,
+  BlendMode,
+  CanvasMaterialData,
+  CullMode,
+  PbrMaterialData,
+  ProceduralTextureDef,
+  ShadingMode,
+  SkyMaterialData,
+  TextureFilter,
+} from '../scene3d'
 import type { GodotDoc, GodotExtResource, GodotSubResource, GodotValue } from './parse'
+
+export type { ProceduralTextureDef }
 
 export type MaterialTexRef =
   | { kind: 'ext'; id: string; path: string; uid?: string }
   | { kind: 'procedural'; texture: ProceduralTextureDef }
 
-export type ProceduralTextureDef =
-  | {
-      kind: 'gradient1d'
-      width: number
-      offsets: number[]
-      /** Flat RGBA tuples (4 numbers per stop). */
-      colors: number[]
-    }
-  | {
-      kind: 'gradient2d'
-      width: number
-      height: number
-      fill: 'linear' | 'radial' | 'square'
-      fillFrom: [number, number]
-      fillTo: [number, number]
-      offsets: number[]
-      colors: number[]
-    }
-  | {
-      kind: 'noise2d'
-      width: number
-      height: number
-      seed: number
-      frequency: number
-      fractalOctaves: number
-      seamless: boolean
-      asNormalMap: boolean
-      bumpStrength: number
-      offsets?: number[]
-      colors?: number[]
-    }
+export type GodotTransparency = AlphaMode
+export type GodotCullMode = CullMode
+export type GodotShadingMode = ShadingMode
+export type GodotBlendMode = BlendMode
+export type GodotTextureFilter = TextureFilter
 
-export type GodotTransparency = 'disabled' | 'alpha' | 'alpha-scissor' | 'alpha-hash' | 'alpha-depth-pre-pass'
-export type GodotCullMode = 'back' | 'front' | 'disabled'
-export type GodotShadingMode = 'unshaded' | 'per-pixel' | 'per-vertex'
-export type GodotBlendMode = 'mix' | 'add' | 'sub' | 'mul' | 'premult-alpha'
-export type GodotTextureFilter = 'nearest' | 'linear' | 'nearest-mipmap' | 'linear-mipmap' | 'nearest-mipmap-aniso' | 'linear-mipmap-aniso'
-
-export interface GodotPbrMaterialData {
-  materialType: 'StandardMaterial3D' | 'ORMMaterial3D'
-  previewSupport: 'full' | 'partial'
-  albedoColor: [number, number, number, number]
+export interface GodotPbrMaterialData extends PbrMaterialData {
   albedoTexture?: MaterialTexRef
-  metallic: number
-  metallicSpecular: number
   metallicTexture?: MaterialTexRef
-  metallicTextureChannel: number
-  roughness: number
   roughnessTexture?: MaterialTexRef
-  roughnessTextureChannel: number
   ormTexture?: MaterialTexRef
-  normalEnabled: boolean
-  normalScale: number
   normalTexture?: MaterialTexRef
-  emissionEnabled: boolean
-  emissionColor: [number, number, number]
-  emissionEnergy: number
-  emissionOperator: 'add' | 'multiply'
   emissionTexture?: MaterialTexRef
-  aoEnabled: boolean
-  aoLightAffect: number
   aoTexture?: MaterialTexRef
-  aoTextureChannel: number
-  clearcoatEnabled: boolean
-  clearcoat: number
-  clearcoatRoughness: number
   clearcoatTexture?: MaterialTexRef
-  rimEnabled: boolean
-  rim: number
-  rimTint: number
-  transparency: GodotTransparency
-  alphaScissorThreshold: number
-  cullMode: GodotCullMode
-  shadingMode: GodotShadingMode
-  blendMode: GodotBlendMode
-  uv1Scale: [number, number, number]
-  uv1Offset: [number, number, number]
-  uv1Triplanar: boolean
-  textureFilter: GodotTextureFilter
-  vertexColorUseAsAlbedo: boolean
-  nextPassExtId?: string
-  unsupportedFeatures: string[]
 }
 
-export interface GodotCanvasMaterialData {
-  materialType: 'CanvasItemMaterial'
-  previewSupport: 'full'
-  blendMode: GodotBlendMode
-  lightMode: 'normal' | 'unshaded' | 'light-only'
-  particlesAnimation: boolean
-  particlesAnimHFrames: number
-  particlesAnimVFrames: number
-  particlesAnimLoop: boolean
-}
+export type GodotCanvasMaterialData = CanvasMaterialData
 
-export interface GodotSkyMaterialData {
-  materialType: 'ProceduralSkyMaterial' | 'PanoramaSkyMaterial' | 'PhysicalSkyMaterial'
-  previewSupport: 'full' | 'partial'
-  skyTopColor: [number, number, number]
-  skyHorizonColor: [number, number, number]
-  skyCurve: number
-  groundBottomColor: [number, number, number]
-  groundHorizonColor: [number, number, number]
-  groundCurve: number
-  energyMultiplier: number
+export interface GodotSkyMaterialData extends SkyMaterialData {
   panoramaTexture?: MaterialTexRef
 }
 

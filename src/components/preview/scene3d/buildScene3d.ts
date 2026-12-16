@@ -1,6 +1,6 @@
 /**
- * Builds an assembled Three.js 3D scene from a resolved `GodotSceneSource`.
- * Handles Godot transforms (`Transform3D` and `YXZ` Euler / `Quaternion`), primitive meshes,
+ * Builds an assembled Three.js 3D scene from a resolved `Scene3dSource`.
+ * Handles Godot/Unity transforms (`Transform3D` and `YXZ` Euler / `Quaternion`), primitive meshes,
  * instanced `.glb`/`.gltf`/`.fbx`/`.obj`/`.stl`/`.ply`/`.dae` models, PBR materials, and
  * 3D lights, then stages the scene once at the origin. Disposes all owned GPU resources on cleanup.
  */
@@ -8,19 +8,19 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
 
-import type { GodotNodeTransform, GodotPrimitiveMesh, GodotSceneLight } from '@/engine/godot/scene3d'
+import type { SceneLight, SceneNodeTransform, ScenePrimitiveMesh } from '@/engine/scene3d'
 import { hasGeometry, wrapFbxForDisplay } from '@/preview/fbxDisplay'
 import { captureObjectUrls, normalizeFbxPathStrings, revokeObjectUrls } from '@/preview/fbxPaths'
-import type { GodotSceneModelAsset, GodotSceneSource } from '@/preview/types'
+import type { Scene3dSource, SceneModelAsset } from '@/preview/types'
 import { mapDaeUri, mapFbxUri, mapGltfUri } from '@/preview/uri'
 
 import { fitBounds } from '../animationFit'
 import { addLegacyTextureHandler } from '../legacyTextureLoader'
 import { loadObj, loadPly, loadStl, trackLoading } from '../loadSimpleModels'
 import { attachMeshoptIfNeeded } from '../meshoptGuard'
-import { buildGodotPbrMaterial } from './buildGodotMaterial'
+import { buildPbrMaterial } from './buildMaterial'
 
-export interface BuiltGodotScene {
+export interface BuiltScene3d {
   scene: THREE.Group
   content: THREE.Group
   nodeObjects: THREE.Object3D[]
@@ -33,8 +33,8 @@ export interface BuiltGodotScene {
   dispose: () => void
 }
 
-/** Applies a Godot 3D node transform (`Transform3D` 3x4 row-major matrix, or TRS/Quaternion) to a Three.js object. */
-export function applyGodotNodeTransform(obj: THREE.Object3D, transform?: GodotNodeTransform): void {
+/** Applies a 3D node transform (`Transform3D` 3x4 row-major matrix, or TRS/Quaternion) to a Three.js object. */
+export function applySceneNodeTransform(obj: THREE.Object3D, transform?: SceneNodeTransform): void {
   if (!transform) return
   if (transform.matrix && transform.matrix.length >= 12) {
     const m = transform.matrix
@@ -57,8 +57,8 @@ export function applyGodotNodeTransform(obj: THREE.Object3D, transform?: GodotNo
   if (transform.scale) obj.scale.set(transform.scale[0], transform.scale[1], transform.scale[2])
 }
 
-/** Builds a Three.js BufferGeometry for a Godot primitive mesh resource. */
-export function makeGodotPrimitiveGeometry(prim: GodotPrimitiveMesh): THREE.BufferGeometry {
+/** Builds a Three.js BufferGeometry for a primitive mesh resource. */
+export function makePrimitiveGeometry(prim: ScenePrimitiveMesh): THREE.BufferGeometry {
   let g: THREE.BufferGeometry
   switch (prim.kind) {
     case 'box':
@@ -128,7 +128,7 @@ export function makeGodotPrimitiveGeometry(prim: GodotPrimitiveMesh): THREE.Buff
   return g
 }
 
-function makeThreeLight(def: GodotSceneLight): THREE.Light {
+function makeThreeLight(def: SceneLight): THREE.Light {
   const color = new THREE.Color().setRGB(def.color[0], def.color[1], def.color[2], THREE.SRGBColorSpace)
   let light: THREE.Light
   if (def.kind === 'directional') {
@@ -150,7 +150,7 @@ function makeThreeLight(def: GodotSceneLight): THREE.Light {
   return light
 }
 
-async function loadAssetTemplate(asset: GodotSceneModelAsset, signal: AbortSignal): Promise<THREE.Object3D> {
+async function loadAssetTemplate(asset: SceneModelAsset, signal: AbortSignal): Promise<THREE.Object3D> {
   const res = await fetch(asset.url, { signal })
   if (!res.ok) throw new Error(`model failed to load: ${res.status}`)
   const data = await res.arrayBuffer()
@@ -210,7 +210,7 @@ function normalizeSubNodeName(name: string): string {
 
 const isOverridePlaceholder = (o: THREE.Object3D): boolean => o.userData?.ggSubNodeOverride === true
 
-export function findGodotSubMeshTargets(root: THREE.Object3D, subNodePath: string): THREE.Object3D[] {
+export function findSubMeshTargets(root: THREE.Object3D, subNodePath: string): THREE.Object3D[] {
   const segs = subNodePath.split('/').filter(Boolean)
   if (segs.length === 0) return [root]
 
@@ -250,14 +250,14 @@ export function findGodotSubMeshTargets(root: THREE.Object3D, subNodePath: strin
  * Applies `material_override` or `surface_material_override/<N>` from a Godot inherited-scene
  * child node onto matching meshes inside a cloned Three.js model subtree.
  */
-export function applyGodotSubMeshOverrides(
+export function applySubMeshOverrides(
   root: THREE.Object3D,
   subNodePath: string,
   overrideMat: THREE.Material | undefined,
   surfaceMats: Record<number, THREE.Material> | undefined,
 ): number {
   if (!overrideMat && (!surfaceMats || Object.keys(surfaceMats).length === 0)) return 0
-  const targets = findGodotSubMeshTargets(root, subNodePath)
+  const targets = findSubMeshTargets(root, subNodePath)
   let updated = 0
 
   for (const target of targets) {
@@ -314,7 +314,7 @@ export function applyGodotSubMeshOverrides(
   return updated
 }
 
-export async function buildGodotScene(source: GodotSceneSource, signal: AbortSignal): Promise<BuiltGodotScene> {
+export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): Promise<BuiltScene3d> {
   const ownedGeometries: THREE.BufferGeometry[] = []
   const ownedMaterials: THREE.Material[] = []
   const ownedTextures: THREE.Texture[] = []
@@ -334,7 +334,7 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
     // Track which material keys target glTF (.glb/.gltf, flipY=false) vs Three.js primitives / non-glTF (flipY=true).
     const primKeys = new Set<string>()
     const gltfKeys = new Set<string>()
-    const collectKeys = (n: GodotSceneSource['nodes'][number], set: Set<string>) => {
+    const collectKeys = (n: Scene3dSource['nodes'][number], set: Set<string>) => {
       if (n.materialKey) set.add(n.materialKey)
       if (n.surfaceMaterialKeys) {
         for (const k of Object.values(n.surfaceMaterialKeys)) set.add(k)
@@ -375,7 +375,7 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
       const needGltf = gltfKeys.has(key)
       if (needFlip) {
         buildTasks.push(
-          buildGodotPbrMaterial(resolved.material, resolved.textures, signal, { flipY: true }).then((res) => {
+          buildPbrMaterial(resolved.material, resolved.textures, signal, { flipY: true }).then((res) => {
             matMap.set(key, res.material)
             ownedMaterials.push(res.material)
             ownedTextures.push(...res.ownedTextures)
@@ -384,7 +384,7 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
       }
       if (needGltf) {
         buildTasks.push(
-          buildGodotPbrMaterial(resolved.material, resolved.textures, signal, { flipY: false }).then((res) => {
+          buildPbrMaterial(resolved.material, resolved.textures, signal, { flipY: false }).then((res) => {
             gltfMatMap.set(key, res.material)
             ownedMaterials.push(res.material)
             ownedTextures.push(...res.ownedTextures)
@@ -411,7 +411,7 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
     ownedMaterials.push(defaultMat)
 
     // 2. Load each unique external 3D asset once and share templates across clones.
-    const uniqueAssets = new Map<string, GodotSceneModelAsset>()
+    const uniqueAssets = new Map<string, SceneModelAsset>()
     for (const n of source.nodes) {
       if (n.model) {
         const key = `${n.model.kind}:${n.model.url}`
@@ -447,13 +447,13 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
       group.name = node.name
       if (isSubOverrideOnly) group.userData.ggSubNodeOverride = true
       if (node.visible === false) group.visible = false
-      applyGodotNodeTransform(group, node.transform)
+      applySceneNodeTransform(group, node.transform)
 
       const preferGltf = node.model?.kind === 'mesh'
       const overrideMat = node.materialKey ? resolveBuiltMat(node.materialKey, preferGltf) : undefined
 
       if (node.primitive) {
-        const geo = makeGodotPrimitiveGeometry(node.primitive)
+        const geo = makePrimitiveGeometry(node.primitive)
         ownedGeometries.push(geo)
         const mesh = new THREE.Mesh(geo, overrideMat ?? defaultMat)
         mesh.castShadow = true
@@ -515,7 +515,7 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
       const parentObj = objects[node.parent]
       if (!parentObj) continue
       const searchRoot = nodeModels.get(node.parent) ?? parentObj
-      const targets = findGodotSubMeshTargets(searchRoot, node.subNodePath)
+      const targets = findSubMeshTargets(searchRoot, node.subNodePath)
       if (targets.length > 0) {
         overrideTargets.set(i, targets)
         if (node.visible === false) {
@@ -526,7 +526,7 @@ export async function buildGodotScene(source: GodotSceneSource, signal: AbortSig
       const preferGltf = parentModelKind === 'mesh' || (parentModelKind === undefined && gltfKeys.size > 0 && primKeys.size === 0)
       const overrideMat = node.materialKey ? resolveBuiltMat(node.materialKey, preferGltf) : undefined
       const surfaceMats = resolveSurfaceBuiltMats(node.surfaceMaterialKeys, preferGltf)
-      applyGodotSubMeshOverrides(searchRoot, node.subNodePath, overrideMat, surfaceMats)
+      applySubMeshOverrides(searchRoot, node.subNodePath, overrideMat, surfaceMats)
     }
 
     // 4. Stage once: center X/Z and place bottom at y = 0.

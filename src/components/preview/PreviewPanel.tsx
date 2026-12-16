@@ -22,8 +22,8 @@ const FontViewer = dynamic(() => import('./FontViewer').then((m) => m.FontViewer
 // Lazy: the map viewer and its worker load only for a .map.
 const QuakeMapViewer = dynamic(() => import('./quake/QuakeMapViewer').then((m) => m.QuakeMapViewer), { ssr: false })
 const QuakeWadViewer = dynamic(() => import('./quake/QuakeWadViewer').then((m) => m.QuakeWadViewer), { ssr: false })
-const MaterialViewer = dynamic(() => import('./godot/MaterialViewer').then((m) => m.MaterialViewer), { ssr: false })
-const GodotSceneViewer = dynamic(() => import('./godot/SceneViewer').then((m) => m.SceneViewer), { ssr: false })
+const MaterialViewer = dynamic(() => import('./scene3d/MaterialViewer').then((m) => m.MaterialViewer), { ssr: false })
+const SceneViewer = dynamic(() => import('./scene3d/SceneViewer').then((m) => m.SceneViewer), { ssr: false })
 const ShaderViewer = dynamic(() => import('./godot/ShaderViewer').then((m) => m.ShaderViewer), { ssr: false })
 const GmTilesetViewer = dynamic(() => import('./gamemaker/GmTilesetViewer').then((m) => m.GmTilesetViewer), { ssr: false })
 const GmFontViewer = dynamic(() => import('./gamemaker/GmFontViewer').then((m) => m.GmFontViewer), { ssr: false })
@@ -97,8 +97,8 @@ function PanelBody({ source, viewport, onViewportChange, sync, audible, changedF
         {source.kind === 'audio' && <AudioPlayer source={source} onRendered={onRendered} sync={sync?.play} audible={audible} changedFacts={changedFacts} />}
         {source.kind === 'quake-map' && <QuakeMapViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} />}
         {source.kind === 'quake-wad' && <QuakeWadViewer source={source} onRendered={onRendered} onEmpty={onEmpty} />}
-        {source.kind === 'godot-material' && <MaterialViewer source={source} onRendered={onRendered} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
-        {source.kind === 'godot-scene' && <GodotSceneViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
+        {source.kind === 'material' && <MaterialViewer source={source} onRendered={onRendered} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
+        {source.kind === 'scene-3d' && <SceneViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
         {source.kind === 'godot-shader' && <ShaderViewer source={source} onRendered={onRendered} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
         {source.kind === 'gm-tileset' && <GmTilesetViewer source={source} onRendered={onRendered} />}
         {source.kind === 'gm-font' && <GmFontViewer source={source} onRendered={onRendered} />}

@@ -17,35 +17,26 @@ import {
 } from '@/engine/godot/scene3d'
 import { usesOf } from '@/model/references'
 
-import { resolveGodotTextureMap } from './godotMaterial'
+import { resolveGodotTextureMap, withNeutralPbrFlags } from './godotMaterial'
+import {
+  createMissingTracker,
+  createPreviewLoader,
+  isSceneObj as isObj,
+  MAX_MATERIALS_TOTAL,
+  resolveSceneModelFile,
+  sceneExtOf as extOf,
+  type PreviewId as Id,
+  type SceneFileRow as FileRow,
+} from './scene3d'
 import type {
-  GodotSceneModelAsset,
-  GodotSceneResolvedMaterial,
-  GodotSceneResolvedNode,
-  GodotSceneSource,
   PreviewSource,
+  Scene3dSource,
+  SceneModelAsset,
+  SceneResolvedMaterial,
+  SceneResolvedNode,
 } from './types'
 
-type Id = string | number
-interface FileRow {
-  id: Id
-  name: string
-  relPath?: string
-  ext?: string | null
-  class: string
-  status: string
-  size?: number
-}
-
-const MAX_MISSING_ASSETS = 32
-const MAX_MATERIALS_TOTAL = 64
-const SCENE_MODEL_MAX_BYTES = 128 * 1024 * 1024
-const MODEL_EXTS = new Set(['glb', 'gltf', 'fbx', 'obj', 'stl', 'ply', 'dae'])
 const MATERIAL_EXTS = new Set(['tres', 'material'])
-
-const rawUrl = (id: Id) => `/files/${id}/raw`
-const extOf = (f: { name: string; ext?: string | null }) => (f.ext ?? f.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 function pbrSlotsOf(pbr: GodotPbrMaterialData): { slot: string; ref: MaterialTexRef | undefined }[] {
   return [
@@ -60,15 +51,9 @@ function pbrSlotsOf(pbr: GodotPbrMaterialData): { slot: string; ref: MaterialTex
   ]
 }
 
-function modelKindOf(ext: string): GodotSceneModelAsset['kind'] | null {
-  if (ext === 'glb' || ext === 'gltf') return 'mesh'
-  if (ext === 'fbx' || ext === 'obj' || ext === 'stl' || ext === 'ply' || ext === 'dae') return ext
-  return null
-}
-
 /**
- * Builds a `godot-scene` PreviewSource for a `.tscn` file with extracted `scene3d` metadata, or
- * returns `null` when no resolvable 3D geometry exists in the composed hierarchy.
+ * Builds an engine-neutral `scene-3d` PreviewSource (`engine: 'godot'`) for a `.tscn` file with
+ * extracted `scene3d` metadata, or returns `null` when no resolvable 3D geometry exists.
  */
 export async function godotSceneSource(
   payload: Payload,
@@ -77,39 +62,8 @@ export async function godotSceneSource(
 ): Promise<PreviewSource | null> {
   if (!isObj(rootMeta.scene3d) || !Array.isArray(rootMeta.scene3d.nodes)) return null
 
-  const fileCache = new Map<string, FileRow | null>()
-  const metaCache = new Map<string, Record<string, unknown> | null>()
+  const { getFile, getMeta } = createPreviewLoader(payload)
   const usesCache = new Map<string, Map<string, Id>>()
-
-  const getFile = async (id: Id): Promise<FileRow | null> => {
-    const key = String(id)
-    if (fileCache.has(key)) return fileCache.get(key) ?? null
-    const res = await payload
-      .find({ collection: 'files', where: { id: { equals: id } }, depth: 0, limit: 1, overrideAccess: true })
-      .catch(() => null)
-    const doc = (res?.docs[0] as unknown as FileRow | undefined) ?? null
-    fileCache.set(key, doc)
-    return doc
-  }
-
-  const getMeta = async (id: Id, analyzer: string): Promise<Record<string, unknown> | null> => {
-    const key = `${analyzer}:${String(id)}`
-    if (metaCache.has(key)) return metaCache.get(key) ?? null
-    const res = await payload
-      .find({
-        collection: 'file-metadata',
-        where: { and: [{ fileRecordId: { equals: String(id) } }, { analyzer: { equals: analyzer } }] },
-        depth: 0,
-        limit: 1,
-        pagination: false,
-        overrideAccess: true,
-      })
-      .catch(() => null)
-    const row = res?.docs[0] as unknown as { error?: string | null; data?: unknown } | undefined
-    const data = row && !row.error && isObj(row.data) ? row.data : null
-    metaCache.set(key, data)
-    return data
-  }
 
   const getUidMap = async (fileId: Id): Promise<Map<string, Id>> => {
     const key = String(fileId)
@@ -123,24 +77,15 @@ export async function godotSceneSource(
     return byUid
   }
 
-  const nodes: GodotSceneResolvedNode[] = []
-  const materials: Record<string, GodotSceneResolvedMaterial> = {}
-  const missingAssets: { path: string; reason: string }[] = []
-  const missingSeen = new Set<string>()
+  const nodes: SceneResolvedNode[] = []
+  const materials: Record<string, SceneResolvedMaterial> = {}
+  const { missingAssets, noteMissing } = createMissingTracker()
   const extMatKeyByFile = new Map<string, string | null>()
 
   let truncated = false
   let meshCount = 0
   let lightCount = 0
   let subSceneCount = 0
-
-  const noteMissing = (assetPath: string, reason: string) => {
-    if (missingAssets.length >= MAX_MISSING_ASSETS) return
-    const key = `${assetPath}|${reason}`
-    if (missingSeen.has(key)) return
-    missingSeen.add(key)
-    missingAssets.push({ path: assetPath, reason })
-  }
 
   const resolveRefFile = async (
     ownerFileId: Id,
@@ -178,7 +123,7 @@ export async function godotSceneSource(
     const pbr = subMaterials && isObj(subMaterials[subId]) ? (subMaterials[subId] as GodotPbrMaterialData) : null
     if (!pbr || (pbr.materialType !== 'StandardMaterial3D' && pbr.materialType !== 'ORMMaterial3D')) return undefined
     const { textures, missingSlots } = await resolveGodotTextureMap(payload, ownerFileId, extResources, pbrSlotsOf(pbr))
-    materials[matKey] = { material: pbr, textures, missingSlots }
+    materials[matKey] = { material: withNeutralPbrFlags(pbr), textures, missingSlots }
     return matKey
   }
 
@@ -213,7 +158,7 @@ export async function godotSceneSource(
     const targetExt = Array.isArray(targetMeta?.extResources) ? targetMeta.extResources.filter(isObj) : []
     const { textures, missingSlots } = await resolveGodotTextureMap(payload, target.id, targetExt, pbrSlotsOf(pbr))
     const matKey = `extfile:${tid}`
-    materials[matKey] = { material: pbr, textures, missingSlots }
+    materials[matKey] = { material: withNeutralPbrFlags(pbr), textures, missingSlots }
     extMatKeyByFile.set(tid, matKey)
     return matKey
   }
@@ -223,48 +168,9 @@ export async function godotSceneSource(
     extResources: Record<string, unknown>[],
     assetPath: string,
     uid?: string,
-  ): Promise<GodotSceneModelAsset | undefined> => {
+  ): Promise<SceneModelAsset | undefined> => {
     const target = await resolveRefFile(ownerFileId, extResources, assetPath, uid)
-    if (!target) {
-      noteMissing(assetPath, 'file not found in indexed folder')
-      return undefined
-    }
-    if (target.status !== 'present') {
-      noteMissing(assetPath, 'file is not present')
-      return undefined
-    }
-    if (target.class === 'code') {
-      noteMissing(assetPath, 'excluded (code)')
-      return undefined
-    }
-    const ext = extOf(target)
-    const kind = modelKindOf(ext)
-    if (!kind || !MODEL_EXTS.has(ext)) {
-      noteMissing(assetPath, 'unsupported model format')
-      return undefined
-    }
-    if (kind !== 'mesh' && typeof target.size === 'number' && target.size > SCENE_MODEL_MAX_BYTES) {
-      noteMissing(assetPath, 'too large to preview (over 128 MB)')
-      return undefined
-    }
-    const asset: GodotSceneModelAsset = {
-      kind,
-      url: rawUrl(target.id),
-      resolveBase: ext === 'glb' ? '' : `/files/${target.id}/sibling?ref=`,
-      fileRecordId: target.id,
-    }
-    if (kind === 'fbx') {
-      const fbxMeta = await getMeta(target.id, 'fbx')
-      if (fbxMeta) {
-        if (typeof fbxMeta.unitScaleCm === 'number' && Number.isFinite(fbxMeta.unitScaleCm) && fbxMeta.unitScaleCm > 0) {
-          asset.unitScaleCm = fbxMeta.unitScaleCm
-        }
-        if (typeof fbxMeta.upAxis === 'number' && Number.isInteger(fbxMeta.upAxis) && fbxMeta.upAxis >= 0 && fbxMeta.upAxis <= 2) {
-          asset.upAxis = fbxMeta.upAxis
-        }
-      }
-    }
-    return asset
+    return await resolveSceneModelFile(target, assetPath, getMeta, noteMissing)
   }
 
   const expandScene = async (
@@ -290,7 +196,7 @@ export async function godotSceneSource(
       if (!isObj(n) || typeof n.name !== 'string') continue
 
       const mappedParent = i === 0 || n.parent < 0 ? mountParentIdx : (localToGlobal.get(n.parent) ?? mountParentIdx)
-      const resolved: GodotSceneResolvedNode = {
+      const resolved: SceneResolvedNode = {
         name: n.name,
         ...(n.type ? { type: n.type } : {}),
         parent: mappedParent,
@@ -375,12 +281,13 @@ export async function godotSceneSource(
   if (meshCount === 0) return null
 
   return {
-    kind: 'godot-scene',
+    kind: 'scene-3d',
+    engine: 'godot',
     fileRecordId: rootFile.id,
     nodes,
     materials,
     missingAssets,
-    ...(isObj(rootMeta.scene3d.environment) ? { environment: rootMeta.scene3d.environment as GodotSceneSource['environment'] } : {}),
+    ...(isObj(rootMeta.scene3d.environment) ? { environment: rootMeta.scene3d.environment as Scene3dSource['environment'] } : {}),
     ...(truncated ? { truncated: true } : {}),
     stats: {
       nodeCount: nodes.length,

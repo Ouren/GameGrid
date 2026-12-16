@@ -5,50 +5,26 @@
  * transforms. Never touches `fs`, never parses scripts or shaders, and never imports Three.js.
  */
 import { capText } from '../limits'
+import {
+  MAX_SCENE_MATERIALS,
+  MAX_SCENE_NESTING_DEPTH,
+  MAX_SCENE_NODES,
+  MAX_SCENE_TOTAL_NODES,
+  MAX_SCENE_TOTAL_SUBSCENES,
+  type SceneEnvironment,
+  type SceneLight,
+  type SceneNodeTransform,
+  type ScenePrimitiveMesh,
+} from '../scene3d'
 import { extractGodotPbrProps, extractGodotShaderProps, shaderMaterialToPbrPreview, type GodotPbrMaterialData } from './material'
 import type { GodotDoc, GodotExtResource, GodotSubResource, GodotValue } from './parse'
 
-export const MAX_SCENE_NODES = 256
-export const MAX_SCENE_MATERIALS = 32
-export const MAX_SCENE_NESTING_DEPTH = 4
-export const MAX_SCENE_TOTAL_NODES = 512
-export const MAX_SCENE_TOTAL_SUBSCENES = 32
+export { MAX_SCENE_MATERIALS, MAX_SCENE_NESTING_DEPTH, MAX_SCENE_NODES, MAX_SCENE_TOTAL_NODES, MAX_SCENE_TOTAL_SUBSCENES }
 
-export interface GodotNodeTransform {
-  /** Row-major 3x4 basis + origin from `Transform3D(r0c0..r2c2, ox, oy, oz)`. */
-  matrix?: [number, number, number, number, number, number, number, number, number, number, number, number]
-  position?: [number, number, number]
-  /** Euler XYZ angles in radians (`YXZ` rotation order in Godot 3D). */
-  rotation?: [number, number, number]
-  quaternion?: [number, number, number, number]
-  scale?: [number, number, number]
-}
-
-export type GodotPrimitiveMesh =
-  | { kind: 'box'; size: [number, number, number] }
-  | { kind: 'sphere'; radius: number; height: number }
-  | { kind: 'plane'; size: [number, number] }
-  | { kind: 'quad'; size: [number, number] }
-  | { kind: 'cylinder'; topRadius: number; bottomRadius: number; height: number }
-  | { kind: 'capsule'; radius: number; height: number }
-  | { kind: 'torus'; innerRadius: number; outerRadius: number }
-  | { kind: 'prism'; size: [number, number, number] }
-  | { kind: 'polygon'; points: [number, number][]; depth: number }
-
-export interface GodotSceneEnvironment {
-  backgroundColor?: [number, number, number]
-  ambientColor?: [number, number, number]
-  ambientEnergy?: number
-}
-
-export interface GodotSceneLight {
-  kind: 'directional' | 'omni' | 'spot'
-  color: [number, number, number]
-  energy: number
-  range?: number
-  spotAngle?: number
-  shadow?: boolean
-}
+export type GodotNodeTransform = SceneNodeTransform
+export type GodotPrimitiveMesh = ScenePrimitiveMesh
+export type GodotSceneEnvironment = SceneEnvironment
+export type GodotSceneLight = SceneLight
 
 export type GodotSceneMaterialRef =
   | { kind: 'sub'; id: string }

@@ -1,12 +1,12 @@
 /**
- * Builds Three.js preview scenes & materials from a `GodotMaterialSource` (shared by MaterialViewer
+ * Builds Three.js preview scenes & materials from a `MaterialSource` (shared by MaterialViewer
  * and PosterRenderer). Pure Three.js; disposes every texture, geometry and material on cleanup.
  */
 import * as THREE from 'three'
 
-import type { GodotMaterialSource } from '@/preview/types'
-import type { GodotBlendMode, GodotCullMode, GodotPbrMaterialData, GodotSkyMaterialData, GodotTextureFilter } from '@/engine/godot/material'
+import type { BlendMode, CullMode, PbrMaterialData, SkyMaterialData, TextureFilter } from '@/engine/scene3d'
 import { HDR_HEADER_MAX_BYTES, readHdrExrInfo } from '@/engine/image/hdrExr'
+import type { MaterialSource } from '@/preview/types'
 
 import { HDR_VIEWER_MAX_PIXELS } from '../hdrTonemap'
 import { buildProceduralTexture, extractChannelTexture, makeMissingTexture, makeTestTexture } from './proceduralTextures'
@@ -21,7 +21,7 @@ export const PREVIEW_SHAPES: readonly { id: PreviewShape; label: string }[] = [
   { id: 'torus-knot', label: 'Torus Knot' },
 ]
 
-export interface BuiltGodotMaterial {
+export interface BuiltMaterial {
   scene: THREE.Group
   material: THREE.Material
   radius: number
@@ -65,7 +65,7 @@ function makeGeometry(shape: PreviewShape): THREE.BufferGeometry {
   return g
 }
 
-function applyFilter(tex: THREE.Texture, filter: GodotTextureFilter): void {
+function applyFilter(tex: THREE.Texture, filter: TextureFilter): void {
   if (filter === 'nearest') {
     tex.magFilter = THREE.NearestFilter
     tex.minFilter = THREE.NearestFilter
@@ -83,13 +83,13 @@ function applyFilter(tex: THREE.Texture, filter: GodotTextureFilter): void {
   }
 }
 
-function toThreeSide(cull: GodotCullMode): THREE.Side {
+function toThreeSide(cull: CullMode): THREE.Side {
   if (cull === 'front') return THREE.BackSide
   if (cull === 'disabled') return THREE.DoubleSide
   return THREE.FrontSide
 }
 
-function toThreeBlending(blend: GodotBlendMode): THREE.Blending {
+function toThreeBlending(blend: BlendMode): THREE.Blending {
   if (blend === 'add') return THREE.AdditiveBlending
   if (blend === 'sub') return THREE.SubtractiveBlending
   if (blend === 'mul') return THREE.MultiplyBlending
@@ -170,7 +170,7 @@ async function loadHdrPanoramaTexture(url: string, format: 'hdr' | 'exr', signal
   }
 }
 
-function buildSkyMaterial(sky: GodotSkyMaterialData, panoTex: THREE.Texture | null): THREE.Material {
+function buildSkyMaterial(sky: SkyMaterialData, panoTex: THREE.Texture | null): THREE.Material {
   if (sky.materialType === 'PanoramaSkyMaterial' && panoTex) {
     panoTex.mapping = THREE.EquirectangularReflectionMapping
     return new THREE.MeshBasicMaterial({ map: panoTex, side: THREE.BackSide })
@@ -223,9 +223,9 @@ function buildSkyMaterial(sky: GodotSkyMaterialData, panoTex: THREE.Texture | nu
 }
 
 /** Builds a Three.js PBR material (StandardMaterial3D / ORMMaterial3D) from resolved textures. */
-export async function buildGodotPbrMaterial(
-  pbr: GodotPbrMaterialData,
-  textures: GodotMaterialSource['textures'],
+export async function buildPbrMaterial(
+  pbr: PbrMaterialData,
+  textures: MaterialSource['textures'],
   signal: AbortSignal,
   options?: { flipY?: boolean },
 ): Promise<{ material: THREE.Material; ownedTextures: THREE.Texture[]; uvScaledTextures: THREE.Texture[] }> {
@@ -241,7 +241,7 @@ export async function buildGodotPbrMaterial(
   const loadSlot = async (
     slot: string,
     srgb: boolean,
-    filter?: GodotTextureFilter,
+    filter?: TextureFilter,
     uvScale?: [number, number, number],
     uvOffset?: [number, number, number],
   ): Promise<THREE.Texture | null> => {
@@ -268,7 +268,7 @@ export async function buildGodotPbrMaterial(
     pbr.clearcoatEnabled ? loadSlot('clearcoat', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
   ])
 
-  const missingAlbedo = !albedoTex && Boolean(pbr.albedoTexture)
+  const missingAlbedo = !albedoTex && Boolean(pbr.hasAlbedoTexture)
   const mapTex = albedoTex ?? (missingAlbedo ? track(makeMissingTexture()) : null)
   const [ar, ag, ab, aa] = pbr.albedoColor
   const color = new THREE.Color().setRGB(ar, ag, ab, THREE.SRGBColorSpace)
@@ -338,11 +338,11 @@ export async function buildGodotPbrMaterial(
   return { material, ownedTextures, uvScaledTextures }
 }
 
-export async function buildGodotMaterialScene(
-  source: GodotMaterialSource,
+export async function buildMaterialScene(
+  source: MaterialSource,
   signal: AbortSignal,
   initialShape: PreviewShape = 'sphere',
-): Promise<BuiltGodotMaterial> {
+): Promise<BuiltMaterial> {
   const ownedTextures: THREE.Texture[] = []
   const uvScaledTextures: THREE.Texture[] = []
   const track = <T extends THREE.Texture>(t: T, scaleUv = true): T => {
@@ -351,7 +351,7 @@ export async function buildGodotMaterialScene(
     return t
   }
 
-  const loadSlot = async (slot: string, srgb: boolean, filter?: GodotTextureFilter, uvScale?: [number, number, number], uvOffset?: [number, number, number]): Promise<THREE.Texture | null> => {
+  const loadSlot = async (slot: string, srgb: boolean, filter?: TextureFilter, uvScale?: [number, number, number], uvOffset?: [number, number, number]): Promise<THREE.Texture | null> => {
     const entry = source.textures[slot]
     if (!entry) return null
     let tex: THREE.Texture | null = null
@@ -438,9 +438,9 @@ export async function buildGodotMaterialScene(
   }
 
   // PBR 3D material: StandardMaterial3D or ORMMaterial3D
-  const pbr: GodotPbrMaterialData = matData as GodotPbrMaterialData
+  const pbr: PbrMaterialData = matData as PbrMaterialData
   baseUvScale = [pbr.uv1Scale[0], pbr.uv1Scale[1]]
-  const builtPbr = await buildGodotPbrMaterial(pbr, source.textures, signal)
+  const builtPbr = await buildPbrMaterial(pbr, source.textures, signal)
   threeMat = builtPbr.material
   ownedTextures.push(...builtPbr.ownedTextures)
   uvScaledTextures.push(...builtPbr.uvScaledTextures)

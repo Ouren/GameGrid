@@ -2,8 +2,8 @@ import * as THREE from 'three'
 import type { Payload } from 'payload'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { buildGodotPbrMaterial } from '@/components/preview/godot/buildGodotMaterial'
-import * as buildGodotSceneMod from '@/components/preview/godot/buildGodotScene'
+import { buildPbrMaterial } from '@/components/preview/scene3d/buildMaterial'
+import * as buildScene3dMod from '@/components/preview/scene3d/buildScene3d'
 import { fitCamera } from '@/components/preview/loadModel'
 import { applySubjectViewMode } from '@/components/preview/viewModeOverride'
 import { extractGodotMaterial } from '@/engine/godot/material'
@@ -162,8 +162,9 @@ light_energy = 1.4
     )
 
     const src = await getPreviewSource(p, 1)
-    expect(src.kind).toBe('godot-scene')
-    if (src.kind !== 'godot-scene') return
+    expect(src.kind).toBe('scene-3d')
+    if (src.kind !== 'scene-3d') return
+    expect(src.engine).toBe('godot')
     expect(src.stats).toEqual({ nodeCount: 4, meshCount: 2, lightCount: 1, subSceneCount: 0 })
     expect(src.nodes[1]!.primitive).toEqual({ kind: 'box', size: [6, 1, 6] })
     expect(src.nodes[1]!.materialKey).toBe('f1:sub:mat_inline')
@@ -216,8 +217,9 @@ mesh = SubResource("b")
     )
 
     const src = await getPreviewSource(p, 10)
-    expect(src.kind).toBe('godot-scene')
-    if (src.kind !== 'godot-scene') return
+    expect(src.kind).toBe('scene-3d')
+    if (src.kind !== 'scene-3d') return
+    expect(src.engine).toBe('godot')
     expect(src.stats.subSceneCount).toBe(2)
     expect(src.stats.meshCount).toBe(2) // 2 expanded BoxMesh nodes (PropA/PropB containers don't double-count)
     expect(src.missingAssets).toEqual([{ path: 'res://main.tscn', reason: 'cyclic scene instance skipped' }])
@@ -359,8 +361,9 @@ shader_parameter/intensity = 2.0
     )
 
     const src = await getPreviewSource(p, 100)
-    expect(src.kind).toBe('godot-scene')
-    if (src.kind !== 'godot-scene') return
+    expect(src.kind).toBe('scene-3d')
+    if (src.kind !== 'scene-3d') return
+    expect(src.engine).toBe('godot')
     expect(src.materials['extfile:102']?.textures.albedo?.url).toBe('/files/105/raw')
     expect(src.materials['extfile:103']?.textures.albedo?.url).toBe('/files/106/raw')
     expect(src.materials['extfile:104']).toBeUndefined()
@@ -385,15 +388,15 @@ shader_parameter/intensity = 2.0
 
     it('applies material_override through omitted Skeleton3D path and replaces exact surface slots on multi-primitive Groups', () => {
       const applyOverrides = (
-        buildGodotSceneMod as unknown as {
-          applyGodotSubMeshOverrides?: (
+        buildScene3dMod as unknown as {
+          applySubMeshOverrides?: (
             root: THREE.Object3D,
             subNodePath: string,
             overrideMat: THREE.Material | undefined,
             surfaceMats: Record<number, THREE.Material> | undefined,
           ) => number
         }
-      ).applyGodotSubMeshOverrides
+      ).applySubMeshOverrides
       expect(typeof applyOverrides).toBe('function')
 
       const orig0 = new THREE.MeshStandardMaterial({ color: 'gray' })
@@ -472,12 +475,12 @@ shader_parameter/intensity = 2.0
         unsupportedFeatures: [],
       }
 
-      const primBuilt = await buildGodotPbrMaterial(pbr, { albedo: { url: '/files/1/raw', rawPath: 'res://t.png' } }, new AbortController().signal)
+      const primBuilt = await buildPbrMaterial(pbr, { albedo: { url: '/files/1/raw', rawPath: 'res://t.png' } }, new AbortController().signal)
       expect((primBuilt.material as THREE.MeshStandardMaterial).map?.flipY).toBe(true)
       primBuilt.ownedTextures.forEach((t) => t.dispose())
       primBuilt.material.dispose()
 
-      const gltfBuilt = await (buildGodotPbrMaterial as unknown as (
+      const gltfBuilt = await (buildPbrMaterial as unknown as (
         m: typeof pbr,
         t: Record<string, { url: string; rawPath: string }>,
         s: AbortSignal,
@@ -564,9 +567,10 @@ shader_parameter/intensity = 2.0
       binBytes.copy(glb, binHdr + 8)
 
       vi.stubGlobal('fetch', async () => new Response(glb, { status: 200 }))
-      const built = await buildGodotSceneMod.buildGodotScene(
+      const built = await buildScene3dMod.buildScene3d(
         {
-          kind: 'godot-scene',
+          kind: 'scene-3d',
+          engine: 'godot',
           fileRecordId: 900,
           nodes: [
             {
@@ -643,9 +647,10 @@ shader_parameter/intensity = 2.0
       })
       vi.stubGlobal('createImageBitmap', async () => ({ width: 4, height: 4, close() {} }))
 
-      const built = await buildGodotSceneMod.buildGodotScene(
+      const built = await buildScene3dMod.buildScene3d(
         {
-          kind: 'godot-scene',
+          kind: 'scene-3d',
+          engine: 'godot',
           fileRecordId: 910,
           nodes: [
             {
@@ -666,7 +671,7 @@ shader_parameter/intensity = 2.0
                 materialType: 'StandardMaterial3D',
                 previewSupport: 'partial',
                 albedoColor: [1, 1, 1, 1],
-                albedoTexture: { kind: 'ext', id: '2_n7j5n', path: 'res://steamshark_atlas_colors.png' },
+                hasAlbedoTexture: true,
                 metallic: 0,
                 metallicSpecular: 0.5,
                 metallicTextureChannel: 0,

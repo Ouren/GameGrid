@@ -7,17 +7,24 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 
 import type { GodotShaderUniform } from '@/engine/godot/shaderParse'
-import { fromRelativeCamera, toRelativeCamera, type CameraState, type SyncBus } from '@/preview/sync'
+import type { CameraState, SyncBus } from '@/preview/sync'
 import type { GodotShaderSource } from '@/preview/types'
-import { defaultViewport, type ViewportPrefs } from '@/preview/viewport'
+import type { ViewportPrefs } from '@/preview/viewport'
 
+import {
+  SETTLE_FRAMES,
+  attachWebGlCleanup,
+  backgroundCss,
+  linkCamera,
+  stampFrame,
+  useViewportPrefsState,
+  watchVisibility,
+  type OrbitControlsHandle as Orbit,
+} from '../r3fViewport'
+import { PREVIEW_SHAPES, type PreviewShape } from '../scene3d/buildMaterial'
+import type { BuiltinTestTexture } from '../scene3d/proceduralTextures'
 import { ViewportControls } from '../ViewportControls'
-import { PREVIEW_SHAPES, type PreviewShape } from './buildGodotMaterial'
 import { buildGodotShaderScene, type BuiltGodotShader, type UniformValueMap } from './buildGodotShader'
-import type { BuiltinTestTexture } from './proceduralTextures'
-
-const SETTLE_FRAMES = 4
-const backgroundCss = (b: ViewportPrefs['background']) => (b.mode === 'solid' ? b.color : `linear-gradient(180deg, ${b.color}, ${b.color2})`)
 
 const TEST_TEXTURES: readonly { id: BuiltinTestTexture; label: string }[] = [
   { id: 'uv-grid', label: 'UV Grid' },
@@ -28,13 +35,6 @@ const TEST_TEXTURES: readonly { id: BuiltinTestTexture; label: string }[] = [
   { id: 'black', label: 'Black' },
   { id: 'flat-normal', label: 'Flat Normal' },
 ]
-
-interface Orbit {
-  target: THREE.Vector3
-  update(): void
-  addEventListener(type: 'change', fn: () => void): void
-  removeEventListener(type: 'change', fn: () => void): void
-}
 
 function rgbToHex(vals: number[]): string {
   const toByte = (n: number) => Math.round(Math.min(1, Math.max(0, n)) * 255)
@@ -51,25 +51,6 @@ function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined') return false
   if (document.documentElement.getAttribute('data-motion') === 'reduce') return true
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
-}
-
-function watchVisibility(el: Element, onChange: (visible: boolean) => void): () => void {
-  let onScreen = true
-  const report = () => onChange(onScreen && document.visibilityState !== 'hidden')
-  const observer = new IntersectionObserver((entries) => {
-    onScreen = entries[entries.length - 1]!.isIntersecting
-    report()
-  })
-  observer.observe(el)
-  document.addEventListener('visibilitychange', report)
-  return () => {
-    observer.disconnect()
-    document.removeEventListener('visibilitychange', report)
-  }
-}
-
-function stampFrame(gl: THREE.WebGLRenderer): void {
-  gl.domElement.dataset.frames = String(Number(gl.domElement.dataset.frames ?? '0') + 1)
 }
 
 function applyShaderCameraPose(cam: THREE.PerspectiveCamera, controls: Orbit | null, built: BuiltGodotShader, fov: number): void {
@@ -141,27 +122,7 @@ function ShaderStage({
 
   useEffect(() => {
     if (!sync || !controls.current) return
-    const c = controls.current
-    const id = Symbol('shader-camera')
-    let applying = false
-    const onChange = () => {
-      if (!applying) sync.publish(id, toRelativeCamera(camera.position.toArray(), c.target.toArray(), built.radius))
-    }
-    if (!sync.last()) onChange()
-    const unsub = sync.subscribe(id, (state) => {
-      const next = fromRelativeCamera(state, built.radius)
-      applying = true
-      camera.position.fromArray(next.position)
-      c.target.fromArray(next.target)
-      c.update()
-      applying = false
-      redraw()
-    })
-    c.addEventListener('change', onChange)
-    return () => {
-      c.removeEventListener('change', onChange)
-      unsub()
-    }
+    return linkCamera(sync, camera, controls.current, built.radius, { id: Symbol('shader-camera'), onRemote: redraw })
   }, [sync, built, camera, redraw])
 
   useEffect(
@@ -276,19 +237,7 @@ export function ShaderViewer({
   const unmountingRef = useRef(false)
   const rendererCleanupRef = useRef<(() => void) | null>(null)
 
-  const [base, setBase] = useState(() => viewport ?? defaultViewport())
-  const [seen, setSeen] = useState(viewport)
-  const [local, setLocal] = useState<ViewportPrefs | null>(null)
-  if (viewport !== seen) {
-    setSeen(viewport)
-    setBase(viewport ?? defaultViewport())
-    setLocal(null)
-  }
-  const prefs = local ?? base
-  const change = (next: ViewportPrefs) => {
-    setLocal(next)
-    onViewportChange?.(next)
-  }
+  const { prefs, change } = useViewportPrefsState(viewport, onViewportChange)
 
   useEffect(() => {
     if (source.compatibility === 'unsupported') {
@@ -410,41 +359,13 @@ export function ShaderViewer({
               frameloop="demand"
               camera={{ fov: prefs.fov, position: [1.9, 1.65, 2.3] }}
               gl={{ preserveDrawingBuffer: true, antialias: true, alpha: true }}
-              onCreated={({ gl, scene }) => {
-                unmountingRef.current = false
-                rendererCleanupRef.current?.()
-                const onContextLost = (e: Event) => {
-                  if (unmountingRef.current) return
-                  e.preventDefault()
-                  setContextLost(true)
-                }
-                gl.domElement.addEventListener('webglcontextlost', onContextLost)
-                rendererCleanupRef.current = () => {
-                  gl.domElement.removeEventListener('webglcontextlost', onContextLost)
-                  const env = scene.environment
-                  if (env) {
-                    scene.environment = null
-                    env.dispose()
-                  }
-                  if (scene.background instanceof THREE.Texture) {
-                    const bg = scene.background
-                    scene.background = null
-                    if (bg !== env) bg.dispose()
-                  }
-                  if (scene.overrideMaterial) {
-                    const mat = scene.overrideMaterial
-                    scene.overrideMaterial = null
-                    if (Array.isArray(mat)) mat.forEach((m) => m.dispose())
-                    else mat.dispose()
-                  }
-                  try {
-                    gl.dispose()
-                    if (!gl.getContext?.()?.isContextLost?.()) gl.forceContextLoss()
-                  } catch {
-                    // Renderer or context may already be disposed by R3F.
-                  }
-                }
-              }}
+              onCreated={({ gl, scene }) =>
+                attachWebGlCleanup(gl, scene, {
+                  unmountingRef,
+                  rendererCleanupRef,
+                  onLost: () => setContextLost(true),
+                })
+              }
             >
               {built && (
                 <ShaderStage

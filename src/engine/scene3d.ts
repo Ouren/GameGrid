@@ -1,0 +1,159 @@
+/**
+ * Engine-neutral 3D scene & material intermediate representation (IR) shared by engine preview
+ * builders (`src/preview/*`) and the Three.js viewers (`src/components/preview/scene3d/*`).
+ * Pure types and numeric caps: zero runtime imports, zero engine-parser dependencies.
+ */
+
+export type ScenePreviewEngine = 'godot' | 'unity'
+
+export const MAX_SCENE_NODES = 256
+export const MAX_SCENE_MATERIALS = 32
+export const MAX_SCENE_NESTING_DEPTH = 4
+export const MAX_SCENE_TOTAL_NODES = 512
+export const MAX_SCENE_TOTAL_SUBSCENES = 32
+export const SCENE_MODEL_MAX_BYTES = 128 * 1024 * 1024
+
+export type ProceduralTextureDef =
+  | {
+      kind: 'gradient1d'
+      width: number
+      offsets: number[]
+      /** Flat RGBA tuples (4 numbers per stop). */
+      colors: number[]
+    }
+  | {
+      kind: 'gradient2d'
+      width: number
+      height: number
+      fill: 'linear' | 'radial' | 'square'
+      fillFrom: [number, number]
+      fillTo: [number, number]
+      offsets: number[]
+      colors: number[]
+    }
+  | {
+      kind: 'noise2d'
+      width: number
+      height: number
+      seed: number
+      frequency: number
+      fractalOctaves: number
+      seamless: boolean
+      asNormalMap: boolean
+      bumpStrength: number
+      offsets?: number[]
+      colors?: number[]
+    }
+
+export type AlphaMode = 'disabled' | 'alpha' | 'alpha-scissor' | 'alpha-hash' | 'alpha-depth-pre-pass'
+export type CullMode = 'back' | 'front' | 'disabled'
+export type ShadingMode = 'unshaded' | 'per-pixel' | 'per-vertex'
+export type BlendMode = 'mix' | 'add' | 'sub' | 'mul' | 'premult-alpha'
+export type TextureFilter =
+  | 'nearest'
+  | 'linear'
+  | 'nearest-mipmap'
+  | 'linear-mipmap'
+  | 'nearest-mipmap-aniso'
+  | 'linear-mipmap-aniso'
+
+export interface PbrMaterialData {
+  materialType: 'StandardMaterial3D' | 'ORMMaterial3D'
+  previewSupport: 'full' | 'partial'
+  albedoColor: [number, number, number, number]
+  /** True when an albedo texture slot is declared by the source material (enables missing-texture fallback). */
+  hasAlbedoTexture?: boolean
+  metallic: number
+  metallicSpecular: number
+  metallicTextureChannel: number
+  roughness: number
+  roughnessTextureChannel: number
+  normalEnabled: boolean
+  normalScale: number
+  emissionEnabled: boolean
+  emissionColor: [number, number, number]
+  emissionEnergy: number
+  emissionOperator: 'add' | 'multiply'
+  aoEnabled: boolean
+  aoLightAffect: number
+  aoTextureChannel: number
+  clearcoatEnabled: boolean
+  clearcoat: number
+  clearcoatRoughness: number
+  rimEnabled: boolean
+  rim: number
+  rimTint: number
+  transparency: AlphaMode
+  alphaScissorThreshold: number
+  cullMode: CullMode
+  shadingMode: ShadingMode
+  blendMode: BlendMode
+  uv1Scale: [number, number, number]
+  uv1Offset: [number, number, number]
+  uv1Triplanar: boolean
+  textureFilter: TextureFilter
+  vertexColorUseAsAlbedo: boolean
+  nextPassExtId?: string
+  unsupportedFeatures: string[]
+}
+
+export interface CanvasMaterialData {
+  materialType: 'CanvasItemMaterial'
+  previewSupport: 'full'
+  blendMode: BlendMode
+  lightMode: 'normal' | 'unshaded' | 'light-only'
+  particlesAnimation: boolean
+  particlesAnimHFrames: number
+  particlesAnimVFrames: number
+  particlesAnimLoop: boolean
+}
+
+export interface SkyMaterialData {
+  materialType: 'ProceduralSkyMaterial' | 'PanoramaSkyMaterial' | 'PhysicalSkyMaterial'
+  previewSupport: 'full' | 'partial'
+  skyTopColor: [number, number, number]
+  skyHorizonColor: [number, number, number]
+  skyCurve: number
+  groundBottomColor: [number, number, number]
+  groundHorizonColor: [number, number, number]
+  groundCurve: number
+  energyMultiplier: number
+}
+
+export type MaterialPreviewData = PbrMaterialData | CanvasMaterialData | SkyMaterialData
+
+export interface SceneNodeTransform {
+  /** Row-major 3x4 basis + origin (for Godot `Transform3D` or precomposed matrices). */
+  matrix?: [number, number, number, number, number, number, number, number, number, number, number, number]
+  position?: [number, number, number]
+  /** Euler XYZ angles in radians (`YXZ` rotation order). */
+  rotation?: [number, number, number]
+  quaternion?: [number, number, number, number]
+  scale?: [number, number, number]
+}
+
+export type ScenePrimitiveMesh =
+  | { kind: 'box'; size: [number, number, number] }
+  | { kind: 'sphere'; radius: number; height: number }
+  | { kind: 'plane'; size: [number, number] }
+  | { kind: 'quad'; size: [number, number] }
+  | { kind: 'cylinder'; topRadius: number; bottomRadius: number; height: number }
+  | { kind: 'capsule'; radius: number; height: number }
+  | { kind: 'torus'; innerRadius: number; outerRadius: number }
+  | { kind: 'prism'; size: [number, number, number] }
+  | { kind: 'polygon'; points: [number, number][]; depth: number }
+
+export interface SceneEnvironment {
+  backgroundColor?: [number, number, number]
+  ambientColor?: [number, number, number]
+  ambientEnergy?: number
+}
+
+export interface SceneLight {
+  kind: 'directional' | 'omni' | 'spot'
+  color: [number, number, number]
+  energy: number
+  range?: number
+  spotAngle?: number
+  shadow?: boolean
+}
