@@ -2,6 +2,11 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
+## 1.4.2 (2026-12-15)
+
+- **UT99 Tournament Gold (Olive) & Ice (Blue) color sets:** Refined the `Tournament` theme to use smooth multi-stop Unreal Tournament '99 UWindow metallic gradients and added a **Tournament color set** selector (**Gold (Olive)** and **Ice (Blue)**) across Settings, Setup Wizard, Command Palette (`Ctrl+K`), status bar, boot splash, and GitHub confirmation dialogs, with matching deep Olive-Bronze and Periwinkle-Steel Dark modes and full WCAG 2.2 AA contrast.
+- **Boot splash & dialog polish:** Persisted Tournament theme/palette selection across launches for the boot splash screen (`userData/splash-appearance.json`), added beveled Classic/Tournament scrollbars to GitHub confirmation windows, and fixed 1440x900 sidebar footer spacing with E2E readability and layout coverage across all 8 theme/palette combinations.
+
 ## 1.4.1 (2026-12-15)
 
 - **Tournament (UT99) Classic theme variant:** Added the `Tournament` style (selectable in Settings, Setup Wizard, sidebar footer, and `Ctrl+K`) with two WCAG 2.2 AA color sets inspired by Unreal Tournament ’99 brushed metallic controls: **UT99 Gold** in Light mode (warm brushed pewter and forged bronze-gold) and **UT99 Metal** in Dark mode (brushed gunmetal steel, cobalt-steel primary buttons, and amber-gold dividers), including matching Tournament skins for the GitHub confirmation dialog.
