@@ -17,6 +17,15 @@ import { parseViewport } from '@/preview/viewport'
 import type { ViewportPrefs } from '@/preview/viewport'
 
 import {
+  THEMES,
+  TOURNAMENT_PALETTES,
+  UI_STYLES,
+  type Theme,
+  type TournamentPalette,
+  type UiStyle,
+} from './appearance'
+
+import {
   DEFAULT_AUDIO_VOLUME,
   DEFAULT_PREFS,
   LAYOUT_BOUNDS,
@@ -59,11 +68,7 @@ export {
   type PinnedWorkItem,
 }
 
-export const THEMES = ['light', 'dark', 'system'] as const
-export const UI_STYLES = ['classic', 'tournament', 'modern'] as const
-export type UiStyle = (typeof UI_STYLES)[number]
-export const TOURNAMENT_PALETTES = ['gold', 'ice'] as const
-export type TournamentPalette = (typeof TOURNAMENT_PALETTES)[number]
+export { THEMES, TOURNAMENT_PALETTES, UI_STYLES, type Theme, type TournamentPalette, type UiStyle }
 export const DENSITIES = ['compact', 'comfortable', 'spacious'] as const
 export const MOTIONS = ['system', 'reduce', 'allow'] as const
 export const SORT_KEYS = ['name', 'relPath', 'size', 'assetType', 'mtimeMs'] as const

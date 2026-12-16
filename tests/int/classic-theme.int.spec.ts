@@ -346,52 +346,39 @@ describe('Classic installer theme default & Modern switch', () => {
     expect(css).toContain('--gg-ut-sidebar-tex:')
     expect(css).toContain('--gg-ut-title-tex:')
 
+    const skinTokens = read('src/prefs/skin-tokens.css')
     const confirmCss = read('electron/confirm/confirm.css')
     expect(confirmCss).toContain('::-webkit-scrollbar-thumb')
-    const confirmLight = parseTokens(extractCssBlock(confirmCss, ":root[data-theme='light']"))
-    const confirmDark = parseTokens(extractCssBlock(confirmCss, ":root[data-theme='dark']"))
-    expect(contrastRatio(confirmLight['--fg']!, confirmLight['--bg']!)).toBeGreaterThanOrEqual(4.5)
-    expect(contrastRatio(confirmLight['--muted']!, confirmLight['--bg']!)).toBeGreaterThanOrEqual(4.5)
-    expect(contrastRatio(confirmLight['--warn']!, confirmLight['--warn-bg']!)).toBeGreaterThanOrEqual(4.5)
-    expect(contrastRatio(confirmDark['--fg']!, confirmDark['--bg']!)).toBeGreaterThanOrEqual(4.5)
-    expect(contrastRatio(confirmDark['--muted']!, confirmDark['--bg']!)).toBeGreaterThanOrEqual(4.5)
-    expect(contrastRatio(confirmDark['--warn']!, confirmDark['--warn-bg']!)).toBeGreaterThanOrEqual(4.5)
+    expect(confirmCss).toContain('var(--gg-skin-face)')
 
-    for (const sel of [
-      ":root[data-style='tournament'][data-theme='light']",
-      ":root[data-style='tournament'][data-palette='ice'][data-theme='light']",
-      ":root[data-style='tournament'][data-theme='dark']",
-      ":root[data-style='tournament'][data-palette='ice'][data-theme='dark']",
-    ]) {
-      const c = parseTokens(extractCssBlock(confirmCss, sel))
-      expect(contrastRatio(c['--fg']!, c['--bg']!), `confirm ${sel}`).toBeGreaterThanOrEqual(4.5)
-      expect(contrastRatio(c['--muted']!, c['--bg']!), `confirm muted ${sel}`).toBeGreaterThanOrEqual(4.5)
-      expect(contrastRatio(c['--warn']!, c['--warn-bg']!), `confirm warn ${sel}`).toBeGreaterThanOrEqual(4.5)
+    const confirmLight = parseTokens(extractCssBlock(skinTokens, ':root'))
+    const confirmDark = parseTokens(extractCssBlock(skinTokens, ":root[data-mantine-color-scheme='dark']"))
+    expect(contrastRatio(confirmLight['--gg-skin-fg']!, confirmLight['--gg-skin-face']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmLight['--gg-skin-muted']!, confirmLight['--gg-skin-face']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmLight['--gg-skin-warn']!, confirmLight['--gg-skin-warn-bg']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmDark['--gg-skin-fg']!, confirmDark['--gg-skin-face']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmDark['--gg-skin-muted']!, confirmDark['--gg-skin-face']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(confirmDark['--gg-skin-warn']!, confirmDark['--gg-skin-warn-bg']!)).toBeGreaterThanOrEqual(4.5)
+
+    for (const [sel, subBg] of [
+      [":root[data-gg-theme='tournament']", '#2e3824'],
+      [":root[data-gg-theme='tournament'][data-gg-palette='ice']", '#25304d'],
+      [":root[data-gg-theme='tournament'][data-mantine-color-scheme='dark']", '#242d1e'],
+      [":root[data-gg-theme='tournament'][data-gg-palette='ice'][data-mantine-color-scheme='dark']", '#202a46'],
+    ] as const) {
+      const s = parseTokens(extractCssBlock(skinTokens, sel))
+      expect(contrastRatio(s['--gg-skin-fg']!, s['--gg-skin-face']!), `skin ${sel}`).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(s['--gg-skin-muted']!, s['--gg-skin-face']!), `skin muted ${sel}`).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(s['--gg-skin-warn']!, s['--gg-skin-warn-bg']!), `skin warn ${sel}`).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(s['--gg-skin-sub-fg']!, subBg), `splash sub ${sel}`).toBeGreaterThanOrEqual(4.5)
     }
 
     const splashCss = read('electron/splash/splash.css')
     expect(splashCss).toContain('.splash-banner')
     expect(splashCss).toContain('.progress-track')
-    const splashLight = parseTokens(extractCssBlock(splashCss, ':root'))
-    const splashDark = parseTokens(extractCssBlock(splashCss, ":root[data-theme='dark']"))
-    expect(contrastRatio(splashLight['--fg']!, splashLight['--face']!)).toBeGreaterThanOrEqual(4.5)
-    expect(contrastRatio(splashLight['--muted']!, splashLight['--face']!)).toBeGreaterThanOrEqual(4.5)
+    expect(splashCss).toContain('var(--gg-skin-face)')
     expect(contrastRatio('#d9ecff', '#194d78')).toBeGreaterThanOrEqual(4.5)
-    expect(contrastRatio(splashDark['--fg']!, splashDark['--face']!)).toBeGreaterThanOrEqual(4.5)
-    expect(contrastRatio(splashDark['--muted']!, splashDark['--face']!)).toBeGreaterThanOrEqual(4.5)
     expect(contrastRatio('#d9ecff', '#143658')).toBeGreaterThanOrEqual(4.5)
-
-    for (const [sel, subBg] of [
-      [":root[data-style='tournament'][data-theme='light']", '#2e3824'],
-      [":root[data-style='tournament'][data-palette='ice'][data-theme='light']", '#25304d'],
-      [":root[data-style='tournament'][data-theme='dark']", '#242d1e'],
-      [":root[data-style='tournament'][data-palette='ice'][data-theme='dark']", '#202a46'],
-    ] as const) {
-      const s = parseTokens(extractCssBlock(splashCss, sel))
-      expect(contrastRatio(s['--fg']!, s['--face']!), `splash ${sel}`).toBeGreaterThanOrEqual(4.5)
-      expect(contrastRatio(s['--muted']!, s['--face']!), `splash muted ${sel}`).toBeGreaterThanOrEqual(4.5)
-      expect(contrastRatio(s['--sub-fg']!, subBg), `splash sub ${sel}`).toBeGreaterThanOrEqual(4.5)
-    }
   })
 
   it('pins and unpins workbench items across PinWorkButton and WorkingOnCard', async () => {

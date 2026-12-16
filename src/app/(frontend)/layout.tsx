@@ -1,4 +1,5 @@
 import '@mantine/core/styles.css'
+import '@/prefs/skin-tokens.css'
 import './styles.css'
 
 import { ColorSchemeScript, mantineHtmlProps } from '@mantine/core'

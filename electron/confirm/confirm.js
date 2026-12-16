@@ -116,25 +116,21 @@
   })
 
   // Colours only, and on its own: nothing waits for it. Without it the system theme stays.
-  Promise.resolve()
-    .then(() => api.theme())
-    .then((theme) => {
-      if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme)
-    })
-    .catch(() => undefined)
-  if (typeof api.style === 'function') {
+  if (typeof api.appearance === 'function') {
     Promise.resolve()
-      .then(() => api.style())
-      .then((style) => {
-        if (style === 'tournament') document.documentElement.setAttribute('data-style', style)
-      })
-      .catch(() => undefined)
-  }
-  if (typeof api.palette === 'function') {
-    Promise.resolve()
-      .then(() => api.palette())
-      .then((palette) => {
-        if (palette === 'ice') document.documentElement.setAttribute('data-palette', palette)
+      .then(() => api.appearance())
+      .then((appearance) => {
+        if (!appearance || typeof appearance !== 'object' || Array.isArray(appearance)) return
+        const doc = document.documentElement
+        if (appearance.theme === 'light' || appearance.theme === 'dark') {
+          doc.setAttribute('data-mantine-color-scheme', appearance.theme)
+        }
+        if (appearance.style === 'classic' || appearance.style === 'tournament') {
+          doc.setAttribute('data-gg-theme', appearance.style)
+        }
+        if (appearance.style === 'tournament' && (appearance.palette === 'gold' || appearance.palette === 'ice')) {
+          doc.setAttribute('data-gg-palette', appearance.palette)
+        }
       })
       .catch(() => undefined)
   }

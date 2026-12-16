@@ -4,6 +4,7 @@
  * eagerly pulling Zod (~105 KB) into initial startup bundles.
  */
 import type { ViewportPrefs } from '@/preview/viewport'
+import { isTheme, isTournamentPalette, isUiStyle } from './appearance'
 import type { Prefs } from './schema'
 
 export const PREFS_VERSION = 1
@@ -173,16 +174,6 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 }
 
-function isUiStyle(v: unknown): v is Prefs['appearance']['style'] {
-  return v === 'classic' || v === 'tournament' || v === 'modern'
-}
-
-function isTournamentPalette(
-  v: unknown,
-): v is NonNullable<Prefs['appearance']['tournamentPalette']> {
-  return v === 'gold' || v === 'ice'
-}
-
 /**
  * Synchronously produces a complete `Prefs` object without loading Zod.
  * Returns normalized SSR prefs verbatim and shallow-merges partial objects onto `DEFAULT_PREFS`.
@@ -200,6 +191,7 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
   if (
     value.version === PREFS_VERSION &&
     isObj(value.appearance) &&
+    isTheme(value.appearance.theme) &&
     isUiStyle(value.appearance.style) &&
     isTournamentPalette(value.appearance.tournamentPalette) &&
     typeof value.density === 'string' &&

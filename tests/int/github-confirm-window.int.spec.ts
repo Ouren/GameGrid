@@ -459,6 +459,8 @@ describe('the page', () => {
       expect(html).not.toMatch(/<img|<object|<embed|<use|xlink:href|https?:/i)
       expect(read('confirm.js')).not.toMatch(/url\(|fetch\(|XMLHttpRequest|new Image|createElement\('(img|link|object|embed)'\)/)
       expect(read('confirm.css')).not.toMatch(/url\(|@import/)
+      expect(fs.readFileSync('src/prefs/skin-tokens.css', 'utf8')).not.toMatch(/url\(|@import/)
+      expect(html).toContain('<link rel="stylesheet" href="skin-tokens.css">')
     })
 
     it('takes no room of its own beyond a fixed size, so nothing around it moves', () => {

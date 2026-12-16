@@ -9,6 +9,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 
 import { PALETTE_GROUP_ORDER, PALETTE_QUERY_MAX, STATIC_PALETTE_ROUTES, type PaletteGroup, type PaletteHit } from '@/model/palette'
 import { cleanPaletteRecentList, PALETTE_RECENTS_PER_PROJECT, type PaletteRecentEntry } from '@/prefs/constants'
+import { THEMES, TOURNAMENT_PALETTES, UI_STYLES } from '@/prefs/appearance'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import type { Prefs } from '@/prefs/schema'
 
@@ -23,10 +24,6 @@ const [paletteStore, paletteControls] = createSpotlight()
 export const PALETTE_DEBOUNCE_MS = 120
 const RECENT_MAX = PALETTE_RECENTS_PER_PROJECT
 const RECENT_GROUPS: ReadonlySet<PaletteGroup> = new Set(['Files', 'Assets', 'Versions', 'Tasks', 'Review queues', 'Milestones'])
-// Kept here rather than imported from the prefs schema, so the palette chunk does not pull in zod.
-const THEMES = ['light', 'dark', 'system'] as const satisfies readonly Prefs['appearance']['theme'][]
-const STYLES = ['classic', 'tournament', 'modern'] as const satisfies readonly Prefs['appearance']['style'][]
-const TOURNAMENT_PALETTES = ['gold', 'ice'] as const satisfies readonly Prefs['appearance']['tournamentPalette'][]
 const PALETTE_LABELS: Record<Prefs['appearance']['tournamentPalette'], string> = {
   gold: 'Gold (Olive)',
   ice: 'Ice (Blue)',
@@ -234,7 +231,7 @@ export function CommandPalette({
           close()
         },
       })),
-      ...STYLES.map((style) => ({
+      ...UI_STYLES.map((style) => ({
         id: `cmd-style-${style}`,
         label: `Style: ${capitalize(style)}`,
         description: currentStyle === style ? 'Current' : undefined,

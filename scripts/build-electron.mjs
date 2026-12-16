@@ -27,8 +27,10 @@ const { metafile } = await build({
 })
 // The GitHub confirmation window's page: static files, loaded from beside main.cjs.
 fs.cpSync('electron/confirm', 'dist-electron/confirm', { recursive: true })
+fs.copyFileSync('src/prefs/skin-tokens.css', 'dist-electron/confirm/skin-tokens.css')
 // The startup splash window's static files and brand wordmarks, loaded from beside main.cjs.
 fs.cpSync('electron/splash', 'dist-electron/splash', { recursive: true })
+fs.copyFileSync('src/prefs/skin-tokens.css', 'dist-electron/splash/skin-tokens.css')
 fs.mkdirSync('dist-electron/splash/brand', { recursive: true })
 for (const file of ['gamegrid-wordmark-light.svg', 'gamegrid-wordmark-dark.svg']) {
   fs.copyFileSync(path.join('assets', 'brand', file), path.join('dist-electron', 'splash', 'brand', file))

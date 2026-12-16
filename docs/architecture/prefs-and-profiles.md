@@ -6,7 +6,9 @@ Per-profile preferences (theme, style, Tournament palette, density, motion, file
 
 | File | What it does | Who calls it |
 |---|---|---|
-| `src/prefs/schema.ts` | `prefsSchema`, `THEMES`, `UI_STYLES`, `TOURNAMENT_PALETTES`, `parsePrefs()` (never throws), `validatePreferences()` (for the collection hook), `setPref()`, `resetSection()` | `PrefsProvider.tsx`, `constants.ts`, `src/collections/Profiles.ts`, `src/app/(frontend)/layout.tsx` |
+| `src/prefs/appearance.ts` | Zero-import shared appearance vocabulary (`THEMES`, `UI_STYLES`, `TOURNAMENT_PALETTES`, `parseAppearance()`, `parseConfirmAppearance()`, `appearanceInitScript()`, `skinBackgroundColor()`) | `schema.ts`, `constants.ts`, `CommandPalette.tsx`, `splashAppearance.ts`, `electron/writeWindows.ts` |
+| `src/prefs/skin-tokens.css` | Shared CSS colour tokens (`--gg-skin-*`, colours only) linked by Web `layout.tsx`, Electron Splash, and Electron Confirm windows (`scripts/build-electron.mjs`) | `layout.tsx`, `splash.html`, `confirm.html` |
+| `src/prefs/schema.ts` | `prefsSchema`, re-exported `THEMES`, `UI_STYLES`, `TOURNAMENT_PALETTES`, `parsePrefs()` (never throws), `validatePreferences()` (for the collection hook), `setPref()`, `resetSection()` | `PrefsProvider.tsx`, `src/collections/Profiles.ts` |
 | `src/prefs/constants.ts` | `DEFAULT_PREFS`, `PREFS_VERSION`, `mergeInitialPrefs()` (preserves defaults across older/partial profiles without importing zod on the client) | `PrefsProvider.tsx`, `layout.tsx` |
 | `src/prefs/PrefsProvider.tsx` | Client context: `usePrefs()` gives `prefs`, `set`, `reset`, `replaceAll`, `saveError`. Owns the `MantineProvider`, syncs `data-gg-theme`/`data-gg-palette` + splash persistence (`rememberAppearance`). Defines `window.ggFlushPrefs` | `layout.tsx`; `usePrefs()` in many `src/components/app/*` |
 | `src/prefs/storage.ts` | `savePrefs()`: `PATCH /api/profiles/:id` with the full document, `keepalive: true`; returns false on failure | `PrefsProvider.tsx` |

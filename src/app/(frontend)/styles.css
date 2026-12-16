@@ -1991,53 +1991,32 @@ button.gg-quake-tile {
 
 /* ---- 2000s Classic & Setup Tokens ------------------------------------------------------------ */
 :root {
-  --gg-wiz-desktop: #3a6ea5;
-  --gg-wiz-desktop-edge: #28517d;
-  --gg-wiz-face: #ece9d8;
-  --gg-wiz-pane: #ffffff;
-  --gg-wiz-field: #ffffff;
-  --gg-wiz-ink: #111111;
-  --gg-wiz-muted: #4a4840;
-  --gg-wiz-hi: #ffffff;
-  --gg-wiz-mid: #d4d0c8;
-  --gg-wiz-lo: #808080;
-  --gg-wiz-dark: #404040;
-  --gg-wiz-title-bg: linear-gradient(90deg, #0a246a 0%, #1d4e89 65%, #2b5d96 100%);
-  --gg-wiz-title-ink: #ffffff;
-  --gg-wiz-title-pill-bg: rgba(10, 25, 58, 0.35);
-  --gg-wiz-title-pill-border: rgba(255, 255, 255, 0.45);
-  --gg-wiz-btn-face: #ece9d8;
-  --gg-wiz-btn-active: #dedad0;
-  --gg-wiz-accent: #0a246a;
-  --gg-wiz-focus: #0a246a;
-  --gg-wiz-sidebar-bg: linear-gradient(180deg, #0b2242 0%, #194d78 52%, #0e2c4a 100%);
-  --gg-wiz-sidebar-ink: #ffffff;
-  --gg-wiz-sidebar-muted: #d9ecff;
+  --gg-wiz-desktop: var(--gg-skin-desktop);
+  --gg-wiz-desktop-edge: var(--gg-skin-desktop-edge);
+  --gg-wiz-face: var(--gg-skin-face);
+  --gg-wiz-pane: var(--gg-skin-pane);
+  --gg-wiz-field: var(--gg-skin-field);
+  --gg-wiz-ink: var(--gg-skin-fg);
+  --gg-wiz-muted: var(--gg-skin-muted);
+  --gg-wiz-hi: var(--gg-skin-hi);
+  --gg-wiz-mid: var(--gg-skin-mid);
+  --gg-wiz-lo: var(--gg-skin-lo);
+  --gg-wiz-dark: var(--gg-skin-dark);
+  --gg-wiz-title-bg: var(--gg-skin-title-bg);
+  --gg-wiz-title-ink: var(--gg-skin-title-ink);
+  --gg-wiz-title-pill-bg: var(--gg-skin-title-pill-bg);
+  --gg-wiz-title-pill-border: var(--gg-skin-title-pill-border);
+  --gg-wiz-btn-face: var(--gg-skin-soft);
+  --gg-wiz-btn-active: var(--gg-skin-soft-active);
+  --gg-wiz-accent: var(--gg-skin-accent);
+  --gg-wiz-focus: var(--gg-skin-focus);
+  --gg-wiz-sidebar-bg: var(--gg-skin-sidebar-bg);
+  --gg-wiz-sidebar-ink: var(--gg-skin-sidebar-ink);
+  --gg-wiz-sidebar-muted: var(--gg-skin-sidebar-muted);
 }
 
 :root:root[data-mantine-color-scheme='dark'] {
-  --gg-wiz-desktop: #121722;
-  --gg-wiz-desktop-edge: #0b0e15;
-  --gg-wiz-face: #232834;
-  --gg-wiz-pane: #1a1f2b;
-  --gg-wiz-field: #141822;
-  --gg-wiz-ink: #eef1f6;
-  --gg-wiz-muted: #b0b8c9;
-  --gg-wiz-hi: #465066;
-  --gg-wiz-mid: #32394a;
-  --gg-wiz-lo: #12151d;
-  --gg-wiz-dark: #090b10;
-  --gg-wiz-title-bg: linear-gradient(90deg, #162b52 0%, #1f3d6b 68%, #2a4e82 100%);
-  --gg-wiz-title-ink: #ffffff;
-  --gg-wiz-title-pill-bg: rgba(10, 20, 42, 0.4);
-  --gg-wiz-title-pill-border: rgba(255, 255, 255, 0.32);
-  --gg-wiz-btn-face: #2d3343;
-  --gg-wiz-btn-active: #252a38;
-  --gg-wiz-accent: #7ea9d6;
-  --gg-wiz-focus: #9ec5fe;
-  --gg-wiz-sidebar-bg: linear-gradient(180deg, #0a1b36 0%, #143658 55%, #0c2138 100%);
-  --gg-wiz-sidebar-ink: #ffffff;
-  --gg-wiz-sidebar-muted: #cbe2fc;
+  --gg-wiz-accent: var(--gg-skin-accent-mid);
 }
 
 /* ---- Classic Theme (Default 2000s Installer Aesthetic) -------------------------------------- */

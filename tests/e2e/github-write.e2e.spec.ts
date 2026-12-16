@@ -108,14 +108,20 @@ async function openWindow(method: string, url: string, body: unknown): Promise<P
 async function shoot(win: Page, name: string): Promise<void> {
   if (!SHOTS) return
   fs.mkdirSync(SHOTS, { recursive: true })
-  // Each look is asked for by name, through the attribute main's theme sets.
-  const set = await win.locator('html').getAttribute('data-theme')
+  // Each look is asked for by name, through the unified colour-scheme attribute set from main's IPC.
+  const set = await win.locator('html').getAttribute('data-mantine-color-scheme')
   for (const theme of ['light', 'dark'] as const) {
-    await win.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+    await win.evaluate((t) => document.documentElement.setAttribute('data-mantine-color-scheme', t), theme)
     await win.waitForTimeout(300)
     await win.screenshot({ path: path.join(SHOTS, `${name}-${theme}.png`) })
   }
-  await win.evaluate((t) => (t === null ? document.documentElement.removeAttribute('data-theme') : document.documentElement.setAttribute('data-theme', t)), set)
+  await win.evaluate(
+    (t) =>
+      t === null
+        ? document.documentElement.removeAttribute('data-mantine-color-scheme')
+        : document.documentElement.setAttribute('data-mantine-color-scheme', t),
+    set,
+  )
 }
 
 /** The task's own save, as the page makes it: the title changes here and is pending until Send. */
@@ -222,7 +228,7 @@ test('turning edits on opens main’s grant window, and a mouse click on Allow g
   // GameGrid set to dark: main's window takes that one word from the app page.
   await page.evaluate(() => document.documentElement.setAttribute('data-mantine-color-scheme', 'dark'))
   const win = await openWindow('PATCH', `/runtime/task-connections/${connectionId}`, { edits: true })
-  await expect(win.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(win.locator('html')).toHaveAttribute('data-mantine-color-scheme', 'dark')
   await expect(win.locator('body')).toContainText(REPO)
   await expect(win.locator('body')).toContainText('PUBLIC')
   await expect(win.locator('body')).toContainText('Sends as @e2e-user')
@@ -242,7 +248,7 @@ test('Tab to Send and then Enter sends exactly what the window showed', async ()
   // Anything but light or dark from the page leaves the system theme.
   await page.evaluate(() => document.documentElement.setAttribute('data-mantine-color-scheme', 'dark; x'))
   const win = await saveTitle('Walk cycle stutters on frame 12')
-  await expect(win.locator('html')).not.toHaveAttribute('data-theme', /.*/)
+  await expect(win.locator('html')).not.toHaveAttribute('data-mantine-color-scheme', /.*/)
   await expect(win.locator('body')).toContainText('Issue #1 (open)')
   await expect(win.locator('pre').first()).toHaveText('Walk cycle stutters on frame 12')
   await expect(win.locator('body')).toContainText('This issue is new to GameGrid')

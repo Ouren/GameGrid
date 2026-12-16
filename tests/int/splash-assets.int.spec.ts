@@ -7,9 +7,10 @@ import { DEFAULT_SPLASH_APPEARANCE, parseSplashAppearance, splashInitScript, spl
 const root = process.cwd()
 
 describe('PC splash screen assets', () => {
-  it('splash.html has strict CSP, brand wordmark, banner, progressbar and live status', () => {
+  it('splash.html has strict CSP, shared skin-tokens link, brand wordmark, banner, progressbar and live status', () => {
     const html = fs.readFileSync(path.join(root, 'electron', 'splash', 'splash.html'), 'utf8')
     expect(html).toContain("default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'")
+    expect(html).toContain('<link rel="stylesheet" href="skin-tokens.css">')
     expect(html).toContain('brand/gamegrid-wordmark-dark.svg')
     expect(html).toContain('splash-banner')
     expect(html).toContain('aria-busy="true"')
@@ -19,26 +20,31 @@ describe('PC splash screen assets', () => {
     expect(html).toContain('aria-live="polite"')
   })
 
-  it('splash.css supports Classic and Tournament Gold/Ice light/dark themes, high contrast, and reduced motion', () => {
+  it('skin-tokens.css and splash.css support Classic and Tournament Gold/Ice light/dark/system themes, high contrast, and reduced motion', () => {
+    const tokens = fs.readFileSync(path.join(root, 'src', 'prefs', 'skin-tokens.css'), 'utf8')
     const css = fs.readFileSync(path.join(root, 'electron', 'splash', 'splash.css'), 'utf8')
-    expect(css).toContain('#ece9d8')
-    expect(css).toContain('prefers-color-scheme: dark')
-    expect(css).toContain('#232834')
-    expect(css).toContain(":root[data-style='tournament']")
-    expect(css).toContain('#c1ceb5')
-    expect(css).toContain(":root[data-style='tournament'][data-palette='ice']")
-    expect(css).toContain('#c2c7dc')
-    expect(css).toContain(":root[data-style='tournament'][data-theme='dark']")
-    expect(css).toContain('#232b1f')
-    expect(css).toContain(":root[data-style='tournament'][data-palette='ice'][data-theme='dark']")
-    expect(css).toContain('#21273b')
+    expect(tokens).toContain('#ece9d8')
+    expect(tokens).toContain('prefers-color-scheme: dark')
+    expect(tokens).toContain(':root:not([data-mantine-color-scheme])')
+    expect(tokens).toContain(':root:not([data-mantine-color-scheme])[data-gg-theme=\'tournament\']')
+    expect(tokens).toContain(':root:not([data-mantine-color-scheme])[data-gg-theme=\'tournament\'][data-gg-palette=\'ice\']')
+    expect(tokens).toContain('#232834')
+    expect(tokens).toContain(":root[data-gg-theme='tournament']")
+    expect(tokens).toContain('#c1ceb5')
+    expect(tokens).toContain(":root[data-gg-theme='tournament'][data-gg-palette='ice']")
+    expect(tokens).toContain('#c2c7dc')
+    expect(tokens).toContain(":root[data-gg-theme='tournament'][data-mantine-color-scheme='dark']")
+    expect(tokens).toContain('#232b1f')
+    expect(tokens).toContain(":root[data-gg-theme='tournament'][data-gg-palette='ice'][data-mantine-color-scheme='dark']")
+    expect(tokens).toContain('#21273b')
+    expect(css).toContain('var(--gg-skin-face)')
     expect(css).toContain('prefers-reduced-motion: reduce')
     expect(css).toContain('left: 29%')
     expect(css).toContain('forced-colors: active')
     expect(css).toContain('forced-color-adjust: none')
   })
 
-  it('parses allowlisted splash appearance, chooses matching backdrop, and emits safe init scripts', () => {
+  it('parses allowlisted splash appearance, chooses matching backdrop, and emits safe unified init scripts', () => {
     expect(parseSplashAppearance(null)).toEqual(DEFAULT_SPLASH_APPEARANCE)
     expect(parseSplashAppearance({ style: 'ut99', theme: 'midnight', palette: 'bronze' })).toEqual(DEFAULT_SPLASH_APPEARANCE)
     expect(parseSplashAppearance({ style: 'tournament', theme: 'dark', palette: 'ice' })).toEqual({
@@ -56,13 +62,13 @@ describe('PC splash screen assets', () => {
 
     expect(splashInitScript(DEFAULT_SPLASH_APPEARANCE)).toBeNull()
     expect(splashInitScript({ style: 'tournament', theme: 'system', palette: 'gold' })).toBe(
-      "(() => { document.documentElement.dataset.style = 'tournament'; })()",
+      "(() => { document.documentElement.dataset.ggTheme = 'tournament'; })()",
     )
     expect(splashInitScript({ style: 'tournament', theme: 'dark', palette: 'ice' })).toBe(
-      "(() => { document.documentElement.dataset.style = 'tournament'; document.documentElement.dataset.palette = 'ice'; document.documentElement.dataset.theme = 'dark'; })()",
+      "(() => { document.documentElement.dataset.ggTheme = 'tournament'; document.documentElement.dataset.ggPalette = 'ice'; document.documentElement.dataset.mantineColorScheme = 'dark'; })()",
     )
     expect(splashInitScript(parseSplashAppearance({ style: 'x\';alert(1)', theme: 'dark', palette: 'ice' }))).toBe(
-      "(() => { document.documentElement.dataset.theme = 'dark'; })()",
+      "(() => { document.documentElement.dataset.mantineColorScheme = 'dark'; })()",
     )
   })
 
