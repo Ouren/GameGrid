@@ -38,11 +38,11 @@ Most game teams outgrow sticky notes and spreadsheets long before they want to p
 
 Work in **Classic** (default 2000s beveled workstation), **Tournament** (Unreal Tournament ’99 inspired brushed metallic chrome in **Gold (Olive)** and **Ice (Blue)**), or **Modern**, each tuned for Light and Dark modes and carried all the way through to the startup splash screen.
 
-| Tournament — Gold (Olive, Light) | Tournament — Ice (Blue, Light) |
+| Classic (Light — Default) | Modern (Dark) |
 |---|---|
-| <img src="assets/readme/gamegrid-tournament-gold-light.png" alt="GameGrid Settings in Tournament Gold (Olive) Light theme" width="440"> | <img src="assets/readme/gamegrid-tournament-ice-light.png" alt="GameGrid Settings in Tournament Ice (Blue) Light theme" width="440"> |
-| **Tournament — Gold (Olive, Dark)** | **Tournament — Ice (Blue, Dark)** |
-| <img src="assets/readme/gamegrid-tournament-gold-dark.png" alt="GameGrid Settings in Tournament Gold (Olive) Dark theme" width="440"> | <img src="assets/readme/gamegrid-tournament-ice-dark.png" alt="GameGrid Settings in Tournament Ice (Blue) Dark theme" width="440"> |
+| <img src="assets/readme/gamegrid-skin-classic.png" alt="GameGrid Settings in Classic Light theme" width="440"> | <img src="assets/readme/gamegrid-skin-modern.png" alt="GameGrid Settings in Modern Dark theme" width="440"> |
+| **Tournament — Gold (Olive)** | **Tournament — Ice (Blue)** |
+| <img src="assets/readme/gamegrid-skin-tournament-gold.png" alt="GameGrid Settings in Tournament Gold (Olive) Light theme" width="440"> | <img src="assets/readme/gamegrid-skin-tournament-ice.png" alt="GameGrid Settings in Tournament Ice (Blue) Light theme" width="440"> |
 
 <p align="center"><img src="assets/readme/gamegrid-splash-classic.png" alt="GameGrid Classic startup splash screen with blueprint grid banner and progress bar" width="400"></p>
 

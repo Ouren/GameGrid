@@ -1,10 +1,6 @@
-# Unity engine support: what it would look like and what it costs
+# Unity engine support: design and shipped features
 
-> **Status (2026-12-05): proposal only (not built), except engine-file hiding.** Query-time hiding of Unity-generated `.meta`, `Library/`, `Temp/` and `obj/` inside folders containing `ProjectSettings/ProjectVersion.txt` shipped in 1.1.3 ([../architecture/engine-files.md](../architecture/engine-files.md)). Unity YAML scene/prefab/material parsing below is not built.
-
-Status: proposal for the owner. Unity content parsing is **not** in v1/1.2 scope (context §2 lists Godot, GameMaker, Unreal). Nothing below is planned work.
-
-Source basis: written from general knowledge of Unity's file formats. No web lookups or Unity installs were used, so anything not obvious from the repo docs is marked **(unverified)** and should be checked against a real project before building.
+> **Status (2026-12-15): shipped in `v1.4.0`.** Bounded, clean-room Unity indexing and analysis shipped in `v1.4.0`: `.meta` sidecar GUID indexing and importer settings, `ProjectSettings/ProjectVersion.txt` + `Packages/manifest.json` editor/render-pipeline detection (URP/HDRP/Built-in), Force-Text YAML asset readers (`.unity`, `.prefab`, `.mat`, `.asset`, `.anim`, `.controller`) with project-scoped GUID reference resolution and readiness scene checks, `UnityFactsCard`, `"Imported by Unity"` views, and engine-file hiding ([../architecture/engine-files.md](../architecture/engine-files.md)). Non-YAML MATLAB `.mat` files outside Unity projects stay protected.
 
 Hard rules that still apply: MIT core; never parse or preview code (C#, shaders); no Unity-licensed or proprietary code.
 

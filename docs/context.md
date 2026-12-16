@@ -35,6 +35,8 @@ An MIT-licensed production tracker for game teams: a **Windows desktop app** for
 
 **In 1.3:** Actionable Overview and lazy `Ctrl+K` Command Palette (`@mantine/spotlight`); soft-warn Game Budgets (`.gamegrid/budgets.json` + local overrides), UE per-package `AssetRegistryData` spec reads, and Level Readiness (`/readiness`); Review Queues (`/review`, `/review/[id]`) with `perfect-freehand` SVG vector draw-over, 3D camera pose bookmarks, and media timecode pins; Pipeline Steps, `/assets?view=matrix`, and Milestone timelines (`/milestones/[id]`); deeper Godot (CSG, `WorldEnvironment`, outliner, diagnostics, scene posters, `SpriteFrames` thumbnails) and GameMaker (`parentRoom`, Room Compare, animated tilesets, `GmSequenceViewer`, live room posters) support; and `>= 60%` faster startup with a clean `v1.3` SQLite baseline migration.
 
+**In 1.4:** First-class Unity support (`.meta` GUIDs, `ProjectVersion.txt`/`manifest.json`, Force-Text YAML assets); the default `Classic` 2000s workstation theme + `Tournament` UT99 metallic variant (`Gold (Olive)` & `Ice (Blue)`) + persistent boot splash & styled NSIS/GitHub dialogs; bundled CC0 HDRI studio environments, automatic sibling PBR texture pairing + 3D Material Ball preview, My Tools DCC launcher, Build Ship Gate, `Working On` workbench pins, Spec Progression, `texture-hygiene`/`audio-hygiene`/`mesh-hygiene` audits, bulk multi-select export, searchable `/assets` catalog, safe server-side `.svg` PNG rasterization, and Godot inherited-scene / WebGL / `ShaderMaterial` fixes.
+
 ## 4. Data model outline
 
 - **Project:** name, folder sources, settings.

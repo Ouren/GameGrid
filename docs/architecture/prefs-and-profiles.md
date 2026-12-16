@@ -1,19 +1,20 @@
 # Preferences and profiles
 
-Per-profile preferences (theme, density, motion, file browser, saved views, highlights, panel layout and more): one JSON document on the profile row, parsed by one schema, loaded on the server before first paint and saved from the client. Checked against the code at commit 4c6cdd3 (2026-12-05).
+Per-profile preferences (theme, style, Tournament palette, density, motion, file browser, saved views, highlights, panel layout and more): one JSON document on the profile row, parsed by one schema, loaded on the server before first paint and saved from the client. Checked against the code at v1.4.2 (2026-12-15).
 
 ## Main files and entry points
 
 | File | What it does | Who calls it |
 |---|---|---|
-| `src/prefs/schema.ts` | `prefsSchema`, `DEFAULT_PREFS`, `parsePrefs()` (never throws), `validatePreferences()` (for the collection hook), `setPref()`, `resetSection()` | `PrefsProvider.tsx`, `src/collections/Profiles.ts`, `src/app/(frontend)/layout.tsx` |
-| `src/prefs/PrefsProvider.tsx` | Client context: `usePrefs()` gives `prefs`, `set`, `reset`, `replaceAll`, `saveError`. Owns the `MantineProvider`. Defines `window.ggFlushPrefs` | `layout.tsx`; `usePrefs()` in many `src/components/app/*` |
+| `src/prefs/schema.ts` | `prefsSchema`, `THEMES`, `UI_STYLES`, `TOURNAMENT_PALETTES`, `parsePrefs()` (never throws), `validatePreferences()` (for the collection hook), `setPref()`, `resetSection()` | `PrefsProvider.tsx`, `constants.ts`, `src/collections/Profiles.ts`, `src/app/(frontend)/layout.tsx` |
+| `src/prefs/constants.ts` | `DEFAULT_PREFS`, `PREFS_VERSION`, `mergeInitialPrefs()` (preserves defaults across older/partial profiles without importing zod on the client) | `PrefsProvider.tsx`, `layout.tsx` |
+| `src/prefs/PrefsProvider.tsx` | Client context: `usePrefs()` gives `prefs`, `set`, `reset`, `replaceAll`, `saveError`. Owns the `MantineProvider`, syncs `data-gg-theme`/`data-gg-palette` + splash persistence (`rememberAppearance`). Defines `window.ggFlushPrefs` | `layout.tsx`; `usePrefs()` in many `src/components/app/*` |
 | `src/prefs/storage.ts` | `savePrefs()`: `PATCH /api/profiles/:id` with the full document, `keepalive: true`; returns false on failure | `PrefsProvider.tsx` |
 | `src/prefs/saveQueue.ts` | `createSaveQueue()`: one save at a time, latest wins, `drain()` retries a last failed save once | `PrefsProvider.tsx` |
 | `src/prefs/flushRegistry.ts` | `registerFlush()`, `runFlushHooks()`: delayed writers that must save on quit | `src/components/app/SplitPane.tsx`, `src/components/preview/quake/useFly.ts`; run by `ggFlushPrefs` |
 | `src/prefs/filterState.ts` | The stacked filter in the URL (`readFilter()`, `writeFilter()`, `readTaskFilter()`), group-by keys, saved-view schemas (`savedViewSchema`, `taskViewSchema`), `cleanViews()` | Browser and task UI; `schema.ts` |
 | `src/components/app/SettingsForm.tsx` | The settings page sections, including export, import and reset all through `replaceAll()` | `src/app/(frontend)/settings/page.tsx` |
-| `src/prefs/theme.ts` | The Mantine theme object (plain data) | `PrefsProvider.tsx` |
+| `src/prefs/theme.ts` | The Mantine theme objects (`theme` for Modern, `classicTheme` for Classic, `tournamentTheme` for Tournament) | `PrefsProvider.tsx` |
 | `src/profiles/index.ts` | `getCurrentProfile()`, `readProfileCookie()`, `profileCookie()`, `listProfiles()` | `layout.tsx`, `src/app/(frontend)/profiles/current/route.ts`, review and publish routes, `src/tasks/http.ts`, `src/model/notes.ts` |
 | `src/collections/Profiles.ts` | The `profiles` collection and its hooks | Payload |
 
@@ -24,15 +25,15 @@ Per-profile preferences (theme, density, motion, file browser, saved views, high
 ## How data flows
 
 1. **Which profile.** `getCurrentProfile()` reads the `gg_profile` cookie (digits only, up to 15). A missing or stale cookie falls back to the first profile by id. With none, it creates "Default" once, even under parallel first requests (`ensureFirstProfile()`). `POST /profiles/current` switches and `profileCookie()` sets the cookie: one year, `SameSite=Lax`, `HttpOnly`.
-2. **First paint.** `src/app/(frontend)/layout.tsx` loads the profile, runs `parsePrefs()`, and writes `data-mantine-color-scheme`, `data-density` and `data-motion` on `<html>` on the server. Any error falls back to defaults, so preferences never stop the app from starting.
-3. **In the client.** `PrefsProvider` keeps the parsed document in state. `set(section, value)` calls `setPref()`, which shallow-merges into an object section and re-parses the whole document. The provider then pushes to the save queue. It also sets `data-density` and `data-motion` (`reduce` or `full`, using `prefers-reduced-motion` when motion is `system`).
+2. **First paint.** `src/app/(frontend)/layout.tsx` loads the profile, runs `parsePrefs()`, and writes `data-gg-theme` (`classic` default, `tournament`, `modern`), `data-gg-palette` (`gold` / `ice` when `tournament`), `data-mantine-color-scheme`, `data-density` and `data-motion` on `<html>` on the server. Any error falls back to defaults, so preferences never stop the app from starting.
+3. **In the client.** `PrefsProvider` keeps the parsed document in state. `set(section, value)` calls `setPref()`, which shallow-merges into an object section and re-parses the whole document. The provider syncs `data-gg-theme`, `data-gg-palette`, `data-density`, and `data-motion`, calls `window.gamegrid?.rememberAppearance({ style, theme, palette })` so the next launch's boot splash matches, and pushes to the save queue.
 4. **Saving.** The queue sends the full document through `savePrefs()`. A change during a save is sent right after. A failed save sets `saveError`; the value stays in memory and goes out with the next change.
 5. **On the server.** The `profiles` hook refuses over-limit views, then normalises: bad fields reset to their default, unknown keys dropped.
 6. **Quitting.** `electron/main.ts` `saveBeforeClose()` calls `window.ggFlushPrefs()`, waiting at most `SAVE_ON_CLOSE_MS` = 5000. That runs the flush hooks (panel sizes, fly speed), then `drain()`s the queue.
 
 ## Schema contents
 
-`prefsSchema` sections: `version` (`PREFS_VERSION` = 1), `appearance.theme` (`light`, `dark`, `system`), `density` (`compact`, `comfortable`, `spacious`), `motion` (`system`, `reduce`, `allow`), `currentProject` (positive integer or null), `units` (length `m`/`cm`/`mm`/`in`/`ft`, file size `iec`/`si`), `diagnostics.debugLogging`, `audio.volume` (0 to 1, default `0.25`), `naming.presets`, `fileBrowser` (layout, `thumbSize` clamped 96 to 320, `sortKey` including `mtimeMs`, `sortDir`, `showTree`, `showEngineFiles` (default off: engine-written files stay hidden, see [engine-files.md](engine-files.md)), `gmIdeFolders` (default on: GameMaker resources and their files are listed in the IDE's own folders; off lists them where they are on disk; a saved view with a folder stores which tree the folder is in, `gmIde`, and views saved before it are on disk), `groupSpriteSets` (default on: loose numbered image sequences such as `hero_run_01..08.png` and named strips/sheets are folded or badged as expandable sprite sets in the Files view via `src/lib/spriteSets.ts`, never modifying files on disk), `savedViews`), `columns` (widths the user dragged: a page-and-table name of at most 200 characters, or `files-list` for the Files list header, mapped to 2 to 20 positive numbers; at most `MAX_COLUMN_KEYS` = 100 names, the newest kept, invalid entries dropped; read by `ColumnResizer.tsx`, saved with `setColumns()`, which replaces the whole record so a reset sticks), `layout` (four regions with bounds in `LAYOUT_BOUNDS`), `highlights`, and `viewport` (parsed by `src/preview/viewport.ts`). Every field has a default and a `.catch`, so one bad value never resets the rest.
+`prefsSchema` sections: `version` (`PREFS_VERSION` = 1), `appearance` (`theme`: `light`/`dark`/`system`; `style`: `classic` default / `tournament` / `modern`; `tournamentPalette`: `gold` default / `ice`), `density` (`compact`, `comfortable`, `spacious`), `motion` (`system`, `reduce`, `allow`), `currentProject` (positive integer or null), `units` (length `m`/`cm`/`mm`/`in`/`ft`, file size `iec`/`si`), `diagnostics.debugLogging`, `audio.volume` (0 to 1, default `0.25`), `paletteRecents`, `pinnedWork`, `naming.presets`, `fileBrowser` (layout, `thumbSize` clamped 96 to 320, `sortKey` including `mtimeMs`, `sortDir`, `showTree`, `showEngineFiles` (default off: engine-written files stay hidden, see [engine-files.md](engine-files.md)), `gmIdeFolders` (default on: GameMaker resources and their files are listed in the IDE's own folders; off lists them where they are on disk; a saved view with a folder stores which tree the folder is in, `gmIde`, and views saved before it are on disk), `groupSpriteSets` (default on: loose numbered image sequences such as `hero_run_01..08.png` and named strips/sheets are folded or badged as expandable sprite sets in the Files view via `src/lib/spriteSets.ts`, never modifying files on disk), `savedViews`), `columns` (widths the user dragged: a page-and-table name of at most 200 characters, or `files-list` for the Files list header, mapped to 2 to 20 positive numbers; at most `MAX_COLUMN_KEYS` = 100 names, the newest kept, invalid entries dropped; read by `ColumnResizer.tsx`, saved with `setColumns()`, which replaces the whole record so a reset sticks), `layout` (four regions with bounds in `LAYOUT_BOUNDS`), `highlights`, and `viewport` (parsed by `src/preview/viewport.ts`). Every field has a default and a `.catch`, so one bad value never resets the rest.
 
 ## Invariants and limits
 
@@ -47,9 +48,9 @@ Per-profile preferences (theme, density, motion, file browser, saved views, high
 
 ## How it is tested
 
-- `tests/int/prefs.int.spec.ts` (schema), `prefs-save-queue.int.spec.ts`, `prefs-flush-registry.int.spec.ts`, `filter-state.int.spec.ts`, `saved-views-menu.int.spec.ts`, `filters-limits.int.spec.ts`.
+- `tests/int/prefs.int.spec.ts` (schema & `mergeInitialPrefs`), `classic-theme.int.spec.ts` (`SettingsForm` + WCAG AA token contrast across Classic/Modern/Tournament/Splash/Confirm), `splash-assets.int.spec.ts`, `github-confirm-theme.int.spec.ts`, `prefs-save-queue.int.spec.ts`, `prefs-flush-registry.int.spec.ts`, `filter-state.int.spec.ts`, `saved-views-menu.int.spec.ts`, `filters-limits.int.spec.ts`.
 - `tests/int/profiles.int.spec.ts`: first "Default" profile, cookie pinning, switching, hostile cookies, other-origin POST, preference and recent-item limits.
-- E2E: `tests/e2e/layout.e2e.spec.ts` (panel sizes saved on the profile and kept across a restart), `tests/e2e/viewport.e2e.spec.ts`.
+- E2E: `tests/e2e/theme-readability.e2e.spec.ts` (WCAG 2.2 AA contrast + layout/spacing across all 8 style/palette/theme combinations), `tests/e2e/layout.e2e.spec.ts` (panel sizes saved on the profile and kept across a restart), `tests/e2e/viewport.e2e.spec.ts`.
 
 ## Built versus the design in ux-ui-settings.md
 
