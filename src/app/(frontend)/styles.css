@@ -2509,6 +2509,161 @@ button.gg-quake-tile {
   border-color: var(--gg-wiz-accent);
 }
 
+/* Classic & Tournament sliders (Mantine Slider + native range inputs): recessed groove track & beveled thumb */
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .mantine-Slider-root {
+  --slider-radius: 0px;
+  --slider-size: 6px;
+  --slider-track-bg: var(--gg-wiz-field);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .mantine-Slider-track::before {
+  background-color: var(--gg-wiz-field);
+  border-radius: 0;
+  border-top: 1px solid var(--gg-wiz-dark);
+  border-left: 1px solid var(--gg-wiz-dark);
+  border-right: 1px solid var(--gg-wiz-hi);
+  border-bottom: 1px solid var(--gg-wiz-hi);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-lo);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .mantine-Slider-bar {
+  top: 1px;
+  bottom: 1px;
+  border-radius: 0;
+  background-color: var(--mantine-primary-color-filled);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .mantine-Slider-thumb {
+  width: 12px;
+  height: 20px;
+  border-radius: 1px;
+  background-color: var(--gg-classic-btn-bg);
+  color: var(--gg-wiz-ink);
+  border: none;
+  border-top: 2px solid var(--gg-wiz-hi);
+  border-left: 2px solid var(--gg-wiz-hi);
+  border-right: 2px solid var(--gg-wiz-dark);
+  border-bottom: 2px solid var(--gg-wiz-dark);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-mid), inset -1px -1px 0 var(--gg-wiz-lo);
+  transition: none;
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .mantine-Slider-thumb:hover {
+  background-color: var(--gg-classic-btn-hover);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .mantine-Slider-thumb:where([data-dragging]),
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .mantine-Slider-thumb:active {
+  transform: translate(-50%, -50%);
+  background-color: var(--gg-classic-btn-active);
+  border-top-color: var(--gg-wiz-dark);
+  border-left-color: var(--gg-wiz-dark);
+  border-right-color: var(--gg-wiz-hi);
+  border-bottom-color: var(--gg-wiz-hi);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-lo);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .mantine-Slider-label {
+  background-color: var(--gg-wiz-face);
+  color: var(--gg-wiz-ink);
+  border-radius: 0;
+  border-top: 1px solid var(--gg-wiz-hi);
+  border-left: 1px solid var(--gg-wiz-hi);
+  border-right: 1px solid var(--gg-wiz-dark);
+  border-bottom: 1px solid var(--gg-wiz-dark);
+  box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.25);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  height: 20px;
+  cursor: pointer;
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  box-sizing: border-box;
+  background-color: var(--gg-wiz-field);
+  border-radius: 0;
+  border-top: 1px solid var(--gg-wiz-dark);
+  border-left: 1px solid var(--gg-wiz-dark);
+  border-right: 1px solid var(--gg-wiz-hi);
+  border-bottom: 1px solid var(--gg-wiz-hi);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-lo);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 18px;
+  margin-top: -7px;
+  border-radius: 1px;
+  background-color: var(--gg-classic-btn-bg);
+  border-top: 2px solid var(--gg-wiz-hi);
+  border-left: 2px solid var(--gg-wiz-hi);
+  border-right: 2px solid var(--gg-wiz-dark);
+  border-bottom: 2px solid var(--gg-wiz-dark);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-mid), inset -1px -1px 0 var(--gg-wiz-lo);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) input[type='range']:hover:not(:disabled)::-webkit-slider-thumb {
+  background-color: var(--gg-classic-btn-hover);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) input[type='range']:active:not(:disabled)::-webkit-slider-thumb {
+  background-color: var(--gg-classic-btn-active);
+  border-top-color: var(--gg-wiz-dark);
+  border-left-color: var(--gg-wiz-dark);
+  border-right-color: var(--gg-wiz-hi);
+  border-bottom-color: var(--gg-wiz-hi);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-lo);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) input[type='range']::-moz-range-track {
+  height: 6px;
+  box-sizing: border-box;
+  background-color: var(--gg-wiz-field);
+  border-radius: 0;
+  border-top: 1px solid var(--gg-wiz-dark);
+  border-left: 1px solid var(--gg-wiz-dark);
+  border-right: 1px solid var(--gg-wiz-hi);
+  border-bottom: 1px solid var(--gg-wiz-hi);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-lo);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) input[type='range']::-moz-range-thumb {
+  width: 11px;
+  height: 18px;
+  border-radius: 1px;
+  background-color: var(--gg-classic-btn-bg);
+  border-top: 2px solid var(--gg-wiz-hi);
+  border-left: 2px solid var(--gg-wiz-hi);
+  border-right: 2px solid var(--gg-wiz-dark);
+  border-bottom: 2px solid var(--gg-wiz-dark);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-mid), inset -1px -1px 0 var(--gg-wiz-lo);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) input[type='range']:hover:not(:disabled)::-moz-range-thumb {
+  background-color: var(--gg-classic-btn-hover);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) input[type='range']:active:not(:disabled)::-moz-range-thumb {
+  background-color: var(--gg-classic-btn-active);
+  border-top-color: var(--gg-wiz-dark);
+  border-left-color: var(--gg-wiz-dark);
+  border-right-color: var(--gg-wiz-hi);
+  border-bottom-color: var(--gg-wiz-hi);
+  box-shadow: inset 1px 1px 0 var(--gg-wiz-lo);
+}
+
+:root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) input[type='range']:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 /* Raised classic cards, panels, notes, tiles and empty states */
 :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .gg-card,
 :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .gg-set-cards > section,
@@ -2702,7 +2857,7 @@ button.gg-quake-tile {
 :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) [data-testid='file-row'][data-active] .gg-link,
 :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) [data-testid='file-row'][data-active] a,
 :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) [data-testid='file-row'][data-active] .mantine-Text-root {
-  color: #ffffff !important;
+  color: var(--gg-classic-primary-ink) !important;
 }
 
 :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) [data-testid='file-row'][data-active] .mantine-Badge-root {
@@ -2969,6 +3124,14 @@ button.gg-quake-tile {
   --mantine-color-tournament-filled: var(--mantine-primary-color-filled);
   --mantine-color-tournament-filled-hover: var(--mantine-primary-color-filled-hover);
   --mantine-primary-color-contrast: #111111;
+  --mantine-primary-color-light: rgba(255, 248, 224, 0.72);
+  --mantine-primary-color-light-hover: rgba(255, 248, 224, 0.85);
+  --mantine-primary-color-light-color: #4a3100;
+  --mantine-color-tournament-light: var(--mantine-primary-color-light);
+  --mantine-color-tournament-light-hover: var(--mantine-primary-color-light-hover);
+  --mantine-color-tournament-light-color: var(--mantine-primary-color-light-color);
+  --mantine-color-tournament-outline: #4a3100;
+  --mantine-color-tournament-text: #4a3100;
   --mantine-color-error: #780f12;
   --mantine-color-red-text: #780f12;
   --mantine-color-red-filled: #b42318;
@@ -3096,6 +3259,14 @@ button.gg-quake-tile {
   --mantine-color-tournament-filled: var(--mantine-primary-color-filled);
   --mantine-color-tournament-filled-hover: var(--mantine-primary-color-filled-hover);
   --mantine-primary-color-contrast: #111111;
+  --mantine-primary-color-light: rgba(235, 244, 255, 0.72);
+  --mantine-primary-color-light-hover: rgba(235, 244, 255, 0.85);
+  --mantine-primary-color-light-color: #15345c;
+  --mantine-color-tournament-light: var(--mantine-primary-color-light);
+  --mantine-color-tournament-light-hover: var(--mantine-primary-color-light-hover);
+  --mantine-color-tournament-light-color: var(--mantine-primary-color-light-color);
+  --mantine-color-tournament-outline: #15345c;
+  --mantine-color-tournament-text: #15345c;
   --mantine-color-error: #780f12;
   --mantine-color-red-text: #780f12;
   --mantine-color-red-filled: #b42318;
@@ -3223,6 +3394,14 @@ button.gg-quake-tile {
   --mantine-color-tournament-filled: var(--mantine-primary-color-filled);
   --mantine-color-tournament-filled-hover: var(--mantine-primary-color-filled-hover);
   --mantine-primary-color-contrast: #ffffff;
+  --mantine-primary-color-light: rgba(243, 205, 102, 0.16);
+  --mantine-primary-color-light-hover: rgba(243, 205, 102, 0.24);
+  --mantine-primary-color-light-color: #f3cd66;
+  --mantine-color-tournament-light: var(--mantine-primary-color-light);
+  --mantine-color-tournament-light-hover: var(--mantine-primary-color-light-hover);
+  --mantine-color-tournament-light-color: var(--mantine-primary-color-light-color);
+  --mantine-color-tournament-outline: #f3cd66;
+  --mantine-color-tournament-text: #f3cd66;
   --mantine-color-error: #ff9b91;
   --mantine-color-red-text: #ff9b91;
   --mantine-color-red-filled: #b42318;
@@ -3347,6 +3526,14 @@ button.gg-quake-tile {
   --mantine-color-tournament-filled: var(--mantine-primary-color-filled);
   --mantine-color-tournament-filled-hover: var(--mantine-primary-color-filled-hover);
   --mantine-primary-color-contrast: #ffffff;
+  --mantine-primary-color-light: rgba(138, 200, 255, 0.16);
+  --mantine-primary-color-light-hover: rgba(138, 200, 255, 0.24);
+  --mantine-primary-color-light-color: #9ec5fe;
+  --mantine-color-tournament-light: var(--mantine-primary-color-light);
+  --mantine-color-tournament-light-hover: var(--mantine-primary-color-light-hover);
+  --mantine-color-tournament-light-color: var(--mantine-primary-color-light-color);
+  --mantine-color-tournament-outline: #9ec5fe;
+  --mantine-color-tournament-text: #9ec5fe;
   --mantine-color-error: #ff9b91;
   --mantine-color-red-text: #ff9b91;
   --mantine-color-red-filled: #b42318;
@@ -3615,12 +3802,48 @@ button.gg-quake-tile {
   background-image: var(--gg-ut-btn-tex);
 }
 
+:root[data-gg-theme='tournament'] .mantine-Slider-bar {
+  background-image: var(--gg-ut-primary-tex);
+}
+
+:root[data-gg-theme='tournament'] .mantine-Slider-thumb,
+:root[data-gg-theme='tournament'] input[type='range']::-webkit-slider-thumb,
+:root[data-gg-theme='tournament'] input[type='range']::-moz-range-thumb {
+  background-image: var(--gg-ut-btn-tex);
+}
+
+:root[data-gg-theme='tournament'] .mantine-Slider-thumb:hover,
+:root[data-gg-theme='tournament'] input[type='range']:hover:not(:disabled)::-webkit-slider-thumb,
+:root[data-gg-theme='tournament'] input[type='range']:hover:not(:disabled)::-moz-range-thumb {
+  background-image: var(--gg-ut-btn-hover-tex);
+}
+
+:root[data-gg-theme='tournament'] .mantine-Slider-thumb:where([data-dragging]),
+:root[data-gg-theme='tournament'] .mantine-Slider-thumb:active,
+:root[data-gg-theme='tournament'] input[type='range']:active:not(:disabled)::-webkit-slider-thumb,
+:root[data-gg-theme='tournament'] input[type='range']:active:not(:disabled)::-moz-range-thumb {
+  background-image: var(--gg-ut-btn-active-tex);
+}
+
 :root[data-gg-theme='tournament'] [data-testid='file-row'][data-active] {
   background-color: var(--gg-ut-active-row-bg) !important;
   background-image: var(--gg-ut-primary-tex) !important;
   color: var(--gg-classic-primary-ink) !important;
   --mantine-color-text: var(--gg-classic-primary-ink);
   --mantine-color-dimmed: var(--gg-ut-active-row-dim);
+}
+
+:root[data-gg-theme='tournament'][data-mantine-color-scheme='light'] [data-testid='file-row'][data-active] .mantine-Badge-root {
+  --badge-bg: rgba(255, 255, 255, 0.85);
+  --badge-color: #111111;
+  --badge-bd: rgba(17, 17, 17, 0.35);
+  background: rgba(255, 255, 255, 0.85) !important;
+  color: #111111 !important;
+  border-color: rgba(17, 17, 17, 0.35) !important;
+}
+
+:root[data-gg-theme='tournament'][data-mantine-color-scheme='light'] [data-testid='file-row'][data-active] .mantine-Badge-label {
+  color: #111111 !important;
 }
 
 :root[data-gg-theme='tournament'] .gg-card,

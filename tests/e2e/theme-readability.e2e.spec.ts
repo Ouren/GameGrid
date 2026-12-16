@@ -425,8 +425,10 @@ for (const combo of THEMES) {
       await page.goto(`${base}${r.path}`)
       await expect(page.locator(r.readySelector).first()).toBeVisible({ timeout: 30_000 })
       if (r.path === '/files') {
-        const firstRow = page.getByTestId('file-row').first()
-        if (await firstRow.count()) await firstRow.click()
+        const firstRow = page.getByTestId('sidebar-main').getByTestId('file-row').first()
+        await expect(firstRow).toBeVisible({ timeout: 30_000 })
+        await firstRow.click()
+        await expect(firstRow).toHaveAttribute('data-active', /.*/)
       }
       const v = await auditPageContrast(r.path, themeLabel)
       allViolations.push(...v)
