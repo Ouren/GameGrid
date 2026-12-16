@@ -2,6 +2,12 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
+## 1.4.3 (2026-12-15)
+
+- **Native Blender, OpenUSD & Wwise/FMOD analyzers + Unity 3D scene/material previews:** Added clean-room bounded readers for `.blend` (headers, scene/object/mesh/material/collection/packed-image metadata, embedded thumbnails, library links), OpenUSD (`.usd`/`.usda`/`.usdc`/`.usdz` stage metadata, prim counts, variants, sublayers/payloads/references/textures), and Wwise (`.wproj`/`.wwu`/`.bnk`) + FMOD (`.fspro`/`.bank` FSB5) audio middleware; plus interactive Three.js Unity `.mat` Material Ball and `.unity`/`.prefab` 3D scene composition previews built on an engine-neutral 3D IR.
+- **Portable HTML5 Review Packs & Git-Native Team Production Ledger:** Export any Review Queue as a self-contained single-file HTML5 offline screening room (embedded WebP thumbnails, spec chips, notes, and vector draw-overs) and import `.gg-review-reply.json` feedback; sync deterministic project ledgers (assets, versions, review history, notes, waivers, tag overrides) on an isolated orphan `refs/heads/gamegrid-state` branch without touching `HEAD` or working files (with JSON export/import and conflict strategies).
+- **Architecture & stability hardening:** Unified file inspection (`FactsCard`), engine-neutral 3D preview IR, shared appearance contract & `skin-tokens.css` (`confirm:appearance` IPC), and 12 bug fixes across cross-machine ledger note deduplication/portable annotations, tag-override conflicts, corrupt `gamegrid-state` recovery, linked Git worktree commits, review pack stroke/note limits, 3D preview pose gating, Unity `_MetallicGlossMap`/model-limit/`+Z` light alignment, FOV pose preservation, `ImageBitmap` cleanup on failure, FMOD `SND ` preamble scanning, and multi-line `.usda` arrays.
+
 ## 1.4.2 (2026-12-15)
 
 - **UT99 Tournament Gold (Olive) & Ice (Blue) color sets:** Refined the `Tournament` theme to use smooth multi-stop Unreal Tournament '99 UWindow metallic gradients and added a **Tournament color set** selector (**Gold (Olive)** and **Ice (Blue)**) across Settings, Setup Wizard, Command Palette (`Ctrl+K`), status bar, boot splash, and GitHub confirmation dialogs, with matching deep Olive-Bronze and Periwinkle-Steel Dark modes and full WCAG 2.2 AA contrast.
