@@ -56,4 +56,13 @@ export default async function afterPack(context) {
     throw new Error(`after-pack: ${links.length} link(s) left in the packaged server, e.g. ${links[0]}`)
   }
   console.log(`  • after-pack: copied Next standalone server (no links) to ${dest}`)
+
+  const cliSrc = path.join(context.packager.projectDir, 'dist-cli')
+  if (!fs.existsSync(path.join(cliSrc, 'gamegrid-mcp.cjs')) || !fs.existsSync(path.join(cliSrc, 'gamegrid-cli.cjs'))) {
+    throw new Error('after-pack: dist-cli/gamegrid-mcp.cjs or gamegrid-cli.cjs missing; run "npm run build:cli"')
+  }
+  const cliDest = path.join(resources, 'cli')
+  fs.rmSync(cliDest, { recursive: true, force: true })
+  copyResolved(cliSrc, cliDest)
+  console.log(`  • after-pack: copied CLI and MCP server to ${cliDest}`)
 }

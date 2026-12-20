@@ -4,6 +4,7 @@ import React from 'react'
 
 import { GameIcon } from '@/components/app/GameIcon'
 import { HealthSummary } from '@/components/app/HealthSummary'
+import { LoadDemoButton } from '@/components/app/LoadDemoButton'
 import { MyTasksCard } from '@/components/app/MyTasksCard'
 import { OverviewActionPanels } from '@/components/app/OverviewActionPanels'
 import { OverviewRefresh } from '@/components/app/OverviewRefresh'
@@ -142,13 +143,16 @@ export default async function OverviewPage() {
           </Title>
         </Group>
         {rows.length === 0 ? (
-          <Hint>
-            No folders yet.{' '}
-            <Link className="gg-link" href="/sources">
-              Add a folder
-            </Link>{' '}
-            to start.
-          </Hint>
+          <Group gap="sm" align="center" wrap="wrap">
+            <Hint>
+              No folders yet.{' '}
+              <Link className="gg-link" href="/sources">
+                Add a folder
+              </Link>{' '}
+              to start.
+            </Hint>
+            <LoadDemoButton size="compact-xs" variant="default" testId="overview-load-demo" />
+          </Group>
         ) : (
           <>
             <Table aria-label="Folder sources" data-testid="overview-table">

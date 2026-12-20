@@ -29,6 +29,7 @@ Most game teams outgrow sticky notes and spreadsheets long before they want to p
 | **Native 3D, engine & Quake previews** | Orbit glTF/GLB, FBX, OBJ, DAE, STL, and PLY with stats & wireframes. Inspect **Unity** `.meta`/YAML + 3D scenes & materials, **Godot** 3D `.tscn`/`.tres`/`.gdshader`/`SpriteFrames`, **Blender** `.blend`, **OpenUSD**, **Wwise/FMOD**, **GameMaker**, **Unreal 5.0–5.7** assets & `.umap` actor counts, **Quake** `.map`/`.wad`, sprites, HDR/EXR, video, and audio. |
 | **Material ball & technical hygiene** | Offline CC0 HDRI studio lighting, automatic sibling PBR set pairing with 1-click asset creation, RGB/Alpha channel isolation, `Tile 2x2` seam checks, diff heatmaps, naming rules, and texture/audio/mesh budget audits. |
 | **Versions, Review Packs & Team Ledger** | Track asset versions, catch exports older than `.blend`/`.psd`/`.kra` sources, run review queues with draw-overs & camera pins, export self-contained **HTML5 Review Packs** for offline feedback, sync **Team Production Ledgers** on `refs/heads/gamegrid-state`, and export Markdown/JSON **Build Ship Gate** reports. |
+| **Interactive graph, Demo & AI / CLI** | Explore upstream blast radius and downstream dependencies in the full-screen **`/graph`** view, try GameGrid in one click with **`Starforge Arena (Demo)`**, run headless CI checks via **`gamegrid-cli`**, or connect AI assistants through the opt-in read-only **`/agent/v1/*`** API and stdio **MCP server** (`gamegrid-mcp`). |
 | **Tasks & two-way GitHub sync** | Local boards, milestones, saved views, and custom fields — plus optional two-way sync with GitHub issues, comments, labels, and milestones ([GitHub setup](docs/integrations/github-sign-in.md)). Nothing leaves your PC until you confirm in GameGrid's own dialog. |
 | **Private & predictable by design** | Localhost-only server, OS-encrypted tokens, strict bounds on untrusted file readers, zero parsing of `.gd`/`.cs`/`.cpp`/`.gml` scripts, and bundled LGPL/MPL/MIT notices in **Settings > Credits**. |
 
@@ -85,6 +86,28 @@ npm run package:dir        # builds into release/<timestamp>/win-unpacked/GameGr
 
 </details>
 
+### Building on macOS and Linux
+
+Prebuilt GitHub Release binaries are for **Windows** only. On macOS and Linux, build GameGrid from source on that machine:
+
+```sh
+git clone https://github.com/<owner>/gamegrid.git
+cd gamegrid
+npm ci
+cp .env.example .env       # local-only settings; change PAYLOAD_SECRET
+
+# macOS (.dmg + .zip, defaults to host arch)
+npm run package:installer:mac
+
+# Linux (.AppImage + .tar.gz, x64)
+npm run package:installer:linux
+
+# Or build an unpacked directory only
+npm run package:dir
+```
+
+`npm run cli` runs `gamegrid-cli` (`dist-cli/gamegrid-cli.cjs`), and `npm run mcp` runs the read-only stdio MCP server (`dist-cli/gamegrid-mcp.cjs`). See [docs/agents/api.md](docs/agents/api.md) for `/agent/v1/*`, MCP tools, and CLI flags.
+
 ---
 
 ## Releases
@@ -112,7 +135,7 @@ Full details are in [CHANGELOG.md](CHANGELOG.md).
 
 </details>
 
-**Coming next:** Organization-owned GitHub Projects and additional issue trackers, a read-only connection for AI assistants, and macOS/Linux builds.
+**Coming next:** Organization-owned GitHub Projects and additional issue trackers, plus scoped opt-in agent writes.
 
 ---
 

@@ -1,6 +1,6 @@
 # GameGrid API surfaces
 
-Part 1 covers what **exists today** on `main` (checked against commit `4c6cdd3`, 2026-12-05), with each claim cited to its source file. Part 2 covers what is **planned** for agents. Nothing in Part 2 exists yet.
+Part 1 covers what **exists today** on `main` (including the v1.5.0 read-only agent API, MCP server, and `gamegrid-cli`), with each claim cited to its source file. Part 2 covers remaining **planned** agent capabilities (such as scoped writes).
 
 ## Part 1: exists today
 
@@ -81,9 +81,36 @@ The SSE feed is live only. For "since when" questions, use the `file-events` col
 ### 1.6 Review summary export (Markdown)
 `buildReviewSummary` (`src/model/export.ts`) builds a Markdown report of versions, their status, notes, history and publishes, for at most 2,000 versions. Every user-typed string is escaped so it cannot become Markdown or HTML structure (`escapeMarkdown`), and only root-relative paths appear. Today it is reachable only from the UI (the `exportSummary` server action in `src/components/app/reviewActions.tsx`). There is no HTTP route for it.
 
+### 1.7 Read-only Agent API (`/agent/v1/*`), MCP server, and `gamegrid-cli` (v1.5.0)
+
+- **Opt-in discovery & auth:** Local agent access is disabled by default (`<userData>/agent-access.json`, toggled in Settings). While enabled, Electron main writes `<userData>/agent-endpoint.json` (`{ version: 1, url, token, pid, startedAt }`, mode `0600` on POSIX) with a per-launch random bearer token and removes it on quit or when disabled (`src/storage/agentEndpoint.ts`).
+- **Security rules:** Requests must target loopback, use `GET`, omit foreign `Origin` headers (403), and send `Authorization: Bearer <token>` (missing/wrong token or disabled state returns 404). Non-`GET` returns 405. Responses exclude absolute OS paths, `folder-sources.mappings`, tokens, and code file contents; user- and repo-authored strings appear inside `untrusted` fields with bidi/control characters stripped.
+- **Endpoints (`src/app/(frontend)/agent/v1/**/route.ts`):**
+
+| Route | Query params | Purpose |
+|---|---|---|
+| `GET /agent/v1/status` | — | Server status, project/source counts, and active indexing jobs |
+| `GET /agent/v1/projects` | — | Projects with source counts (no OS paths or mappings) |
+| `GET /agent/v1/files/search` | `q`, `projectId`, `ext`, `assetType`, `limit` (max 100) | Search indexed non-code files |
+| `GET /agent/v1/files/:id` | — | One file's normalized specs, tags, and review status |
+| `GET /agent/v1/files/:id/graph` | `dir` (`both`/`uses`/`usedBy`), `depth` (`1`-`3`) | Upstream impact and downstream dependency graph |
+| `GET /agent/v1/assets` | `projectId`, `status`, `limit` | Tracked production assets |
+| `GET /agent/v1/versions` | `assetId`, `projectId`, `reviewStatus`, `limit` | Asset versions |
+| `GET /agent/v1/review-summary` | `projectId` | Approval counts and pending / needs-changes items |
+| `GET /agent/v1/readiness` | `projectId`, `levelFileId` | Level readiness, transitive approvals, missing refs, and budget warnings |
+| `GET /agent/v1/audits` | `projectId`, `auditId` | Latest audit run summaries and findings (capped at 100) |
+| `GET /agent/v1/notes` | `targetType`, `targetId`, `limit` | Non-deleted notes as plain text under `untrusted` |
+
+- **MCP server (read-only stdio):** Bundled as `dist-cli/gamegrid-mcp.cjs` (`npm run mcp` / `gamegrid-mcp` bin, `src/agent/mcpProtocol.ts`, `src/agent/mcpServer.ts`). Implements JSON-RPC 2.0 (`initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/read`) with zero extra network listeners.
+  - Tools: `gg_status`, `gg_list_projects`, `gg_search_files`, `gg_get_file`, `gg_dependency_graph`, `gg_list_assets`, `gg_list_versions`, `gg_review_summary`, `gg_level_readiness`, `gg_list_audits`, `gg_list_notes`.
+  - Resources: `gamegrid://docs/concepts`, `gamegrid://status`.
+- **CLI (`gamegrid-cli`):** Bundled as `dist-cli/gamegrid-cli.cjs` (`npm run cli` / `gamegrid-cli` bin, `src/cli/cliMain.ts`).
+  - Headless CI check (pure JS, no native modules, no code-file parsing): `gamegrid-cli check <folder> [--budgets <json>] [--max-file-mb <n>] [--format text|json|markdown] [--fail-on error|warn|none]`.
+  - Live read-only queries (reads `agent-endpoint.json` or `--url`/`--token`, loopback only): `status`, `readiness`, `audits`, `review`.
+
 ## Part 2: planned
 
-Everything below is **planned** and subject to the lead's contract. Tool and route names are proposals.
+Everything below is **remaining planned work** (scoped agent writes, export endpoints, thumbnails, and SSE bridges) and does not exist yet.
 
 ### 2.1 Discovery and authentication (planned)
 - Agents can't use `/api` (writes need a same-origin `Origin`, `src/proxy.ts`), and they must not fake one. They get their own channel, authenticated by a token that Electron main issues.

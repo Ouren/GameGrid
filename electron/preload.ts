@@ -31,6 +31,11 @@ contextBridge.exposeInMainWorld('gamegrid', {
   /** Persists the current UI style/theme words so the boot splash matches on the next launch. */
   rememberAppearance: (appearance: { style?: string; theme?: string; palette?: string }): Promise<void> =>
     ipcRenderer.invoke('gamegrid:remember-appearance', appearance),
+  /** Reads and updates the opt-in read-only local agent (MCP) access toggle. */
+  getAgentStatus: (): Promise<{ enabled: boolean; url: string | null; mcpScriptPath: string }> =>
+    ipcRenderer.invoke('gamegrid:agent-status'),
+  setAgentEnabled: (enabled: boolean): Promise<{ enabled: boolean; url: string | null; mcpScriptPath: string }> =>
+    ipcRenderer.invoke('gamegrid:agent-set-enabled', enabled),
   /** Asks to use another GitHub App. The main process shows the id, and the user confirms or not. */
   githubSetClientId: (clientId: string): Promise<ShellResult> => ipcRenderer.invoke('gamegrid:github-set-client-id', clientId),
   /**

@@ -7,13 +7,22 @@
   "private": true,
   "type": "module",
   "main": "dist-electron/main.cjs",
+  "bin": {
+    "gamegrid-cli": "./dist-cli/gamegrid-cli.cjs",
+    "gamegrid-mcp": "./dist-cli/gamegrid-mcp.cjs"
+  },
   "scripts": {
     "dev": "cross-env NODE_OPTIONS=--no-deprecation next dev",
     "build:next": "cross-env NODE_OPTIONS=\"--no-deprecation --max-old-space-size=8000\" next build",
     "build:electron": "node scripts/build-electron.mjs",
-    "build": "npm run build:next && node scripts/prepare-standalone.mjs && npm run build:electron && node scripts/third-party-notices.mjs",
+    "build:cli": "node scripts/build-cli.mjs",
+    "cli": "node dist-cli/gamegrid-cli.cjs",
+    "mcp": "node dist-cli/gamegrid-mcp.cjs",
+    "build": "npm run build:next && node scripts/prepare-standalone.mjs && npm run build:electron && npm run build:cli && node scripts/third-party-notices.mjs",
     "package:dir": "npm run build && node scripts/package-dir.mjs",
     "package:installer": "npm run build && node scripts/installer.mjs build",
+    "package:installer:mac": "npm run build && node scripts/installer.mjs build --platform mac",
+    "package:installer:linux": "npm run build && node scripts/installer.mjs build --platform linux",
     "installer:smoke-steps": "npm run build && node scripts/installer.mjs build --smoke-test && node scripts/installer.mjs smoke",
     "smoke:installer": "node scripts/gate-lock.mjs run -- npm run installer:smoke-steps",
     "smoke:packaged": "node scripts/smoke-packaged.mjs",
@@ -110,11 +119,54 @@
       "package.json",
       "LICENSE",
       "assets/brand/icon.ico",
+      "assets/brand/icon.png",
       "!**/node_modules/**"
     ],
     "win": {
       "icon": "assets/brand/icon.ico",
       "artifactName": "GameGrid-${version}-win.${ext}"
+    },
+    "mac": {
+      "icon": "assets/brand/icon.png",
+      "category": "public.app-category.developer-tools",
+      "artifactName": "GameGrid-${version}-mac-${arch}.${ext}",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ]
+    },
+    "linux": {
+      "icon": "assets/brand/icon.png",
+      "category": "Development",
+      "artifactName": "GameGrid-${version}-linux-${arch}.${ext}",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
     },
     "nsis": {
       "oneClick": false,

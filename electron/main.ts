@@ -22,6 +22,7 @@ import { isServerListeningMessage, SERVER_STOP_MS } from '../src/desktop/lifecyc
 import { singleWriterEnabled } from '../src/lib/writerMode'
 import type * as GithubBridgeModule from './githubBridge'
 import { classifyExternalUrl } from './externalUrl'
+import { readAgentAccess, removeAgentEndpoint, writeAgentAccess, writeAgentEndpoint } from '../src/storage/agentEndpoint'
 import { createRotatingLog, rotateIfLarge } from '../src/storage/logRotate'
 import { buildLaunchArgs, detectInstalledTools, readTools, writeTools } from './toolsStore'
 import { isOpenable, isScriptCapable } from './openable'
@@ -61,6 +62,42 @@ let serverBase = ''
 
 /** Per-launch secret: only this process can ask the server for a file's OS path (/files/:id/os-path). */
 const MAIN_TOKEN = crypto.randomBytes(32).toString('hex')
+/** Per-launch secret for the opt-in read-only local agent API (/agent/v1/*). */
+const AGENT_TOKEN = crypto.randomBytes(32).toString('hex')
+
+function mcpScriptPath(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'cli', 'gamegrid-mcp.cjs')
+    : path.join(app.getAppPath(), 'dist-cli', 'gamegrid-mcp.cjs')
+}
+
+function agentStatusPayload(base: string): { enabled: boolean; url: string | null; mcpScriptPath: string } {
+  const { enabled } = readAgentAccess(app.getPath('userData'))
+  return {
+    enabled,
+    url: enabled && base ? base : null,
+    mcpScriptPath: mcpScriptPath(),
+  }
+}
+
+function syncAgentEndpointFile(base: string): void {
+  const userData = app.getPath('userData')
+  const { enabled } = readAgentAccess(userData)
+  if (enabled && base) {
+    writeAgentEndpoint(
+      {
+        version: 1,
+        url: base,
+        token: AGENT_TOKEN,
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+      },
+      userData,
+    )
+  } else {
+    removeAgentEndpoint(userData)
+  }
+}
 
 
 
@@ -230,6 +267,7 @@ async function startServer(): Promise<string> {
       // The indexer never watches the app's own data (DB, cache, logs), even inside a watched folder.
       GG_USER_DATA_DIR: userData,
       GG_MAIN_TOKEN: MAIN_TOKEN,
+      GG_AGENT_TOKEN: AGENT_TOKEN,
       // Start indexing and analysis jobs in the server (src/runtime). Tests leave it unset.
       GG_AUTOSTART: '1',
       GG_WARMUP_HOME: smokeOut ? '0' : '1',
@@ -1118,6 +1156,18 @@ if (!app.requestSingleInstanceLock()) {
     saveSplashAppearance(raw)
   })
 
+  ipcMain.handle('gamegrid:agent-status', (event) => {
+    if (!isAppMainFrame(event)) return { enabled: false, url: null, mcpScriptPath: '' }
+    return agentStatusPayload(serverBase)
+  })
+
+  ipcMain.handle('gamegrid:agent-set-enabled', (event, enabled: unknown) => {
+    if (!isAppMainFrame(event)) return { enabled: false, url: null, mcpScriptPath: '' }
+    writeAgentAccess(enabled === true, app.getPath('userData'))
+    syncAgentEndpointFile(serverBase)
+    return agentStatusPayload(serverBase)
+  })
+
   // The Send / Create click arms the next GitHub write before its own save and the server's reads, which can outlast
   // the 2 s a click counts for. Only the app's own page, in its main frame, and only for real input (src/desktop/githubWrites.ts arm()).
   ipcMain.handle('gamegrid:arm-github-send', (event) => {
@@ -1167,8 +1217,10 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', () => {
     quitRequested = true
     quitFlag = true
+    removeAgentEndpoint(app.getPath('userData'))
   })
   app.on('will-quit', (event) => {
+    removeAgentEndpoint(app.getPath('userData'))
     if (readyToQuit) return
     event.preventDefault()
     if (quitting) return
@@ -1213,6 +1265,7 @@ if (!app.requestSingleInstanceLock()) {
       const prepared = prepareWindow(base)
       setSplashStatus(splashWindow, 'Starting local server\u2026')
       await healthOrExit(waitForServerListening(base), serverExited)
+      syncAgentEndpointFile(base)
       if (splashClosedByUser) {
         if (!prepared.win.isDestroyed()) prepared.win.destroy()
         return

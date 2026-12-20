@@ -323,6 +323,28 @@ export function SetupWizard(props: SetupWizardProps) {
     router.refresh()
   }
 
+  const markSetupDoneForDemo = async (): Promise<boolean> => {
+    setFinishError(null)
+    if (!isProjectFlow) {
+      try {
+        const res = await fetch('/runtime/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ skipped: false }),
+        })
+        if (!res.ok) return false
+      } catch {
+        return false
+      }
+    }
+    return true
+  }
+
+  const finishAfterDemo = async () => {
+    await flushPendingPrefs()
+    announceProfileChange()
+  }
+
   const handleNext = async () => {
     if (step === 0) {
       setStep(1)
@@ -402,7 +424,15 @@ export function SetupWizard(props: SetupWizardProps) {
       onNext={() => void handleNext()}
       onSkip={() => void completeAndExit(true)}
     >
-      {step === 0 ? <WelcomeStep rerun={props.rerun} /> : null}
+      {step === 0 ? (
+        <WelcomeStep
+          rerun={props.rerun}
+          busy={busy}
+          onBeforeLoadDemo={markSetupDoneForDemo}
+          onDemoLoaded={finishAfterDemo}
+          onDemoBusyChange={setBusy}
+        />
+      ) : null}
       {step === 1 ? (
         <ProfileStep
           showModeChoice={profileActionableRerun}

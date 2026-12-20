@@ -21,6 +21,16 @@ export function checkRequestGuard(
     return { status: 403, error: 'host not allowed' }
   }
 
+  if (originHeader && pathname.startsWith('/agent/')) {
+    let ok = false
+    try {
+      ok = new URL(originHeader).host === hostHeader
+    } catch {
+      ok = false
+    }
+    if (!ok) return { status: 403, error: 'cross-origin request refused' }
+  }
+
   if (!SAFE_METHODS.has(method.toUpperCase()) && pathname.startsWith('/api')) {
     let ok = false
     if (originHeader) {

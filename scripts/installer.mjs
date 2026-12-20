@@ -1,6 +1,7 @@
-// The Windows installer (NSIS, per user, no admin), Windows portable zip, and installer smoke test. See docs/installer.md.
-//   node scripts/installer.mjs build [--smoke-test]   after "npm run build"
-//   node scripts/installer.mjs smoke                  after "build --smoke-test"
+// The installer/package builder (Windows NSIS + portable zip, and self-build targets for macOS/Linux) and Windows smoke test.
+// See docs/installer.md and README.md.
+//   node scripts/installer.mjs build [--smoke-test] [--platform win|mac|linux] [--arch x64|arm64]   after "npm run build"
+//   node scripts/installer.mjs smoke                                                                after "build --smoke-test"
 //
 // The smoke test installs a TEST-ONLY variant: its own app id, product name and data folder, so its install
 // folder, uninstall entry, Start menu shortcut and data can never be those of a real GameGrid.
@@ -29,7 +30,53 @@ const packageJson = () => JSON.parse(fs.readFileSync('package.json', 'utf8'))
 
 // ---- build -------------------------------------------------------------------------------------------------
 
-export const releaseArtifacts = (version) => [`GameGrid-Setup-${version}.exe`, `GameGrid-${version}-win.zip`]
+const PLATFORMS = new Set(['win', 'mac', 'linux'])
+const ARCHES = new Set(['x64', 'arm64'])
+
+export function defaultArchFor(platform) {
+  if (platform === 'mac') return process.arch === 'arm64' ? 'arm64' : 'x64'
+  return 'x64'
+}
+
+export function releaseArtifacts(version, platform = 'win', arch = 'x64') {
+  if (!PLATFORMS.has(platform)) throw new Error(`unsupported platform "${platform}": expected win, mac or linux`)
+  if (!ARCHES.has(arch)) throw new Error(`unsupported arch "${arch}": expected x64 or arm64`)
+  if (platform === 'win') return [`GameGrid-Setup-${version}.exe`, `GameGrid-${version}-win.zip`]
+  if (platform === 'mac') return [`GameGrid-${version}-mac-${arch}.dmg`, `GameGrid-${version}-mac-${arch}.zip`]
+  return [`GameGrid-${version}-linux-${arch}.AppImage`, `GameGrid-${version}-linux-${arch}.tar.gz`]
+}
+
+export function parseBuildArgs(flags) {
+  let smokeTest = false
+  let platform = 'win'
+  let arch = null
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i]
+    if (flag === '--smoke-test') {
+      smokeTest = true
+    } else if (flag === '--platform') {
+      const value = flags[++i]
+      if (!value || !PLATFORMS.has(value)) return null
+      platform = value
+    } else if (flag.startsWith('--platform=')) {
+      const value = flag.slice('--platform='.length)
+      if (!PLATFORMS.has(value)) return null
+      platform = value
+    } else if (flag === '--arch') {
+      const value = flags[++i]
+      if (!value || !ARCHES.has(value)) return null
+      arch = value
+    } else if (flag.startsWith('--arch=')) {
+      const value = flag.slice('--arch='.length)
+      if (!ARCHES.has(value)) return null
+      arch = value
+    } else {
+      return null
+    }
+  }
+  if (smokeTest && platform !== 'win') return null
+  return { smokeTest, platform, arch: arch ?? defaultArchFor(platform) }
+}
 
 /** Keeps only the expected release artifacts in the release output folder, removing blockmaps, metadata and unpacked intermediates. */
 export function pruneInstallerOutput(outputDir, expectedNames) {
@@ -46,23 +93,29 @@ export function pruneInstallerOutput(outputDir, expectedNames) {
   }
 }
 
-async function buildInstaller(smokeTest) {
+async function buildInstaller(smokeTest, platform = 'win', arch = defaultArchFor(platform)) {
   const { build, Platform, Arch } = await import('electron-builder')
   const output = smokeTest ? OUTPUT.test : OUTPUT.real
   fs.rmSync(output, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
   process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false' // unsigned: there is no certificate
   const pkg = packageJson()
   const own = smokeTest ? testOverrides(pkg.build.appId) : {}
+  const targetArch = arch === 'arm64' ? Arch.arm64 : Arch.x64
+  const targets =
+    platform === 'mac' ? Platform.MAC.createTarget(['dmg', 'zip'], targetArch)
+    : platform === 'linux' ? Platform.LINUX.createTarget(['AppImage', 'tar.gz'], targetArch)
+    : Platform.WINDOWS.createTarget(smokeTest ? ['nsis'] : ['nsis', 'zip'], targetArch)
   // Given here, the config is merged over the "build" section of package.json.
   const files = await build({
-    targets: Platform.WINDOWS.createTarget(smokeTest ? ['nsis'] : ['nsis', 'zip'], Arch.x64),
+    targets,
     publish: 'never',
     config: { ...own, directories: { output } },
   })
   if (!smokeTest) {
-    pruneInstallerOutput(output, releaseArtifacts(pkg.version))
+    pruneInstallerOutput(output, releaseArtifacts(pkg.version, platform, arch))
   }
-  console.log(`installer: ${files.filter((f) => f.endsWith('.exe') || f.endsWith('.zip')).join(', ')}`)
+  const artifactExt = /\.(exe|zip|dmg|AppImage|tar\.gz)$/
+  console.log(`installer: ${files.filter((f) => artifactExt.test(f)).join(', ')}`)
 }
 
 // ---- smoke test --------------------------------------------------------------------------------------------
@@ -310,12 +363,13 @@ async function smoke() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [command, ...flags] = process.argv.slice(2)
+  const buildArgs = command === 'build' ? parseBuildArgs(flags) : null
   const run =
-    command === 'build' && flags.every((f) => f === '--smoke-test') ? () => buildInstaller(flags.length > 0)
+    buildArgs ? () => buildInstaller(buildArgs.smokeTest, buildArgs.platform, buildArgs.arch)
     : command === 'smoke' && !flags.length ? smoke
     : null
   if (!run) {
-    console.error('usage: node scripts/installer.mjs build [--smoke-test] | smoke')
+    console.error('usage: node scripts/installer.mjs build [--smoke-test] [--platform win|mac|linux] [--arch x64|arm64] | smoke')
     process.exit(2)
   }
   run().catch((e) => {

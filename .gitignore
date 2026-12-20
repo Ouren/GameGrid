@@ -20,6 +20,7 @@ release/
 # The graphify tool's cache.
 graphify-out/
 dist-electron/
+dist-cli/
 next-env.d.ts
 *.tsbuildinfo
 test-results/

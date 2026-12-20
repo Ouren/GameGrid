@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useRef, useState, useTransition } from '
 
 import { usePrefs } from '@/prefs/PrefsProvider'
 
+import { LoadDemoButton } from './LoadDemoButton'
 import { createProject, deleteProject, projectOverview, renameProject, selectProject } from './projectActions'
 import { announceProjectsChange, contentsText, deleteImpactSummary, isEmptyProject, onProjectsChange, projectNameProblem, syncProjectSelection } from './projectView'
 import type { ProjectCounts } from './projectView'
@@ -330,6 +331,7 @@ export function LocalProjects() {
           <Button component={Link} href="/setup?mode=new-project" size="compact-md" variant="subtle" data-testid="project-new-wizard">
             New project wizard…
           </Button>
+          <LoadDemoButton size="compact-md" variant="subtle" testId="project-load-demo" onLoaded={load} />
         </Group>
       </form>
       <Group gap="xs" align="center" wrap="wrap">

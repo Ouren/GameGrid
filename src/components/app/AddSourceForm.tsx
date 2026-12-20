@@ -33,6 +33,9 @@ declare global {
       githubSetClientId?(clientId: string): Promise<{ ok: boolean; reason?: string }>
       /** First thing in the Send / Create click, before any save: arms main's next GitHub write for 30 s. */
       armGithubSend?(): Promise<{ ok: true } | { ok: false; reason: 'no-input' | 'cooling-down' | 'busy'; retryAt?: string }>
+      /** Opt-in read-only local agent (MCP) access toggle. Never exposes the token to the renderer. */
+      getAgentStatus?(): Promise<{ enabled: boolean; url: string | null; mcpScriptPath: string }>
+      setAgentEnabled?(enabled: boolean): Promise<{ enabled: boolean; url: string | null; mcpScriptPath: string }>
     }
   }
 }

@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react'
 
+import { AgentAccessSettings } from './AgentAccessSettings'
 import { AppVersion } from './AppVersion'
 import { BudgetSettings } from './BudgetSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
@@ -110,6 +111,7 @@ const GROUPS = [
     items: [
       ['h-gh', 'GitHub'],
       ['h-ledger', 'Team ledger'],
+      ['h-agents', 'Local agents (MCP)'],
     ],
   },
   {
@@ -154,6 +156,7 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   'h-hl': 'rules badge icon color colour filter files list profile',
   'h-gh': 'sign in account client id repositories commits issues sync labels polling',
   'h-ledger': 'git team ledger gamegrid-state branch sync export import json conflicts waivers reviews',
+  'h-agents': 'mcp ai agent local read-only cli token endpoint model context protocol claude cursor',
   'h-diag': 'logs debug logging folder copy server',
   'h-io': 'json backup restore reset everything preferences',
   'h-setup': 'rerun onboarding guided wizard folders',
@@ -838,6 +841,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       </section>
       ) : null}
       {showSection('h-ledger') ? <TeamLedgerPanel project={project ?? null} /> : null}
+      {showSection('h-agents') ? <AgentAccessSettings /> : null}
       </SettingsGroup>
       ) : null}
 

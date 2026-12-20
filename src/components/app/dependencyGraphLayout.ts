@@ -30,6 +30,157 @@ export interface DependencyGraphLayout {
   columns: { depth: number; x: number; label: string }[]
 }
 
+export type GraphStatusFilter = 'all' | 'missing' | 'ambiguous'
+
+export interface ImpactChainResult {
+  upstreamNodes: Set<string>
+  downstreamNodes: Set<string>
+  upstreamEdges: Set<string>
+  downstreamEdges: Set<string>
+}
+
+export interface DependencyGraphFilter {
+  query?: string
+  status?: GraphStatusFilter
+  edgeKind?: string
+}
+
+export interface FilteredDependencyGraph {
+  matchingNodeIds: Set<string>
+  visibleEdgeKeys: Set<string>
+  matchCount: number
+}
+
+/** Deterministic unique key for an edge inside a graph snapshot. */
+export function dependencyEdgeKey(edge: DependencyGraphEdge): string {
+  return `${edge.id}:${edge.from}:${edge.to}:${edge.kind}`
+}
+
+/**
+ * Computes the cycle-safe transitive upstream blast radius (consumers reaching `focusId`)
+ * and downstream dependency chain (nodes reachable from `focusId`).
+ */
+export function computeImpactChain(graph: DependencyGraphResult, focusId: string): ImpactChainResult {
+  const incomingByTo = new Map<string, DependencyGraphEdge[]>()
+  const outgoingByFrom = new Map<string, DependencyGraphEdge[]>()
+
+  for (const edge of graph.edges) {
+    const inList = incomingByTo.get(edge.to)
+    if (inList) inList.push(edge)
+    else incomingByTo.set(edge.to, [edge])
+
+    const outList = outgoingByFrom.get(edge.from)
+    if (outList) outList.push(edge)
+    else outgoingByFrom.set(edge.from, [edge])
+  }
+
+  const upstreamNodes = new Set<string>()
+  const upstreamEdges = new Set<string>()
+  const upVisited = new Set<string>([focusId])
+  const upQueue: string[] = [focusId]
+
+  while (upQueue.length > 0) {
+    const curr = upQueue.shift()!
+    const incoming = incomingByTo.get(curr)
+    if (!incoming) continue
+    for (const edge of incoming) {
+      if (edge.from !== focusId) {
+        upstreamEdges.add(dependencyEdgeKey(edge))
+      }
+      if (!upVisited.has(edge.from)) {
+        upVisited.add(edge.from)
+        upstreamNodes.add(edge.from)
+        upQueue.push(edge.from)
+      }
+    }
+  }
+
+  const downstreamNodes = new Set<string>()
+  const downstreamEdges = new Set<string>()
+  const downVisited = new Set<string>([focusId])
+  const downQueue: string[] = [focusId]
+
+  while (downQueue.length > 0) {
+    const curr = downQueue.shift()!
+    const outgoing = outgoingByFrom.get(curr)
+    if (!outgoing) continue
+    for (const edge of outgoing) {
+      if (edge.to !== focusId) {
+        downstreamEdges.add(dependencyEdgeKey(edge))
+      }
+      if (!downVisited.has(edge.to)) {
+        downVisited.add(edge.to)
+        downstreamNodes.add(edge.to)
+        downQueue.push(edge.to)
+      }
+    }
+  }
+
+  return { upstreamNodes, downstreamNodes, upstreamEdges, downstreamEdges }
+}
+
+/** Filters graph nodes and edges by search query, status, and optional edge kind. */
+export function filterDependencyGraph(
+  graph: DependencyGraphResult,
+  filter: DependencyGraphFilter,
+): FilteredDependencyGraph {
+  const query = (filter.query ?? '').trim().toLowerCase()
+  const status: GraphStatusFilter = filter.status ?? 'all'
+  const edgeKind = (filter.edgeKind ?? '').trim()
+  const kindFiltered = edgeKind.length > 0 && edgeKind !== 'all'
+  const hasNodeFilter = query.length > 0 || status !== 'all'
+
+  const nodeMatches = new Set<string>()
+  for (const node of graph.nodes) {
+    if (status === 'missing' && !node.missing) continue
+    if (status === 'ambiguous' && !node.ambiguous) continue
+    if (query.length > 0) {
+      const hay = `${node.name}\n${node.relPath}\n${node.assetType}`.toLowerCase()
+      if (!hay.includes(query)) continue
+    }
+    nodeMatches.add(node.id)
+  }
+
+  if (!kindFiltered) {
+    const visibleEdgeKeys = new Set<string>()
+    for (const edge of graph.edges) {
+      if (!hasNodeFilter || nodeMatches.has(edge.from) || nodeMatches.has(edge.to)) {
+        visibleEdgeKeys.add(dependencyEdgeKey(edge))
+      }
+    }
+    return {
+      matchingNodeIds: nodeMatches,
+      visibleEdgeKeys,
+      matchCount: nodeMatches.size,
+    }
+  }
+
+  const visibleEdgeKeys = new Set<string>()
+  const edgeNodeIds = new Set<string>()
+  for (const edge of graph.edges) {
+    if (edge.kind !== edgeKind) continue
+    if (hasNodeFilter && !nodeMatches.has(edge.from) && !nodeMatches.has(edge.to)) continue
+    visibleEdgeKeys.add(dependencyEdgeKey(edge))
+    edgeNodeIds.add(edge.from)
+    edgeNodeIds.add(edge.to)
+  }
+
+  const matchingNodeIds = new Set<string>()
+  if (hasNodeFilter) {
+    for (const id of nodeMatches) {
+      if (edgeNodeIds.has(id)) matchingNodeIds.add(id)
+    }
+  } else {
+    for (const id of edgeNodeIds) matchingNodeIds.add(id)
+  }
+
+  return {
+    matchingNodeIds,
+    visibleEdgeKeys,
+    matchCount: matchingNodeIds.size,
+  }
+}
+
 const NODE_WIDTH = 216
 const NODE_HEIGHT = 56
 const COL_GAP = 72

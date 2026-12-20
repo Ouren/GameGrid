@@ -34,8 +34,8 @@ function addPackage(dir: string, pkg: Record<string, unknown>, files: Record<str
   write(`${dir}/package.json`, JSON.stringify(pkg))
   for (const [name, text] of Object.entries(files)) write(`${dir}/${name}`, text)
 }
-function bundles(electron: string[] = [], workers: string[] = []) {
-  for (const [name, inputs] of [['electron', electron], ['workers', workers]] as const) {
+function bundles(electron: string[] = [], workers: string[] = [], cli: string[] = []) {
+  for (const [name, inputs] of [['electron', electron], ['workers', workers], ['cli', cli]] as const) {
     write(path.relative(root, path.join(bundlesDir(root), `${name}.json`)), JSON.stringify({ inputs: Object.fromEntries(inputs.map((i) => [i, {}])) }))
   }
 }
@@ -361,6 +361,8 @@ describe('the gate on the notices', () => {
   it('stops packaging before anything is copied, so no installer can be made without the file', async () => {
     addPackage('node_modules/next', { name: 'next', version: '1.0.0', license: 'MIT' }, { LICENSE: MIT })
     addPackage('.next/standalone/node_modules/next', { name: 'next', version: '1.0.0', license: 'MIT' })
+    write('dist-cli/gamegrid-cli.cjs', '')
+    write('dist-cli/gamegrid-mcp.cjs', '')
     const appOutDir = path.join(root, 'out')
     const context = { packager: { projectDir: root }, electronPlatformName: 'win32', appOutDir }
     await expect(afterPack(context)).rejects.toThrow('THIRD_PARTY_NOTICES.txt is missing')
@@ -369,11 +371,13 @@ describe('the gate on the notices', () => {
     generate(root)
     await afterPack(context)
     expect(fs.existsSync(path.join(appOutDir, 'resources', 'server', 'THIRD_PARTY_NOTICES.txt'))).toBe(true)
+    expect(fs.existsSync(path.join(appOutDir, 'resources', 'cli', 'gamegrid-cli.cjs'))).toBe(true)
+    expect(fs.existsSync(path.join(appOutDir, 'resources', 'cli', 'gamegrid-mcp.cjs'))).toBe(true)
   })
 
   it('is part of every build that packaging and the release job run', () => {
     const { scripts, build } = JSON.parse(fs.readFileSync('package.json', 'utf8'))
-    expect(scripts.build).toMatch(/build:electron && node scripts\/third-party-notices\.mjs$/)
+    expect(scripts.build).toMatch(/build:electron && npm run build:cli && node scripts\/third-party-notices\.mjs$/)
     expect(scripts['package:installer']).toMatch(/^npm run build && /)
     expect(scripts['package:dir']).toMatch(/^npm run build && /)
     expect(build.afterPack).toBe('scripts/after-pack.mjs')

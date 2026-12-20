@@ -72,9 +72,9 @@ export function packageDirOf(file) {
   return parts.slice(0, at + (parts[at + 1]?.startsWith('@') ? 3 : 2)).join('/')
 }
 
-/** The packages esbuild put into dist-electron and the worker bundles. */
+/** The packages esbuild put into dist-electron, the worker bundles, and dist-cli. */
 function* bundledDirs(root) {
-  for (const name of ['electron.json', 'workers.json']) {
+  for (const name of ['electron.json', 'workers.json', 'cli.json']) {
     const file = path.join(bundlesDir(root), name)
     if (!fs.existsSync(file)) throw new Error(`bundle list ${name} is missing: run "npm run build"`)
     for (const input of Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')).inputs)) {
@@ -359,6 +359,36 @@ function libvipsText(sharp, sources) {
     for (const d of sharp.dirs) if (fs.existsSync(path.join(d, name))) return readText(path.join(d, name))
     throw new Error(`${sharp.id}: ${name} is missing, so its libvips notice cannot be written`)
   }
+  if (sharp.name !== '@img/sharp-win32-x64') {
+    return [
+      '#### libvips and the libraries built into it (self-build) ####',
+      '',
+      `GameGrid ships the prebuilt libvips of ${sharp.id} as separate shared libraries (the libvips files`,
+      'under resources/server/node_modules/@img). You may replace them with your own build of the same',
+      'interface. libvips and several libraries inside it are used under the GNU Lesser General Public',
+      'License version 3, which adds permissions to the GNU General Public License version 3; cairo is used',
+      'under the Mozilla Public License 1.1. All three texts follow.',
+      '',
+      `Non-Windows self-build notice: pinned upstream URLs and SHA-256 checksums in ${SOURCES_FILE}`,
+      'are verified for the official Windows release binary (@img/sharp-win32-x64). For this platform',
+      `binary (${sharp.id}), refer to the matching sharp-libvips release for the versions listed below.`,
+      '',
+      "--- The binary package's own list of libraries and their terms ---",
+      read('README.md'),
+      '',
+      '--- Library versions ---',
+      read('versions.json'),
+      '',
+      '--- GNU Lesser General Public License, version 3 ---',
+      standardText('LGPL-3.0'),
+      '',
+      '--- GNU General Public License, version 3 ---',
+      standardText('GPL-3.0'),
+      '',
+      '--- Mozilla Public License, version 1.1 ---',
+      standardText('MPL-1.1'),
+    ].join('\n')
+  }
   if (sources.package !== sharp.id) {
     throw new Error(`${SOURCES_FILE} is for ${sources.package}, but ${sharp.id} ships: update it`)
   }
@@ -410,7 +440,7 @@ export function render(entries, root) {
     `Packages: ${entries.length}`,
   ]
   for (const sharp of entries.filter((e) => SHARP_BINARY.test(e.name))) {
-    const sources = JSON.parse(fs.readFileSync(path.join(root, SOURCES_FILE), 'utf8'))
+    const sources = sharp.name === '@img/sharp-win32-x64' ? JSON.parse(fs.readFileSync(path.join(root, SOURCES_FILE), 'utf8')) : null
     out.push('', '', libvipsText(sharp, sources))
   }
   if (fs.existsSync(path.join(root, SOURCES_FILE))) {
