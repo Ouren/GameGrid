@@ -2,6 +2,13 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
+## 1.4.3 (2026-12-20)
+
+- **Structured text preview & syntax settings:** Added an in-app viewer for JSON, YAML, XML, TOML, INI/CFG, CSV/TSV, Markdown, and engine config files with configurable syntax highlighting themes, font size, line numbers, and word wrap, plus an expanded safe OS Open allowlist (keeping `.xml`/`.xsd`/`.xsl`/`.xslt` preview-only and gating `.uproject`/`.uplugin`/`.godot` as script-capable).
+- **Online & GitHub sync UX + consolidated onboarding:** Integrated GitHub issue connection directly into the New Project Wizard, added opt-in automatic open-issue import and a live sync status bar (`TasksSyncBar`) with dismissal tracking on unlink/delete, collapsed `serviceRegistry` into `src/model/projectOnboarding.ts` (single-write project and staged folder creation with clean Cancel rollback), and unified sidebar/Settings project selection sync.
+- **Expanded Godot v10 scene & 2D/UI/TileMap support:** Added `.escn` support, an interactive 2D/UI/TileMap canvas viewer (`GodotScene2dViewer`) with Godot 4.3+ `TileMapLayer` base64 decoding and frustum culling, expanded 3D scene nodes (`Sprite3D`, `AnimatedSprite3D`, `Label3D`, `TextMesh`, `TubeTrailMesh`/`RibbonTrailMesh`, `Decal`, `MultiMeshInstance3D` GPU instancing via `THREE.InstancedMesh`, `GridMap`, `CollisionShape3D` toggle, CSG subtraction, Godot 3 aliases), and FuncGodot `.tscn` delegation.
+- **Architecture, posters, review packs & stability hardening:** Unified engine-neutral Poster Policy unlocking Unity `.mat`/`.unity`/`.prefab` 3D posters (`POSTER_RENDERER_VERSION = 3`) with content-hashed engine thumbnail ETags, deepened Team Ledger and Godot Reference Resolver, enforced queue-scoped atomic Review Pack imports (`ellipse` tool parity, dynamic queue scoping, merged Markdown summary notes), and resolved 19 verified parser, 3D bounds/disposal, React StrictMode WebGL, 2D canvas, and review-pack bugs.
+
 ## 1.4.2 (2026-12-16)
 
 - **UT99 Tournament Gold (Olive) & Ice (Blue) color sets, themed sliders & contrast fixes:** Refined the `Tournament` theme to use smooth multi-stop Unreal Tournament '99 UWindow metallic gradients and added a **Tournament color set** selector (**Gold (Olive)** and **Ice (Blue)**) across Settings, Setup Wizard, Command Palette (`Ctrl+K`), status bar, boot splash (`userData/splash-appearance.json`), and GitHub confirmation dialogs (with beveled scrollbars); applied Classic and UT99 Tournament recessed-track/beveled-thumb styling to all Mantine and native range sliders; fixed 1440x900 sidebar footer spacing; and fixed WCAG 2.2 AA contrast for Tournament Light active file rows and light-variant badges.

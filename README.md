@@ -93,6 +93,7 @@ Full details are in [CHANGELOG.md](CHANGELOG.md).
 
 | Release | Date | Highlights |
 |---|---|---|
+| **v1.4.3** | 2026-12-20 | Structured **XML/JSON/YAML/config** text preview + syntax settings; **New Project Wizard** GitHub sync, auto-import & `TasksSyncBar` with consolidated onboarding/Cancel rollback; expanded **Godot v10** (`.escn`, 2D/UI/TileMap viewer, GPU-instanced `MultiMesh`/`GridMap`, `Sprite3D`/`Label3D`/`Decal`/colliders/Godot 3 aliases); **Unity 3D posters** + queue-scoped atomic Review Packs + 19 stability fixes. |
 | **v1.4.2** | 2026-12-16 | UT99 **Tournament** metallic gradients (**Gold (Olive)** & **Ice (Blue)**, Light & Dark), persistent boot splash theming, beveled scrollbars & themed Classic/Tournament sliders, Tournament Light contrast fixes; native **Blender**, **OpenUSD**, and **Wwise/FMOD** analyzers; interactive Three.js **Unity** `.mat` Material Ball & `.unity`/`.prefab` 3D scene previews; **Portable HTML5 Review Packs** + **Git-native Team Production Ledger**; and 12 stability fixes. |
 | **v1.4.1** | 2026-12-15 | Initial `Tournament` Classic variant, Classic theme parity in Asset Viewer, task-sync warning badge, Godot 3D/WebGL & `ShaderMaterial` texture fixes, `.svg` PNG previews, and faster Overview SSR + V8 cache startup. |
 | **v1.4.0** | 2026-12-14 | First-class Unity `.meta`/YAML support, Classic 2000s workstation default theme & boot splash, bundled CC0 HDRI studio lighting + 3D Material Ball PBR pairing, My Tools DCC launcher, Build Ship Gate & Spec Progression tables, hygiene audits, and bulk File Browser actions. |
