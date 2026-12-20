@@ -1,11 +1,13 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import React, { useCallback, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 
+import { connectState } from '@/components/app/githubView'
 import { createProfile, flushPendingPrefs, markPicked, renameProfile, switchProfile, announceProfileChange } from '@/components/app/profileApi'
 import { createProject, updateProjectDetails } from '@/components/app/projectActions'
 import { announceProjectsChange, projectNameProblem } from '@/components/app/projectView'
+import { useGithubStatus } from '@/components/app/useGithubStatus'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import type { Prefs } from '@/prefs/schema'
 import { savePrefs } from '@/prefs/storage'
@@ -22,6 +24,7 @@ import { WelcomeStep } from './WelcomeStep'
 
 export interface SetupWizardProps {
   rerun: boolean
+  mode?: 'new-project' | 'project-setup'
   os: string
   appVersion: string
   initialProfile: { id: string; name: string }
@@ -32,9 +35,12 @@ export interface SetupWizardProps {
 }
 
 export function SetupWizard(props: SetupWizardProps) {
+  const isNewProject = props.mode === 'new-project'
+  const isProjectFlow = props.mode === 'new-project' || props.mode === 'project-setup'
   const router = useRouter()
   const { prefs, set, syncCurrentProject } = usePrefs()
-  const [step, setStep] = useState<WizardStepIndex>(0)
+  const { status: githubStatus } = useGithubStatus()
+  const [step, setStep] = useState<WizardStepIndex>(isProjectFlow ? 2 : 0)
   const [busy, setBusy] = useState(false)
 
   // Step 2 — Profile state
@@ -46,19 +52,29 @@ export function SetupWizard(props: SetupWizardProps) {
   const [profileActionableRerun, setProfileActionableRerun] = useState(!freshDefaultProfile)
 
   // Step 3 — Project + optional folders state
-  const freshDefaultProject = !props.rerun && props.existingProjectNames.length === 1 && props.initialProject.name === 'My project'
+  const freshDefaultProject = !props.rerun && !isNewProject && props.existingProjectNames.length === 1 && props.initialProject.name === 'My project'
   const [activeProject, setActiveProject] = useState({ id: props.initialProject.id, name: props.initialProject.name })
   const [projectNames, setProjectNames] = useState<string[]>(props.existingProjectNames)
-  const [projectMode, setProjectMode] = useState<'update' | 'create'>('update')
-  const [projectDraft, setProjectDraft] = useState(freshDefaultProject ? '' : props.initialProject.name)
-  const [projectDesc, setProjectDesc] = useState(props.initialProject.description)
-  const [folders, setFolders] = useState<WizardFolderRow[]>(props.initialFolders)
+  const [projectMode, setProjectMode] = useState<'update' | 'create'>(isNewProject ? 'create' : 'update')
+  const [projectDraft, setProjectDraft] = useState(isNewProject || freshDefaultProject ? '' : props.initialProject.name)
+  const [projectDesc, setProjectDesc] = useState(isNewProject ? '' : props.initialProject.description)
+  const [folders, setFolders] = useState<WizardFolderRow[]>(isNewProject ? [] : props.initialFolders)
   const [projectError, setProjectError] = useState<string | null>(null)
-  const [projectActionableRerun, setProjectActionableRerun] = useState(!freshDefaultProject)
+  const [projectActionableRerun, setProjectActionableRerun] = useState(isNewProject ? false : !freshDefaultProject)
 
   // Step 4 — Services state
   const [selectedServices, setSelectedServices] = useState<SetupServiceId[]>(() => defaultSelectedServices([]))
+  const [githubTouched, setGithubTouched] = useState(false)
   const [githubSummary, setGithubSummary] = useState<GithubSetupSummary>({ signedIn: false, repos: [] })
+  const githubCommitRef = useRef<(() => Promise<boolean>) | null>(null)
+  const githubSignedInNow = githubStatus ? connectState(githubStatus) === 'signed-in' : false
+  useEffect(() => {
+    if (step !== 3 || githubTouched || !githubSignedInNow) return
+    const t = setTimeout(() => {
+      setSelectedServices((prev) => (prev.includes('github') ? prev : [...prev, 'github']))
+    }, 0)
+    return () => clearTimeout(t)
+  }, [step, githubTouched, githubSignedInNow])
 
   // Step 5 — Finish error
   const [finishError, setFinishError] = useState<string | null>(null)
@@ -222,33 +238,50 @@ export function SetupWizard(props: SetupWizardProps) {
     }
   }
 
-  const completeAndExit = async (skipped: boolean) => {
+  const cancelProjectFlow = async () => {
+    setBusy(true)
+    if (selectedServices.includes('github') && !githubSummary.signedIn) {
+      await fetch('/git/github/sign-in-cancel', { method: 'POST', cache: 'no-store' }).catch(() => undefined)
+    }
+    await flushPendingPrefs()
+    announceProjectsChange('settings')
+    router.push('/')
+    router.refresh()
+  }
+
+  const completeAndExit = async (skipped: boolean, destination = '/') => {
+    if (skipped && isProjectFlow) {
+      await cancelProjectFlow()
+      return
+    }
     setBusy(true)
     setFinishError(null)
     if (skipped && selectedServices.includes('github') && !githubSummary.signedIn) {
       await fetch('/git/github/sign-in-cancel', { method: 'POST', cache: 'no-store' }).catch(() => undefined)
     }
-    try {
-      const res = await fetch('/runtime/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ skipped }),
-      })
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { error?: string } | null
-        setFinishError(body?.error ?? 'Could not save setup completion. Try again.')
+    if (!isProjectFlow) {
+      try {
+        const res = await fetch('/runtime/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ skipped }),
+        })
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as { error?: string } | null
+          setFinishError(body?.error ?? 'Could not save setup completion. Try again.')
+          setBusy(false)
+          return
+        }
+      } catch {
+        setFinishError('Could not save setup completion. Try again.')
         setBusy(false)
         return
       }
-    } catch {
-      setFinishError('Could not save setup completion. Try again.')
-      setBusy(false)
-      return
     }
     await flushPendingPrefs()
     announceProfileChange()
     announceProjectsChange('settings')
-    router.push('/')
+    router.push(destination)
     router.refresh()
   }
 
@@ -272,8 +305,16 @@ export function SetupWizard(props: SetupWizardProps) {
       return
     }
     if (step === 3) {
-      if (selectedServices.includes('github') && !githubSummary.signedIn) {
-        await fetch('/git/github/sign-in-cancel', { method: 'POST', cache: 'no-store' }).catch(() => undefined)
+      if (selectedServices.includes('github')) {
+        if (githubCommitRef.current) {
+          setBusy(true)
+          const saved = await githubCommitRef.current()
+          setBusy(false)
+          if (!saved) return
+        }
+        if (!githubSummary.signedIn) {
+          await fetch('/git/github/sign-in-cancel', { method: 'POST', cache: 'no-store' }).catch(() => undefined)
+        }
       }
       setStep(4)
       return
@@ -284,10 +325,11 @@ export function SetupWizard(props: SetupWizardProps) {
   }
 
   const handleBack = () => {
-    if (step > 0) setStep((s) => (s - 1) as WizardStepIndex)
+    const minStep = isProjectFlow ? 2 : 0
+    if (step > minStep) setStep((s) => (s - 1) as WizardStepIndex)
   }
 
-  const meta = welcomeMeta(step, props.rerun)
+  const meta = welcomeMeta(step, props.rerun, isNewProject)
   const summary: WizardSummary = {
     profileName: activeProfile.name,
     theme: prefs.appearance.theme,
@@ -300,16 +342,23 @@ export function SetupWizard(props: SetupWizardProps) {
     githubSignedIn: githubSummary.signedIn,
     githubLogin: githubSummary.login,
     githubRepos: githubSummary.repos,
+    githubAutoImport: githubSummary.autoImport,
+    githubImportedCount: githubSummary.importedCount,
   }
 
   return (
     <SetupWizardShell
       step={step}
+      displayStep={isProjectFlow ? step - 1 : undefined}
+      displayTotalSteps={isProjectFlow ? 3 : undefined}
+      windowTitle={isNewProject ? 'New Project Wizard' : props.mode === 'project-setup' ? 'Project Setup Wizard' : undefined}
+      skipLabel={isProjectFlow ? 'Cancel' : undefined}
       exterior={step === 0 || step === 4}
       title={meta.title}
       subtitle={meta.subtitle}
       appVersion={props.appVersion}
       busy={busy}
+      canBack={!isProjectFlow || step > 2}
       nextLabel={step === 4 ? 'Finish' : 'Next >'}
       onBack={handleBack}
       onNext={() => void handleNext()}
@@ -355,15 +404,17 @@ export function SetupWizard(props: SetupWizardProps) {
       {step === 3 ? (
         <ServicesStep
           selected={selectedServices}
-          onToggle={(id, checked) =>
+          onToggle={(id, checked) => {
+            if (id === 'github') setGithubTouched(true)
             setSelectedServices((prev) => (checked ? [...new Set([...prev, id])] : prev.filter((x) => x !== id)))
-          }
+          }}
           projectId={activeProject.id}
           projectName={activeProject.name}
           onGithubSummaryChange={handleGithubSummaryChange}
+          githubCommitRef={githubCommitRef}
         />
       ) : null}
-      {step === 4 ? <FinishStep summary={summary} error={finishError} /> : null}
+      {step === 4 ? <FinishStep summary={summary} error={finishError} busy={busy} onOpenTasks={() => void completeAndExit(false, '/tasks')} /> : null}
     </SetupWizardShell>
   )
 }

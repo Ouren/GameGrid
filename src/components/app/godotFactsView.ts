@@ -28,7 +28,7 @@ const MAX_TYPES = 8
 const MAX_SUB_ITEMS = 32
 const MAX_SCENE3D_NODES = 512
 const MAX_SCENE3D_MATERIALS = 64
-const TSCN_EXT = /\.tscn$/i
+const TSCN_EXT = /\.(tscn|escn)$/i
 const isRaw = (v: unknown): v is Raw => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 const count = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
 const finite = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -198,9 +198,15 @@ function scene3dFacts(scene3d: Raw, rows: GodotFactRow[], warnings: string[], al
   let meshes = 0
   let subScenes = 0
   let lights = 0
+  let sprites = 0
+  let labels = 0
+  let colliders = 0
+  let instances = 0
   for (const rawNode of scene3d.nodes.slice(0, MAX_SCENE3D_NODES)) {
     if (!isRaw(rawNode)) continue
-    if (
+    if (rawNode.collider === true) {
+      colliders++
+    } else if (
       (isRaw(rawNode.primitive) && typeof rawNode.primitive.kind === 'string') ||
       (isRaw(rawNode.meshExt) && typeof rawNode.meshExt.path === 'string')
     ) {
@@ -209,6 +215,9 @@ function scene3dFacts(scene3d: Raw, rows: GodotFactRow[], warnings: string[], al
       if (TSCN_EXT.test(rawNode.instance.path)) subScenes++
       else meshes++
     }
+    if (isRaw(rawNode.sprite3d)) sprites++
+    if (isRaw(rawNode.label3d)) labels++
+    if (Array.isArray(rawNode.instances)) instances += rawNode.instances.length
     if (isRaw(rawNode.light) && typeof rawNode.light.kind === 'string') lights++
   }
   let inlineMaterials = 0
@@ -219,12 +228,48 @@ function scene3dFacts(scene3d: Raw, rows: GodotFactRow[], warnings: string[], al
   }
   const parts: string[] = []
   if (meshes > 0) parts.push(`${num(meshes)} ${meshes === 1 ? 'mesh' : 'meshes'}`)
+  if (instances > 0) parts.push(`${num(instances)} ${instances === 1 ? 'instance' : 'instances'}`)
+  if (sprites > 0) parts.push(`${num(sprites)} ${sprites === 1 ? 'sprite' : 'sprites'}`)
+  if (labels > 0) parts.push(`${num(labels)} ${labels === 1 ? 'label' : 'labels'}`)
   if (subScenes > 0) parts.push(`${num(subScenes)} instanced ${subScenes === 1 ? 'scene' : 'scenes'}`)
   if (lights > 0) parts.push(`${num(lights)} ${lights === 1 ? 'light' : 'lights'}`)
+  if (colliders > 0) parts.push(`${num(colliders)} ${colliders === 1 ? 'collider' : 'colliders'}`)
   if (inlineMaterials > 0) parts.push(`${num(inlineMaterials)} inline ${inlineMaterials === 1 ? 'material' : 'materials'}`)
   if (parts.length) rows.push({ label: '3D composition', value: parts.join(' · ') })
   if (scene3d.truncated === true && !alreadyTruncated) {
     warnings.push('3D scene preview was capped at the node or material limit.')
+  }
+}
+
+function scene2dFacts(scene2d: Raw, rows: GodotFactRow[], warnings: string[], alreadyTruncated: boolean): void {
+  if (!Array.isArray(scene2d.nodes)) return
+  let sprites = 0
+  let controls = 0
+  let tiles = 0
+  let shapes = 0
+  let colliders = 0
+  let subScenes = 0
+  for (const rawNode of scene2d.nodes.slice(0, MAX_SCENE3D_NODES)) {
+    if (!isRaw(rawNode)) continue
+    if (isRaw(rawNode.sprite)) sprites++
+    if (isRaw(rawNode.control)) controls++
+    if (isRaw(rawNode.tileMap) && Array.isArray(rawNode.tileMap.cells)) tiles += rawNode.tileMap.cells.length
+    if (isRaw(rawNode.polygon) || isRaw(rawNode.line)) shapes++
+    if (isRaw(rawNode.collider)) colliders++
+    if (isRaw(rawNode.instance) && typeof rawNode.instance.path === 'string' && TSCN_EXT.test(rawNode.instance.path)) subScenes++
+  }
+  const parts: string[] = []
+  if (sprites > 0) parts.push(`${num(sprites)} ${sprites === 1 ? 'sprite' : 'sprites'}`)
+  if (controls > 0) parts.push(`${num(controls)} ${controls === 1 ? 'control' : 'controls'}`)
+  if (tiles > 0) parts.push(`${num(tiles)} ${tiles === 1 ? 'tile' : 'tiles'}`)
+  if (shapes > 0) parts.push(`${num(shapes)} ${shapes === 1 ? 'shape' : 'shapes'}`)
+  if (colliders > 0) parts.push(`${num(colliders)} ${colliders === 1 ? 'collider' : 'colliders'}`)
+  if (subScenes > 0) parts.push(`${num(subScenes)} instanced ${subScenes === 1 ? 'scene' : 'scenes'}`)
+  if (parts.length) {
+    rows.push({ label: scene2d.sceneKind === 'ui' ? 'UI layout' : '2D composition', value: parts.join(' · ') })
+  }
+  if (scene2d.truncated === true && !alreadyTruncated) {
+    warnings.push('2D scene preview was capped at the node limit.')
   }
 }
 
@@ -241,6 +286,7 @@ function godotDataFacts(d: Raw): GodotFacts | null {
     const nodes = count(d.nodeCount)
     if (nodes !== null) rows.push({ label: 'Nodes', value: num(nodes) })
     if (isRaw(d.scene3d)) scene3dFacts(d.scene3d, rows, warnings, d.truncated === true)
+    if (isRaw(d.scene2d)) scene2dFacts(d.scene2d, rows, warnings, d.truncated === true)
   }
   const resourceType = text(d.resourceType)
   if (resourceType) rows.push({ label: 'Resource type', value: resourceType })

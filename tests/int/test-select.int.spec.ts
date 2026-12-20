@@ -256,7 +256,7 @@ describe('what no longer selects everything', () => {
   })
 
   it.each([
-    ['src/components/tasks/sync/syncView.ts', ['github-hybrid', 'github-write', 'tasks-github']],
+    ['src/components/tasks/sync/syncView.ts', ['github-hybrid', 'github-write', 'tasks-github', 'theme-readability']],
     ['src/tasks/sync/writes.ts', ['github-hybrid', 'github-write']],
     ['src/tasks/sync/engine.ts', ['github-hybrid', 'tasks-github']],
     ['src/tasks/markdownParse.ts', ['github-hybrid', 'tasks-github', 'tasks-t1']],

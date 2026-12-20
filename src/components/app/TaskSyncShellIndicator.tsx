@@ -17,12 +17,14 @@ export interface ShellSyncSummary {
   remoteMissing: number
   pendingCreate: number
   queuedResend: number
+  importable?: number
+  connectionAttention?: 'needs-signin' | 'paused' | 'error'
 }
 
 export interface ShellSyncLine {
-  key: 'unsent' | 'conflict' | 'pending-create' | 'queued-resend'
+  key: 'attention' | 'unsent' | 'conflict' | 'pending-create' | 'importable' | 'queued-resend'
   text: string
-  /** The task list filtered to these tasks; none for queued Sends, which have no filter of their own. */
+  /** The task list or setup section for these items; none for queued Sends, which have no filter of their own. */
   href?: string
 }
 
@@ -36,9 +38,19 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 export function shellSyncLines(s: ShellSyncSummary | null): ShellSyncLine[] {
   if (!s) return []
   const out: ShellSyncLine[] = []
+  if (s.connectionAttention) {
+    out.push({
+      key: 'attention',
+      text: s.connectionAttention === 'needs-signin' ? 'GitHub sign-in needed for issue sync' : 'GitHub issue sync needs attention',
+      href: '/settings#h-gh',
+    })
+  }
   if (s.conflict > 0) out.push({ key: 'conflict', text: count(s.conflict, 'task differs from the tracker', 'tasks differ from the tracker'), href: tasksWhere('sync:is:conflict') })
   if (s.unsent > 0) out.push({ key: 'unsent', text: count(s.unsent, 'task with unsent changes', 'tasks with unsent changes'), href: tasksWhere('sync:is:unsent') })
   if (s.pendingCreate > 0) out.push({ key: 'pending-create', text: count(s.pendingCreate, 'issue being created', 'issues being created'), href: tasksWhere('sync:is:pending-create') })
+  if ((s.importable ?? 0) > 0) {
+    out.push({ key: 'importable', text: count(s.importable!, 'GitHub issue ready to import', 'GitHub issues ready to import'), href: '/tasks' })
+  }
   if (s.queuedResend > 0) out.push({ key: 'queued-resend', text: count(s.queuedResend, 'Send waiting for a connection', 'Sends waiting for a connection') })
   return out
 }

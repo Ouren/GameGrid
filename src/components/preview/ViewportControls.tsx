@@ -61,6 +61,7 @@ export function ViewportControls({ prefs, onChange, onResetView, animation }: { 
   /** Escape closes the panel and leaves focus on its button. */
   const onKeyDown = (e: KeyboardEvent<HTMLDetailsElement>) => {
     if (e.key !== 'Escape' || !e.currentTarget.open) return
+    e.preventDefault()
     e.currentTarget.open = false
     e.currentTarget.querySelector('summary')?.focus()
   }

@@ -86,11 +86,43 @@ describe('getPreviewSource', () => {
   })
 
   it('returns none for code, missing, absent and unknown files', async () => {
-    const p = fake([f(1, 'x.gd', { class: 'code' }), f(2, 'a.glb', { status: 'missing' }), f(3, 'a.txt')], [])
+    const p = fake([f(1, 'x.gd', { class: 'code' }), f(2, 'a.glb', { status: 'missing' }), f(3, 'a.xyz')], [])
     expect(await getPreviewSource(p, 1)).toEqual({ kind: 'none', reason: 'excluded (code)' })
     expect((await getPreviewSource(p, 2)).kind).toBe('none')
     expect((await getPreviewSource(p, 3)).kind).toBe('none')
     expect((await getPreviewSource(p, 99)).kind).toBe('none')
+  })
+
+  it('maps structured text, config, markup, and document files to text preview sources', async () => {
+    const p = fake(
+      [
+        f(201, 'data.json', { size: 512 }),
+        f(202, 'manifest.xml', { size: 1024 }),
+        f(203, 'scene.yml'),
+        f(204, 'config.yaml'),
+        f(205, 'cargo.toml'),
+        f(206, 'engine.ini'),
+        f(207, 'autoexec.cfg'),
+        f(208, 'items.csv'),
+        f(209, 'readme.md'),
+        f(210, 'notes.txt'),
+        f(211, 'Game.uproject'),
+        f(212, 'code.json', { class: 'code' }),
+      ],
+      [],
+    )
+    expect(await getPreviewSource(p, 201)).toEqual({ kind: 'text', url: '/files/201/raw', fileName: 'data.json', ext: 'json', language: 'json', size: 512 })
+    expect(await getPreviewSource(p, 202)).toEqual({ kind: 'text', url: '/files/202/raw', fileName: 'manifest.xml', ext: 'xml', language: 'xml', size: 1024 })
+    expect(await getPreviewSource(p, 203)).toMatchObject({ kind: 'text', language: 'yaml' })
+    expect(await getPreviewSource(p, 204)).toMatchObject({ kind: 'text', language: 'yaml' })
+    expect(await getPreviewSource(p, 205)).toMatchObject({ kind: 'text', language: 'toml' })
+    expect(await getPreviewSource(p, 206)).toMatchObject({ kind: 'text', language: 'ini' })
+    expect(await getPreviewSource(p, 207)).toMatchObject({ kind: 'text', language: 'ini' })
+    expect(await getPreviewSource(p, 208)).toMatchObject({ kind: 'text', language: 'csv' })
+    expect(await getPreviewSource(p, 209)).toMatchObject({ kind: 'text', language: 'markdown' })
+    expect(await getPreviewSource(p, 210)).toMatchObject({ kind: 'text', language: 'plain' })
+    expect(await getPreviewSource(p, 211)).toMatchObject({ kind: 'text', language: 'json' })
+    expect(await getPreviewSource(p, 212)).toEqual({ kind: 'none', reason: 'excluded (code)' })
   })
 
   it('maps fbx files, with units and up axis from the analyzer when present', async () => {

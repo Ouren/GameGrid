@@ -22,6 +22,7 @@ import { MIRROR_BODY_MAX, ProviderError } from '../providers/types'
 import type { BrokerAccount, GetResult, ItemError, RemoteItemData, ProviderErrorKind, RepoCursor, TaskProvider } from '../providers/types'
 import { reconcile as reconcileFields, type SyncField } from './hybrid'
 import { reconcileCommentsForConnection, syncIssueComments, syncIssueHistoryForConnection, syncRepoComments } from './comments'
+import { clearAutoImportDismissal, clearDismissedInTx, dismissedAutoImportOf, recordAutoImportDismissal } from './taskConnection'
 
 type Doc = Record<string, unknown> & { id: number }
 
@@ -52,6 +53,18 @@ export interface EngineDeps {
 export interface LoginMapEntry {
   login: string
   profile: number
+}
+
+export type AutoImportMode = 'off' | 'open' | 'all'
+
+/** Reads the automatic issue import setting stored in `task-connections.providerConfig`. */
+export function autoImportModeOf(conn: Record<string, unknown>): AutoImportMode {
+  const cfg = conn.providerConfig
+  if (cfg && typeof cfg === 'object' && !Array.isArray(cfg)) {
+    const mode = (cfg as { autoImport?: unknown }).autoImport
+    if (mode === 'open' || mode === 'all' || mode === 'off') return mode
+  }
+  return 'off'
 }
 
 export interface ConnectionRepo {
@@ -505,6 +518,7 @@ export interface SyncResult {
   state: 'idle' | 'waiting' | 'needs-signin' | 'paused' | 'error' | 'gone'
   items: number
   tasksChanged: number
+  tasksImported?: number
   more: boolean
   error?: string
   retryAt?: string
@@ -530,6 +544,7 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
   const now = deps.now ?? (() => new Date())
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
   if (!conn) throw new SyncError('no such connection', 404)
+  const previousState = String(conn.state ?? 'idle')
   const setConn = async (data: Record<string, unknown>) => {
     // The connection may have been disconnected meanwhile: then there is nothing to update.
     if (!(await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }))) return false
@@ -543,12 +558,14 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
     const account = (await deps.accounts()).find((a) => a.accountId === conn.accountId)
     if (!account || account.state !== 'signed-in') {
       await setConn({ state: 'needs-signin', lastError: 'unauthorized' })
+      announce(conn)
       return { ...result, state: 'needs-signin', error: 'unauthorized' }
     }
     if (account.userId !== undefined) {
       if (conn.accountUserId == null) await setConn({ accountUserId: account.userId })
       else if (Number(conn.accountUserId) !== account.userId) {
         await setConn({ state: 'paused', lastError: 'account-changed' })
+        announce(conn)
         return { ...result, state: 'paused', error: 'account-changed' }
       }
     }
@@ -631,6 +648,7 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
           return { ...result, state: 'waiting', error: kind, retryAt }
         }
         await setConn({ state: 'needs-signin', lastError: kind })
+        announce(conn)
         return { ...result, state: 'needs-signin', error: kind }
       }
       repoErrors[repo.fullName] = kind
@@ -659,6 +677,23 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
   const state = allFailed || internal ? 'error' : 'idle'
   const lastError = failed ? (allFailed ? Object.values(repoErrors)[0] : `${failed} of ${tried} repos failed`) : null
   await setConn({ state, lastPolledAt: now().toISOString(), lastError })
+  const live = (await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } })) ?? conn
+  if (state === 'idle') {
+    const mode = autoImportModeOf(live)
+    if (mode !== 'off') {
+      try {
+        const imp = await importItems(deps, conn.id, { state: mode }, false, undefined, { excludeDismissed: true, skipComments: true })
+        result.tasksImported = imp.created ?? 0
+      } catch {
+        result.tasksImported = 0
+      }
+    }
+    if (previousState !== 'idle' || result.items > 0 || result.tasksChanged > 0 || (result.tasksImported ?? 0) > 0) {
+      announce(live)
+    }
+  } else {
+    announce(live)
+  }
   return { ...result, state, ...(failed ? { repoErrors, error: lastError ?? undefined } : {}) }
 }
 
@@ -815,6 +850,9 @@ export async function linkTask(deps: EngineDeps, input: LinkInput): Promise<Link
       await withContext(req, remoteCtx(sourceKind, input.profileId, true), () => payload.update({ collection: 'tasks', id: task.id, data: patchOf(changes) as never, req, depth: 0 }))
     }
     await settleNewLink(payload, req, conn, link, task.id, doc)
+    if (typeof doc.remoteId === 'string' && doc.remoteId) {
+      await clearAutoImportDismissal(payload, req, conn.id, [doc.remoteId])
+    }
     await withContext(req, { ggSource: sourceKind, ...(input.profileId != null ? { ggProfileId: input.profileId } : {}) }, () =>
       writeTaskEvents(payload, req, task, [{ field: 'link', from: null, to: { repo: summary.repo, number: summary.number } }]),
     )
@@ -843,6 +881,10 @@ export async function unlinkTask(payload: Payload, taskId: number, profileId?: n
         req,
         depth: 0,
       })
+      const connId = idOf(link.connection)
+      if (connId !== null && typeof item.remoteId === 'string' && item.remoteId) {
+        await recordAutoImportDismissal(payload, req, connId, [item.remoteId])
+      }
     }
     if (task) {
       await withContext(req, profileId != null ? { ggProfileId: profileId } : {}, () =>
@@ -910,22 +952,63 @@ export function repoSyncStatus(conn: Doc, fullName: string): RepoSyncStatus {
  * The mirror's issues an import would bring in, counted as importItems counts them (the same candidates and
  * the same cap): in all, and per repo. An issue already imported is linked, so it is never counted.
  */
-export async function importableCounts(payload: Payload, conn: Doc): Promise<{ count: number; capped: boolean; byRepo: Record<string, number> }> {
-  const { items } = await importCandidates(payload, conn, {}, { repo: true })
+export async function importableCounts(payload: Payload, conn: Doc): Promise<{
+  count: number
+  openCount: number
+  capped: boolean
+  byRepo: Record<string, number>
+  openByRepo: Record<string, number>
+}> {
+  const { items } = await importCandidates(payload, conn, {}, { repo: true, state: true })
   const byRepo: Record<string, number> = {}
-  for (const i of items) byRepo[String(i.repo)] = (byRepo[String(i.repo)] ?? 0) + 1
+  const openByRepo: Record<string, number> = {}
+  let openTotal = 0
+  for (const i of items) {
+    const repo = String(i.repo)
+    byRepo[repo] = (byRepo[repo] ?? 0) + 1
+    if (i.state === 'open') {
+      openTotal++
+      openByRepo[repo] = (openByRepo[repo] ?? 0) + 1
+    }
+  }
   for (const k of Object.keys(byRepo)) byRepo[k] = Math.min(byRepo[k]!, IMPORT_MAX)
-  return { count: Math.min(items.length, IMPORT_MAX), capped: items.length > IMPORT_MAX, byRepo }
+  for (const k of Object.keys(openByRepo)) openByRepo[k] = Math.min(openByRepo[k]!, IMPORT_MAX)
+  return {
+    count: Math.min(items.length, IMPORT_MAX),
+    openCount: Math.min(openTotal, IMPORT_MAX),
+    capped: items.length > IMPORT_MAX,
+    byRepo,
+    openByRepo,
+  }
+}
+
+export interface ImportOptions {
+  /** Skip `remoteId`s previously unlinked or deleted by the user (automatic import only). */
+  excludeDismissed?: boolean
+  /** Skip per-issue comment hydration (used during automatic import to prevent API call storms). */
+  skipComments?: boolean
 }
 
 /** Import (§4.5): dry-run gives the count and the first titles; the real run creates tasks and links. */
-export async function importItems(deps: EngineDeps, connectionId: number, filter: ImportFilter, dryRun: boolean, profileId?: number | null): Promise<ImportResult> {
+export async function importItems(
+  deps: EngineDeps,
+  connectionId: number,
+  filter: ImportFilter,
+  dryRun: boolean,
+  profileId?: number | null,
+  opts?: ImportOptions,
+): Promise<ImportResult> {
   const { payload } = deps
   const now = deps.now ?? (() => new Date())
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
   if (!conn) throw new SyncError('no such connection', 404)
   if (filter.repo && !reposOf(conn).some((r) => r.fullName === filter.repo)) throw new SyncError('That repo is not connected to this project.')
-  const { items, skippedLinked } = await importCandidates(payload, conn, filter)
+  const raw = await importCandidates(payload, conn, filter)
+  const dismissed = opts?.excludeDismissed ? dismissedAutoImportOf(conn) : null
+  const items = dismissed && dismissed.size
+    ? raw.items.filter((i) => typeof i.remoteId !== 'string' || !dismissed.has(i.remoteId))
+    : raw.items
+  const skippedLinked = raw.skippedLinked
   const chosen = items.slice(0, IMPORT_MAX)
   const result: ImportResult = {
     count: chosen.length,
@@ -938,6 +1021,7 @@ export async function importItems(deps: EngineDeps, connectionId: number, filter
   // and never undoes or stops the others (review 12).
   const known = await knownProfiles(payload, loginMapOf(conn))
   let created = 0
+  const importedRemoteIds: string[] = []
   const importedIssues: { repo: string; number: number }[] = []
   const failures: { number: number; error: string }[] = []
   for (const part of chunked(chosen, 50)) {
@@ -953,18 +1037,27 @@ export async function importItems(deps: EngineDeps, connectionId: number, filter
           await settleNewLink(payload, req, conn, link, task.id, item)
         })
         created++
-        if (item.kind === 'issue') {
-          importedIssues.push({ repo: String(item.repo), number: Number(item.number) })
-        }
+        if (typeof item.remoteId === 'string' && item.remoteId) importedRemoteIds.push(item.remoteId)
+        if (item.kind === 'issue') importedIssues.push({ repo: String(item.repo), number: Number(item.number) })
       } catch (e) {
         failures.push({ number: Number(item.number), error: errorText(e) })
       }
     }
     await new Promise<void>((resolve) => setImmediate(resolve))
   }
-  if (deps.provider.issueComments) {
+  // Manual imports clear dismissal so explicitly re-imported issues resume automatic tracking.
+  if (!opts?.excludeDismissed && importedRemoteIds.length) {
+    await clearDismissedInTx(payload, conn.id, importedRemoteIds).catch(() => undefined)
+  }
+  // Manual imports hydrate pre-existing issue comments (stopping immediately on account/rate-limit errors);
+  // automatic imports skip this loop and rely on the single repo-level `syncRepoComments` feed.
+  if (!opts?.skipComments && deps.provider.issueComments && importedIssues.length) {
     for (const target of importedIssues.slice(0, 50)) {
-      await syncIssueComments({ payload, provider: deps.provider }, conn, target.repo, target.number, 'background').catch(() => undefined)
+      try {
+        await syncIssueComments({ payload, provider: deps.provider }, conn, target.repo, target.number, 'background')
+      } catch (e) {
+        if (e instanceof ProviderError && ACCOUNT_LEVEL.has(e.kind)) break
+      }
     }
   }
   if (created) announce(conn)

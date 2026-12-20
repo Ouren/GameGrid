@@ -14,13 +14,14 @@ import {
   type GodotScene3dData,
   type GodotSceneMaterialRef,
   type GodotSceneNode,
+  type GodotSceneSprite3dRef,
 } from '@/engine/godot/scene3d'
-import { usesOf } from '@/model/references'
+import type { SceneEnvironment, ScenePrimitiveMesh, SceneSprite3d } from '@/engine/scene3d'
 
 import { resolveGodotTextureMap, withNeutralPbrFlags } from './godotMaterial'
+import { createGodotRefResolver } from './godotRefs'
 import {
   createMissingTracker,
-  createPreviewLoader,
   isSceneObj as isObj,
   MAX_MATERIALS_TOTAL,
   resolveSceneModelFile,
@@ -62,20 +63,8 @@ export async function godotSceneSource(
 ): Promise<PreviewSource | null> {
   if (!isObj(rootMeta.scene3d) || !Array.isArray(rootMeta.scene3d.nodes)) return null
 
-  const { getFile, getMeta } = createPreviewLoader(payload)
-  const usesCache = new Map<string, Map<string, Id>>()
-
-  const getUidMap = async (fileId: Id): Promise<Map<string, Id>> => {
-    const key = String(fileId)
-    if (usesCache.has(key)) return usesCache.get(key)!
-    const byUid = new Map<string, Id>()
-    const uses = await usesOf(payload, key, { limit: 200 }).catch(() => [])
-    for (const u of uses) {
-      if (u.target && u.target.status === 'present' && u.targetKey) byUid.set(u.targetKey, u.target.id)
-    }
-    usesCache.set(key, byUid)
-    return byUid
-  }
+  const resolver = createGodotRefResolver(payload)
+  const { getMeta, resolveRefFile, resolveSpriteFramesFrame, resolveTextureRef } = resolver
 
   const nodes: SceneResolvedNode[] = []
   const materials: Record<string, SceneResolvedMaterial> = {}
@@ -86,27 +75,7 @@ export async function godotSceneSource(
   let meshCount = 0
   let lightCount = 0
   let subSceneCount = 0
-
-  const resolveRefFile = async (
-    ownerFileId: Id,
-    extResources: Record<string, unknown>[],
-    assetPath: string,
-    uid?: string,
-  ): Promise<FileRow | null> => {
-    let targetId: Id | undefined
-    for (const e of extResources) {
-      if (e.path === assetPath && (typeof e.fileRecordId === 'string' || typeof e.fileRecordId === 'number')) {
-        targetId = e.fileRecordId
-        break
-      }
-    }
-    if (targetId === undefined && uid) {
-      const uidMap = await getUidMap(ownerFileId)
-      targetId = uidMap.get(uid)
-    }
-    if (targetId === undefined) return null
-    return await getFile(targetId)
-  }
+  let colliderCount = 0
 
   const ensureSubMaterial = async (
     ownerFileId: Id,
@@ -122,7 +91,7 @@ export async function godotSceneSource(
     }
     const pbr = subMaterials && isObj(subMaterials[subId]) ? (subMaterials[subId] as GodotPbrMaterialData) : null
     if (!pbr || (pbr.materialType !== 'StandardMaterial3D' && pbr.materialType !== 'ORMMaterial3D')) return undefined
-    const { textures, missingSlots } = await resolveGodotTextureMap(payload, ownerFileId, extResources, pbrSlotsOf(pbr))
+    const { textures, missingSlots } = await resolveGodotTextureMap(payload, ownerFileId, extResources, pbrSlotsOf(pbr), resolver)
     materials[matKey] = { material: withNeutralPbrFlags(pbr), textures, missingSlots }
     return matKey
   }
@@ -156,7 +125,7 @@ export async function godotSceneSource(
       return undefined
     }
     const targetExt = Array.isArray(targetMeta?.extResources) ? targetMeta.extResources.filter(isObj) : []
-    const { textures, missingSlots } = await resolveGodotTextureMap(payload, target.id, targetExt, pbrSlotsOf(pbr))
+    const { textures, missingSlots } = await resolveGodotTextureMap(payload, target.id, targetExt, pbrSlotsOf(pbr), resolver)
     const matKey = `extfile:${tid}`
     materials[matKey] = { material: withNeutralPbrFlags(pbr), textures, missingSlots }
     extMatKeyByFile.set(tid, matKey)
@@ -171,6 +140,41 @@ export async function godotSceneSource(
   ): Promise<SceneModelAsset | undefined> => {
     const target = await resolveRefFile(ownerFileId, extResources, assetPath, uid)
     return await resolveSceneModelFile(target, assetPath, getMeta, noteMissing)
+  }
+
+  const resolveSprite3d = async (
+    ownerFileId: Id,
+    extResources: Record<string, unknown>[],
+    raw: GodotSceneSprite3dRef,
+  ): Promise<SceneSprite3d> => {
+    const out: SceneSprite3d = {
+      pixelSize: raw.pixelSize,
+      centered: raw.centered,
+      ...(raw.hframes ? { hframes: raw.hframes } : {}),
+      ...(raw.vframes ? { vframes: raw.vframes } : {}),
+      ...(raw.frame !== undefined ? { frame: raw.frame } : {}),
+      ...(raw.offset ? { offset: raw.offset } : {}),
+      ...(raw.flipH ? { flipH: true } : {}),
+      ...(raw.flipV ? { flipV: true } : {}),
+      ...(raw.modulate ? { modulate: raw.modulate } : {}),
+      ...(raw.billboard ? { billboard: raw.billboard } : {}),
+    }
+    if (!raw.texture) return out
+    if (raw.texture.kind === 'ext') {
+      const res = await resolveTextureRef(ownerFileId, extResources, raw.texture)
+      if ('url' in res) out.textureUrl = res.url
+      else noteMissing(raw.texture.path, 'sprite texture not found')
+      if (raw.texture.region) out.region = raw.texture.region
+    } else {
+      const res = await resolveSpriteFramesFrame(ownerFileId, extResources, raw.texture)
+      if ('url' in res) {
+        out.textureUrl = res.url
+        if (res.region) out.region = res.region
+      } else {
+        noteMissing(raw.texture.path, res.reason)
+      }
+    }
+    return out
   }
 
   const expandScene = async (
@@ -203,8 +207,15 @@ export async function godotSceneSource(
         ...(n.visible === false ? { visible: false as const } : {}),
         ...(n.transform ? { transform: n.transform } : {}),
         ...(n.primitive ? { primitive: n.primitive } : {}),
+        ...(n.label3d ? { label3d: n.label3d } : {}),
+        ...(Array.isArray(n.instances) && n.instances.length > 0 ? { instances: n.instances } : {}),
+        ...(n.collider ? { collider: true as const } : {}),
         ...(n.subNodePath ? { subNodePath: n.subNodePath } : {}),
         ...(n.light ? { light: n.light } : {}),
+      }
+
+      if (n.sprite3d) {
+        resolved.sprite3d = await resolveSprite3d(sceneFileId, extResources, n.sprite3d)
       }
 
       const resolveMatRef = async (ref: GodotSceneMaterialRef) =>
@@ -231,7 +242,7 @@ export async function godotSceneSource(
       let subSceneTarget: { file: FileRow; meta: Record<string, unknown> } | null = null
 
       if (n.instance) {
-        if (/\.tscn$/i.test(n.instance.path)) {
+        if (/\.(tscn|escn)$/i.test(n.instance.path)) {
           const target = await resolveRefFile(sceneFileId, extResources, n.instance.path, n.instance.uid)
           if (!target || target.status !== 'present' || target.class === 'code') {
             noteMissing(n.instance.path, !target || target.status !== 'present' ? 'scene file not found' : 'excluded (code)')
@@ -256,15 +267,30 @@ export async function godotSceneSource(
           if (model) resolved.model = model
         }
       } else if (n.meshExt) {
-        const model = await resolveModelFile(sceneFileId, extResources, n.meshExt.path, n.meshExt.uid)
-        if (model) resolved.model = model
+        if (/\.tres$/i.test(n.meshExt.path)) {
+          const target = await resolveRefFile(sceneFileId, extResources, n.meshExt.path, n.meshExt.uid)
+          if (!target || target.status !== 'present' || target.class === 'code') {
+            noteMissing(n.meshExt.path, !target || target.status !== 'present' ? 'mesh resource not found' : 'excluded (code)')
+          } else {
+            const resMeta = await getMeta(target.id, 'godot')
+            if (resMeta && isObj(resMeta.primitiveMesh) && typeof resMeta.primitiveMesh.kind === 'string') {
+              resolved.primitive = resMeta.primitiveMesh as unknown as ScenePrimitiveMesh
+            } else {
+              noteMissing(n.meshExt.path, 'unsupported external mesh resource')
+            }
+          }
+        } else {
+          const model = await resolveModelFile(sceneFileId, extResources, n.meshExt.path, n.meshExt.uid)
+          if (model) resolved.model = model
+        }
       }
 
       const myIdx = nodes.length
       nodes.push(resolved)
       localToGlobal.set(i, myIdx)
 
-      if (resolved.primitive || resolved.model) meshCount++
+      if (resolved.collider && (resolved.primitive || resolved.model)) colliderCount++
+      else if (resolved.primitive || resolved.model || resolved.sprite3d || resolved.label3d) meshCount++
       if (resolved.light) lightCount++
 
       if (subSceneTarget) {
@@ -278,7 +304,24 @@ export async function godotSceneSource(
 
   await expandScene(rootFile.id, rootMeta, -1, 0, new Set([String(rootFile.id)]))
 
-  if (meshCount === 0) return null
+  if (meshCount === 0 && colliderCount === 0) return null
+
+  let environment: SceneEnvironment | undefined = isObj(rootMeta.scene3d.environment)
+    ? (rootMeta.scene3d.environment as Scene3dSource['environment'])
+    : undefined
+  if (!environment && isObj(rootMeta.scene3d.environmentExt)) {
+    const ee = rootMeta.scene3d.environmentExt as { path?: unknown; uid?: unknown }
+    if (typeof ee.path === 'string') {
+      const rootExt = Array.isArray(rootMeta.extResources) ? rootMeta.extResources.filter(isObj) : []
+      const envFile = await resolveRefFile(rootFile.id, rootExt, ee.path, typeof ee.uid === 'string' ? ee.uid : undefined)
+      if (envFile && envFile.status === 'present' && envFile.class !== 'code') {
+        const envMeta = await getMeta(envFile.id, 'godot')
+        if (envMeta && isObj(envMeta.environment)) {
+          environment = envMeta.environment as SceneEnvironment
+        }
+      }
+    }
+  }
 
   return {
     kind: 'scene-3d',
@@ -287,13 +330,14 @@ export async function godotSceneSource(
     nodes,
     materials,
     missingAssets,
-    ...(isObj(rootMeta.scene3d.environment) ? { environment: rootMeta.scene3d.environment as Scene3dSource['environment'] } : {}),
+    ...(environment ? { environment } : {}),
     ...(truncated ? { truncated: true } : {}),
     stats: {
       nodeCount: nodes.length,
       meshCount,
       lightCount,
       subSceneCount,
+      ...(colliderCount > 0 ? { colliderCount } : {}),
     },
   }
 }

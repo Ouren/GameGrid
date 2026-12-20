@@ -1,6 +1,7 @@
 'use client'
 
 import { Alert, Badge, Button, Group, Stack, Text, TextInput } from '@mantine/core'
+import Link from 'next/link'
 import React, { useCallback, useEffect, useState } from 'react'
 
 import { Hint } from './PageHeader'
@@ -225,6 +226,11 @@ function RepoCard({ repo, scanning, onChanged }: { repo: Repo; scanning: boolean
           <Button size="compact-sm" variant="subtle" onClick={() => setShowCommits((v) => !v)} aria-expanded={showCommits}>
             {showCommits ? 'Hide commits' : 'Show commits'}
           </Button>
+          {repo.githubRepo ? (
+            <Link className="gg-link" href="/tasks" style={{ fontSize: 13 }}>
+              Sync issues
+            </Link>
+          ) : null}
         </Group>
       )}
       {error ? (

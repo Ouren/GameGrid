@@ -143,10 +143,35 @@ export type ScenePrimitiveMesh =
   | { kind: 'prism'; size: [number, number, number] }
   | { kind: 'polygon'; points: [number, number][]; depth: number }
 
+export interface SceneSprite3d {
+  textureUrl?: string
+  region?: { x: number; y: number; w: number; h: number }
+  hframes?: number
+  vframes?: number
+  frame?: number
+  pixelSize: number
+  centered: boolean
+  offset?: [number, number]
+  flipH?: boolean
+  flipV?: boolean
+  modulate?: [number, number, number, number]
+  billboard?: 'disabled' | 'enabled' | 'fixed-y'
+}
+
+export interface SceneLabel3d {
+  text: string
+  pixelSize: number
+  fontSize: number
+  modulate?: [number, number, number, number]
+  billboard?: 'disabled' | 'enabled' | 'fixed-y'
+}
+
 export interface SceneEnvironment {
   backgroundColor?: [number, number, number]
   ambientColor?: [number, number, number]
   ambientEnergy?: number
+  skyTopColor?: [number, number, number]
+  skyHorizonColor?: [number, number, number]
 }
 
 export interface SceneLight {

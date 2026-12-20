@@ -1,7 +1,7 @@
 'use client'
 
-import { Alert, Button, Checkbox, Group, Stack, Text } from '@mantine/core'
-import React, { useEffect, useState } from 'react'
+import { Alert, Button, Checkbox, Group, Stack, Text, TextInput } from '@mantine/core'
+import React, { useEffect, useMemo, useState } from 'react'
 
 import { Hint } from '@/components/app/PageHeader'
 import { ServiceTitle } from '@/components/app/TrackerMark'
@@ -26,23 +26,41 @@ export async function getTaskGithubJson<T>(url: string): Promise<{ ok: true; bod
  */
 export function RepoPicker({
   chosen,
+  suggestedRepos = [],
   onSave,
   onCancel,
+  onPickedChange,
+  commitRef,
   saveLabel,
   removing,
 }: {
   chosen: ConnectionRepo[]
+  suggestedRepos?: readonly string[]
   onSave: (repos: ConnectionRepo[]) => Promise<string | void>
   onCancel?: () => void
+  onPickedChange?: (picked: ConnectionRepo[]) => void
+  commitRef?: React.MutableRefObject<(() => Promise<boolean>) | null>
   saveLabel: string
   removing?: boolean
 }) {
   const [repos, setRepos] = useState<ConnectionRepo[] | null>(null)
+  const [filter, setFilter] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [picked, setPicked] = useState<ConnectionRepo[]>(chosen)
   const [busy, setBusy] = useState(false)
   const [attempt, setAttempt] = useState(0)
+
+  const suggestedSet = useMemo(() => new Set(suggestedRepos.map((s) => s.toLowerCase())), [suggestedRepos])
+  const orderedRepos = useMemo(
+    () => (repos ? sortRepos(repos, chosen, suggestedRepos) : null),
+    [repos, chosen, suggestedRepos],
+  )
+  const needle = filter.trim().toLowerCase()
+  const visibleRepos = useMemo(
+    () => (orderedRepos && needle ? orderedRepos.filter((r) => r.fullName.toLowerCase().includes(needle)) : orderedRepos),
+    [orderedRepos, needle],
+  )
 
   useEffect(() => {
     let live = true
@@ -58,6 +76,32 @@ export function RepoPicker({
 
   const has = (r: ConnectionRepo) => picked.some((p) => p.repoId === r.repoId)
   const dropped = chosen.filter((c) => !picked.some((p) => p.repoId === c.repoId))
+  const runSave = async (nextPicked: ConnectionRepo[]): Promise<boolean> => {
+    setBusy(true)
+    setSaveError(null)
+    const failed = await onSave(nextPicked)
+    setBusy(false)
+    if (failed) {
+      setSaveError(failed)
+      return false
+    }
+    return true
+  }
+  useEffect(() => {
+    onPickedChange?.(picked)
+  }, [picked, onPickedChange])
+  useEffect(() => {
+    if (!commitRef) return
+    const unchanged =
+      picked.length === chosen.length && picked.every((p) => chosen.some((c) => c.repoId === p.repoId))
+    commitRef.current = async () => {
+      if (!repos || unchanged) return true
+      return runSave(picked)
+    }
+    return () => {
+      commitRef.current = null
+    }
+  })
   return (
     <fieldset data-testid="tgh-repo-picker" style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, padding: '4px 8px', margin: 0 }}>
       <legend style={{ fontSize: 14, fontWeight: 500 }}>
@@ -72,28 +116,60 @@ export function RepoPicker({
             Try again
           </Button>
         </Group>
-      ) : repos === null ? (
+      ) : orderedRepos === null ? (
         <Text size="sm" role="status">
           Asking GitHub for the repos the App is installed on…
         </Text>
-      ) : repos.length ? (
-        <Stack gap={4} style={{ maxHeight: 220, overflowY: 'auto' }}>
-          {sortRepos(repos, chosen).map((r) => (
-            <Checkbox
-              key={r.repoId}
-              label={r.fullName}
-              data-testid="tgh-repo"
-              checked={has(r)}
-              disabled={!has(r) && picked.length >= REPO_MAX}
-              onChange={(e) => setPicked(e.currentTarget.checked ? [...picked, r] : picked.filter((p) => p.repoId !== r.repoId))}
+      ) : orderedRepos.length ? (
+        <Stack gap={6}>
+          {orderedRepos.length >= 6 ? (
+            <TextInput
+              size="xs"
+              placeholder="Filter repositories…"
+              aria-label="Filter repositories"
+              data-testid="tgh-repo-filter"
+              value={filter}
+              onChange={(e) => setFilter(e.currentTarget.value)}
             />
-          ))}
+          ) : null}
+          {visibleRepos && visibleRepos.length ? (
+            <Stack gap={4} style={{ maxHeight: 220, overflowY: 'auto' }}>
+              {visibleRepos.map((r) => {
+                const matched = suggestedSet.has(r.fullName.toLowerCase())
+                return (
+                  <Checkbox
+                    key={r.repoId}
+                    label={
+                      matched ? (
+                        <Group gap={6} wrap="nowrap">
+                          <span>{r.fullName}</span>
+                          <Text span size="xs" c="dimmed">
+                            (matches project folder)
+                          </Text>
+                        </Group>
+                      ) : (
+                        r.fullName
+                      )
+                    }
+                    data-testid="tgh-repo"
+                    checked={has(r)}
+                    disabled={!has(r) && picked.length >= REPO_MAX}
+                    onChange={(e) => setPicked(e.currentTarget.checked ? [...picked, r] : picked.filter((p) => p.repoId !== r.repoId))}
+                  />
+                )
+              })}
+            </Stack>
+          ) : (
+            <Text size="xs" c="dimmed" role="status">
+              No repositories match “{filter.trim()}”.
+            </Text>
+          )}
         </Stack>
       ) : (
         <>
           <Text size="sm">The GitHub App is not installed on any repo you can see.</Text>
           <Hint>
-            Install it on the repos your project uses: see <code>docs/integrations/github-app-setup.md</code>, step 2.
+            Install the GitHub App on the repositories your project uses on GitHub, then click Try again.
           </Hint>
         </>
       )}
@@ -110,13 +186,7 @@ export function RepoPicker({
           loading={busy}
           disabled={!repos}
           data-testid="tgh-repos-save"
-          onClick={async () => {
-            setBusy(true)
-            setSaveError(null)
-            const failed = await onSave(picked)
-            setBusy(false)
-            if (failed) setSaveError(failed)
-          }}
+          onClick={() => void runSave(picked)}
         >
           {saveLabel}
         </Button>

@@ -314,7 +314,7 @@ describe('invalidation', () => {
     expect(flow(calls)).toEqual(['pending:full', 'note:A:proj', 'invalidate:godot', 'invalidate:godot-shader', 'invalidate:godot-sidecar', 'pending:full'])
     expect(h.ports.enqueueAnalysisPending).toHaveBeenCalledTimes(2) // exactly one rerun, and a full one
     expect(h.ports.invalidateAnalyses.mock.calls.map((c) => c[1])).toEqual([
-      { sourceId: 'A', analyzer: 'godot', exts: ['tscn', 'tres', 'material'], folders: ['proj'] },
+      { sourceId: 'A', analyzer: 'godot', exts: ['tscn', 'escn', 'tres', 'material'], folders: ['proj'] },
       { sourceId: 'A', analyzer: 'godot-shader', exts: ['gdshader', 'gdshaderinc'], folders: ['proj'] },
       { sourceId: 'A', analyzer: 'godot-sidecar', exts: ['uid', 'import'], folders: ['proj'] },
     ])

@@ -27,7 +27,9 @@ export interface BuiltScene3d {
   radius: number
   empty: boolean
   sceneLights: THREE.Light[]
+  colliderCount: number
   setSceneLightsEnabled: (on: boolean) => void
+  setCollidersVisible: (on: boolean) => void
   setNodeVisible: (index: number, visible: boolean) => void
   setWireframe: (on: boolean) => void
   dispose: () => void
@@ -314,13 +316,68 @@ export function applySubMeshOverrides(
   return updated
 }
 
+async function loadSpriteTexture(url: string, signal: AbortSignal): Promise<THREE.Texture | null> {
+  try {
+    const res = await fetch(url, { signal })
+    if (!res.ok) return null
+    const blob = await res.blob()
+    const bmp = await createImageBitmap(blob)
+    if (signal.aborted) {
+      bmp.close()
+      return null
+    }
+    const tex = new THREE.Texture(bmp)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.needsUpdate = true
+    return tex
+  } catch {
+    return null
+  }
+}
+
+function makeLabel3dTexture(text: string, fontSize: number, modulate?: [number, number, number, number]): { tex: THREE.Texture | null; aspect: number } {
+  const safeText = text || 'Label3D'
+  const approxAspect = Math.max(1, safeText.length * 0.62)
+  if (typeof document === 'undefined') return { tex: null, aspect: approxAspect }
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return { tex: null, aspect: approxAspect }
+  const pxSize = Math.min(96, Math.max(16, fontSize))
+  ctx.font = `600 ${pxSize}px sans-serif`
+  const measured = ctx.measureText(safeText)
+  const w = Math.min(2048, Math.max(32, Math.ceil(measured.width + pxSize * 0.6)))
+  const h = Math.min(512, Math.max(24, Math.ceil(pxSize * 1.45)))
+  canvas.width = w
+  canvas.height = h
+  ctx.font = `600 ${pxSize}px sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  const [r, g, b, a] = modulate ?? [1, 1, 1, 1]
+  ctx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${a})`
+  ctx.fillText(safeText, w / 2, h / 2)
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  return { tex, aspect: w / h }
+}
+
 export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): Promise<BuiltScene3d> {
   const ownedGeometries: THREE.BufferGeometry[] = []
   const ownedMaterials: THREE.Material[] = []
   const ownedTextures: THREE.Texture[] = []
+  const ownedInstancedMeshes: THREE.InstancedMesh[] = []
+  const ownedSkeletons: THREE.Skeleton[] = []
   const loadedTemplates: THREE.Object3D[] = []
 
   const disposePartial = () => {
+    for (const im of ownedInstancedMeshes) im.dispose()
+    for (const sk of ownedSkeletons) {
+      try {
+        sk.dispose()
+      } catch {
+        // Skeleton may already be disposed.
+      }
+    }
     for (const g of ownedGeometries) g.dispose()
     for (const m of ownedMaterials) m.dispose()
     for (const t of ownedTextures) {
@@ -408,7 +465,25 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
     }
 
     const defaultMat = new THREE.MeshStandardMaterial({ color: '#b8bcc4', roughness: 0.65, metalness: 0.05 })
-    ownedMaterials.push(defaultMat)
+    const colliderMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', wireframe: true, transparent: true, opacity: 0.65 })
+    ownedMaterials.push(defaultMat, colliderMat)
+
+    // Preload unique Sprite3D texture URLs once.
+    const uniqueSpriteUrls = new Set<string>()
+    for (const n of source.nodes) {
+      if (n.sprite3d?.textureUrl) uniqueSpriteUrls.add(n.sprite3d.textureUrl)
+    }
+    const spriteTexMap = new Map<string, THREE.Texture>()
+    await Promise.all(
+      [...uniqueSpriteUrls].map(async (url) => {
+        if (signal.aborted) return
+        const tex = await loadSpriteTexture(url, signal)
+        if (tex) {
+          ownedTextures.push(tex)
+          spriteTexMap.set(url, tex)
+        }
+      }),
+    )
 
     // 2. Load each unique external 3D asset once and share templates across clones.
     const uniqueAssets = new Map<string, SceneModelAsset>()
@@ -439,10 +514,12 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
     const objects: THREE.Object3D[] = []
     const nodeModels = new Map<number, THREE.Object3D>()
     const sceneLights: THREE.Light[] = []
+    const colliderObjects: THREE.Object3D[] = []
+    const hasNonColliderContent = source.nodes.some((n) => !n.collider && Boolean(n.primitive || n.model || n.sprite3d || n.label3d))
 
     for (let i = 0; i < source.nodes.length; i++) {
       const node = source.nodes[i]!
-      const isSubOverrideOnly = Boolean(node.subNodePath && !node.primitive && !node.model && !node.light)
+      const isSubOverrideOnly = Boolean(node.subNodePath && !node.primitive && !node.model && !node.light && !node.sprite3d && !node.label3d)
       const group = new THREE.Group()
       group.name = node.name
       if (isSubOverrideOnly) group.userData.ggSubNodeOverride = true
@@ -452,43 +529,157 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
       const preferGltf = node.model?.kind === 'mesh'
       const overrideMat = node.materialKey ? resolveBuiltMat(node.materialKey, preferGltf) : undefined
 
-      if (node.primitive) {
+      if (node.sprite3d) {
+        const sp = node.sprite3d
+        const baseTex = sp.textureUrl ? spriteTexMap.get(sp.textureUrl) : undefined
+        let wPx = 64
+        let hPx = 64
+        let mat: THREE.MeshBasicMaterial
+        if (baseTex) {
+          const img = baseTex.image as { width?: number; height?: number }
+          const imgW = img?.width || 64
+          const imgH = img?.height || 64
+          const tex = baseTex.clone()
+          tex.needsUpdate = true
+          ownedTextures.push(tex)
+          if (sp.region && sp.region.w > 0 && sp.region.h > 0) {
+            wPx = sp.region.w
+            hPx = sp.region.h
+            tex.repeat.set(sp.region.w / imgW, sp.region.h / imgH)
+            tex.offset.set(sp.region.x / imgW, 1 - (sp.region.y + sp.region.h) / imgH)
+          } else {
+            const hf = sp.hframes && sp.hframes > 1 ? sp.hframes : 1
+            const vf = sp.vframes && sp.vframes > 1 ? sp.vframes : 1
+            wPx = imgW / hf
+            hPx = imgH / vf
+            if (hf > 1 || vf > 1) {
+              const fr = Math.max(0, Math.min(hf * vf - 1, sp.frame ?? 0))
+              const col = fr % hf
+              const row = Math.floor(fr / hf)
+              tex.repeat.set(1 / hf, 1 / vf)
+              tex.offset.set(col / hf, 1 - (row + 1) / vf)
+            }
+          }
+          const [r, g, b, a] = sp.modulate ?? [1, 1, 1, 1]
+          mat = new THREE.MeshBasicMaterial({
+            map: tex,
+            color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace),
+            transparent: true,
+            opacity: a,
+            alphaTest: 0.02,
+            side: THREE.DoubleSide,
+          })
+        } else {
+          const [r, g, b, a] = sp.modulate ?? [0.6, 0.72, 0.88, 0.85]
+          mat = new THREE.MeshBasicMaterial({
+            color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace),
+            transparent: true,
+            opacity: a,
+            side: THREE.DoubleSide,
+          })
+        }
+        ownedMaterials.push(mat)
+        const geo = new THREE.PlaneGeometry(Math.max(0.01, wPx * sp.pixelSize), Math.max(0.01, hPx * sp.pixelSize))
+        ownedGeometries.push(geo)
+        const mesh = new THREE.Mesh(geo, mat)
+        if (sp.flipH) mesh.scale.x = -1
+        if (sp.flipV) mesh.scale.y = -1
+        const ox = (sp.offset?.[0] ?? 0) * sp.pixelSize
+        const oy = (sp.offset?.[1] ?? 0) * sp.pixelSize
+        mesh.position.set(ox + (sp.centered ? 0 : (wPx * sp.pixelSize) / 2), oy + (sp.centered ? 0 : (hPx * sp.pixelSize) / 2), 0)
+        group.add(mesh)
+      } else if (node.label3d) {
+        const lbl = node.label3d
+        const { tex, aspect } = makeLabel3dTexture(lbl.text, lbl.fontSize, lbl.modulate)
+        if (tex) ownedTextures.push(tex)
+        const h = Math.max(0.05, lbl.fontSize * 1.45 * lbl.pixelSize)
+        const w = Math.max(0.05, h * aspect)
+        const geo = new THREE.PlaneGeometry(w, h)
+        ownedGeometries.push(geo)
+        const mat = tex
+          ? new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: false })
+          : new THREE.MeshBasicMaterial({ color: '#e2e8f0', transparent: true, opacity: 0.75, side: THREE.DoubleSide })
+        ownedMaterials.push(mat)
+        group.add(new THREE.Mesh(geo, mat))
+      } else if (node.primitive) {
         const geo = makePrimitiveGeometry(node.primitive)
         ownedGeometries.push(geo)
-        const mesh = new THREE.Mesh(geo, overrideMat ?? defaultMat)
-        mesh.castShadow = true
-        mesh.receiveShadow = true
-        group.add(mesh)
+        const mat = node.collider ? colliderMat : (overrideMat ?? defaultMat)
+        if (node.instances && node.instances.length > 0) {
+          // GPU instancing: collapse N identical primitive meshes (MultiMesh / GridMap) into 1 draw call.
+          const instMesh = new THREE.InstancedMesh(geo, mat, node.instances.length)
+          instMesh.castShadow = !node.collider
+          instMesh.receiveShadow = !node.collider
+          const dummy = new THREE.Object3D()
+          for (let k = 0; k < node.instances.length; k++) {
+            dummy.position.set(0, 0, 0)
+            dummy.quaternion.identity()
+            dummy.scale.set(1, 1, 1)
+            applySceneNodeTransform(dummy, node.instances[k])
+            dummy.updateMatrix()
+            instMesh.setMatrixAt(k, dummy.matrix)
+          }
+          instMesh.instanceMatrix.needsUpdate = true
+          instMesh.computeBoundingBox()
+          instMesh.computeBoundingSphere()
+          ownedInstancedMeshes.push(instMesh)
+          if (node.collider) colliderObjects.push(instMesh)
+          group.add(instMesh)
+        } else {
+          const mesh = new THREE.Mesh(geo, mat)
+          mesh.castShadow = !node.collider
+          mesh.receiveShadow = !node.collider
+          if (node.collider) colliderObjects.push(mesh)
+          group.add(mesh)
+        }
       } else if (node.model) {
         const tpl = templates.get(`${node.model.kind}:${node.model.url}`)
         if (tpl) {
-          const clone = SkeletonUtils.clone(tpl)
-          nodeModels.set(i, clone)
-          const surfaceMats = resolveSurfaceBuiltMats(node.surfaceMaterialKeys, preferGltf)
-          clone.traverse((o) => {
-            const m = o as THREE.Mesh
-            if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false
-            if (m.isMesh) {
-              m.castShadow = true
-              m.receiveShadow = true
-              if (overrideMat) m.material = overrideMat
+          const attachClone = (tr?: SceneNodeTransform) => {
+            const tplSkeletons = new Set<THREE.Skeleton>()
+            tpl.traverse((o) => {
+              if ((o as THREE.SkinnedMesh).isSkinnedMesh && (o as THREE.SkinnedMesh).skeleton) {
+                tplSkeletons.add((o as THREE.SkinnedMesh).skeleton)
+              }
+            })
+            const clone = SkeletonUtils.clone(tpl)
+            clone.traverse((o) => {
+              const sk = (o as THREE.SkinnedMesh).isSkinnedMesh ? (o as THREE.SkinnedMesh).skeleton : undefined
+              if (sk && !tplSkeletons.has(sk) && !ownedSkeletons.includes(sk)) ownedSkeletons.push(sk)
+            })
+            if (!tr) nodeModels.set(i, clone)
+            else applySceneNodeTransform(clone, tr)
+            const surfaceMats = resolveSurfaceBuiltMats(node.surfaceMaterialKeys, preferGltf)
+            clone.traverse((o) => {
+              const m = o as THREE.Mesh
+              if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false
+              if (m.isMesh) {
+                m.castShadow = true
+                m.receiveShadow = true
+                if (overrideMat) m.material = overrideMat
+              }
+            })
+            if (!overrideMat && surfaceMats) {
+              let meshes = clone.children.filter((c): c is THREE.Mesh => (c as THREE.Mesh).isMesh)
+              if (meshes.length === 0) {
+                const all: THREE.Mesh[] = []
+                clone.traverse((o) => {
+                  if ((o as THREE.Mesh).isMesh) all.push(o as THREE.Mesh)
+                })
+                meshes = all
+              }
+              for (const [idxStr, mat] of Object.entries(surfaceMats)) {
+                const idx = Number(idxStr)
+                if (idx >= 0 && idx < meshes.length) meshes[idx]!.material = mat
+              }
             }
-          })
-          if (!overrideMat && surfaceMats) {
-            let meshes = clone.children.filter((c): c is THREE.Mesh => (c as THREE.Mesh).isMesh)
-            if (meshes.length === 0) {
-              const all: THREE.Mesh[] = []
-              clone.traverse((o) => {
-                if ((o as THREE.Mesh).isMesh) all.push(o as THREE.Mesh)
-              })
-              meshes = all
-            }
-            for (const [idxStr, mat] of Object.entries(surfaceMats)) {
-              const idx = Number(idxStr)
-              if (idx >= 0 && idx < meshes.length) meshes[idx]!.material = mat
-            }
+            group.add(clone)
           }
-          group.add(clone)
+          if (node.instances && node.instances.length > 0) {
+            for (const tr of node.instances.slice(0, 64)) attachClone(tr)
+          } else {
+            attachClone()
+          }
         }
       }
 
@@ -530,6 +721,10 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
     }
 
     // 4. Stage once: center X/Z and place bottom at y = 0.
+    // Hide colliders before framing when real meshes exist so bounds focus on visual geometry.
+    if (hasNonColliderContent && colliderObjects.length > 0) {
+      for (const c of colliderObjects) c.visible = false
+    }
     content.updateMatrixWorld(true)
     const { box } = fitBounds(content)
     const scene = new THREE.Group()
@@ -547,10 +742,14 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
       content,
       nodeObjects: objects,
       radius,
-      empty: !hasGeometry(content),
+      empty: !hasGeometry(content) && colliderObjects.length === 0,
       sceneLights,
+      colliderCount: colliderObjects.length,
       setSceneLightsEnabled: (on: boolean) => {
         for (const l of sceneLights) l.visible = on
+      },
+      setCollidersVisible: (on: boolean) => {
+        for (const c of colliderObjects) c.visible = on
       },
       setNodeVisible: (index: number, visible: boolean) => {
         const obj = objects[index]

@@ -181,7 +181,7 @@ describe('godotAnalyzer', () => {
     const rm = await godotAnalyzer.analyze({ file: docOf('m.tres'), access })
     expect(rm.tags).toEqual(['godot', 'godot-resource', 'material', 'godot-material', 'material:pbr'])
     const rs = await godotAnalyzer.analyze({ file: docOf('s.tscn'), access })
-    expect(rs.tags).toEqual(['godot', 'godot-scene', 'has-sprite', 'animated'])
+    expect(rs.tags).toEqual(['godot', 'godot-scene', 'has-sprite', 'godot-2d', 'animated'])
   })
 
   it('fails with EngineParseError on a malformed file', async () => {

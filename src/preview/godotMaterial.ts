@@ -12,9 +12,7 @@ import type {
   GodotSkyMaterialData,
   MaterialTexRef,
 } from '@/engine/godot/material'
-import { usesOf } from '@/model/references'
-import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS, HDR_IMAGE_EXTS } from '@/engine/image/exts'
-
+import { createGodotRefResolver, type GodotRefResolver } from './godotRefs'
 import type { MaterialSource, PreviewSource } from './types'
 
 type Id = string | number
@@ -26,10 +24,6 @@ interface FileRow {
   status: string
 }
 
-const rawUrl = (id: Id) => `/files/${id}/raw`
-/** The browser's own formats from /raw; TGA, DDS, PCX, BMP and TIFF as a PNG decoded by /files/:id/image. */
-const textureUrl = (id: Id, ext: string) => (DECODED_IMAGE_EXTS.has(ext) ? `/files/${id}/image` : rawUrl(id))
-const extOf = (f: { name: string; ext?: string | null }) => (f.ext ?? f.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /** Resolves Godot ext_resource texture refs to app /files/:id/raw URLs via path and uid:// references. */
@@ -38,54 +32,14 @@ export async function resolveGodotTextureMap(
   fileId: Id,
   extResources: Record<string, unknown>[],
   slots: { slot: string; ref: MaterialTexRef | undefined }[],
+  resolver?: GodotRefResolver,
 ): Promise<{
   textures: MaterialSource['textures']
   missingSlots: MaterialSource['missingSlots']
 }> {
   const textures: MaterialSource['textures'] = {}
   const missingSlots: MaterialSource['missingSlots'] = []
-
-  const extNeeded = slots.filter((s): s is { slot: string; ref: Extract<MaterialTexRef, { kind: 'ext' }> } => s.ref?.kind === 'ext')
-  const byPath = new Map<string, Id>()
-  const byUid = new Map<string, Id>()
-
-  // 1. Direct path-resolved IDs from godot analyzer metadata.
-  for (const e of extResources) {
-    if (typeof e.path === 'string' && (typeof e.fileRecordId === 'string' || typeof e.fileRecordId === 'number')) {
-      byPath.set(e.path, e.fileRecordId)
-      if (typeof e.uid === 'string') byUid.set(e.uid, e.fileRecordId)
-    }
-  }
-
-  // 2. Also consult file-references (resolves uid:// moves and case-insensitive matches!).
-  if (extNeeded.length > 0) {
-    const uses = await usesOf(payload, String(fileId), { limit: 200 }).catch(() => [])
-    for (const u of uses) {
-      if (!u.target || u.target.status !== 'present') continue
-      if (u.targetKey) byUid.set(u.targetKey, u.target.id)
-      if (u.targetPath) byPath.set(`res://${u.targetPath}`, u.target.id)
-    }
-  }
-
-  // Batch load candidate file records to verify present, non-code, and browser-decodable image extension.
-  const candidateIds = new Set<Id>()
-  for (const { ref } of extNeeded) {
-    const id = byPath.get(ref.path) ?? (ref.uid ? byUid.get(ref.uid) : undefined)
-    if (id !== undefined) candidateIds.add(id)
-  }
-  const filesById = new Map<string, FileRow>()
-  if (candidateIds.size > 0) {
-    const idList = [...candidateIds].slice(0, 200)
-    const res = await payload.find({
-      collection: 'files',
-      where: { id: { in: idList } },
-      depth: 0,
-      limit: idList.length,
-      pagination: false,
-      overrideAccess: true,
-    })
-    for (const d of res.docs as unknown as FileRow[]) filesById.set(String(d.id), d)
-  }
+  const activeResolver = resolver ?? createGodotRefResolver(payload)
 
   for (const { slot, ref } of slots) {
     if (!ref) continue
@@ -93,22 +47,14 @@ export async function resolveGodotTextureMap(
       textures[slot] = { procedural: ref.texture }
       continue
     }
-    const id = byPath.get(ref.path) ?? (ref.uid ? byUid.get(ref.uid) : undefined)
-    const doc = id !== undefined ? filesById.get(String(id)) : undefined
-    if (!doc || doc.status !== 'present' || doc.class === 'code') {
-      missingSlots.push({ slot, rawPath: ref.path, reason: 'file not found in indexed folder' })
+    const res = await activeResolver.resolveTextureRef(fileId, extResources, ref, {
+      allowHdr: slot === 'panorama',
+    })
+    if ('reason' in res) {
+      missingSlots.push({ slot, rawPath: ref.path, reason: res.reason })
       continue
     }
-    const ext = extOf(doc)
-    if (slot === 'panorama' && HDR_IMAGE_EXTS.has(ext)) {
-      textures[slot] = { url: rawUrl(doc.id), rawPath: ref.path }
-      continue
-    }
-    if (!BROWSER_IMAGE_EXTS.has(ext) && !DECODED_IMAGE_EXTS.has(ext)) {
-      missingSlots.push({ slot, rawPath: ref.path, reason: `.${ext || 'unknown'} textures cannot be decoded in the browser` })
-      continue
-    }
-    textures[slot] = { url: textureUrl(doc.id, ext), rawPath: ref.path }
+    textures[slot] = { url: res.url, rawPath: ref.path }
   }
 
   return { textures, missingSlots }

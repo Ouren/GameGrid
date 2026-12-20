@@ -1,6 +1,6 @@
 import type { WizardStepIndex } from './SetupWizardShell'
 
-export function welcomeMeta(step: WizardStepIndex, rerun: boolean): { title: string; subtitle?: string } {
+export function welcomeMeta(step: WizardStepIndex, rerun: boolean, newProject = false): { title: string; subtitle?: string } {
   switch (step) {
     case 0:
       return {
@@ -13,19 +13,23 @@ export function welcomeMeta(step: WizardStepIndex, rerun: boolean): { title: str
       }
     case 2:
       return {
-        title: rerun ? 'Manage your project' : 'Set up your project',
-        subtitle: rerun
-          ? 'Update or create a project, and optionally attach local game folders.'
-          : 'Name your first project and optionally attach a local game folder.',
+        title: newProject ? 'Create a new project' : rerun ? 'Manage your project' : 'Set up your project',
+        subtitle: newProject
+          ? 'Name your project and optionally attach its local game folders.'
+          : rerun
+            ? 'Update or create a project, and optionally attach local game folders.'
+            : 'Name your first project and optionally attach a local game folder.',
       }
     case 3:
       return {
-        title: 'Connect services (optional)',
-        subtitle: 'Attach external services to your workspace, starting with GitHub.',
+        title: newProject ? 'Connect GitHub issues (optional)' : 'Connect services (optional)',
+        subtitle: newProject
+          ? 'Link a repository so issues stay synced with Tasks automatically.'
+          : 'Attach external services to your workspace, starting with GitHub.',
       }
     case 4:
       return {
-        title: 'Completing the GameGrid Setup Wizard',
+        title: newProject ? 'Your new project is ready' : 'Completing the GameGrid Setup Wizard',
       }
   }
 }

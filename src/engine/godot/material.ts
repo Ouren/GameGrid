@@ -17,6 +17,7 @@ import type {
   TextureFilter,
 } from '../scene3d'
 import type { GodotDoc, GodotExtResource, GodotSubResource, GodotValue } from './parse'
+import { color3 as readColor3, color4 as readColor4, ctorArgs, indexExtResources, refOf, vec2Any, vec3Any } from './values'
 
 export type { ProceduralTextureDef }
 
@@ -83,48 +84,21 @@ export type GodotMaterialData =
 const MAX_SHADER_PARAMS = 256
 const MAX_GRADIENT_STOPS = 16
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const num = (v: GodotValue | undefined, fallback: number, min = -1e6, max = 1e6): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback
 const int = (v: GodotValue | undefined, fallback: number, min = 0, max = 100): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.trunc(v))) : fallback
 const bool = (v: GodotValue | undefined, fallback: boolean): boolean => (typeof v === 'boolean' ? v : fallback)
 
-function ctorArgs(v: GodotValue | undefined, expected: string): number[] | null {
-  if (!isObj(v)) return null
-  const r = v as Record<string, unknown>
-  if (r.ctor !== expected || !Array.isArray(r.args)) return null
-  return r.args.every((n): n is number => typeof n === 'number' && Number.isFinite(n)) ? r.args : null
-}
-
-function color4(v: GodotValue | undefined, fallback: [number, number, number, number]): [number, number, number, number] {
-  const a = ctorArgs(v, 'Color')
-  if (!a || a.length < 3) return fallback
-  return [a[0]!, a[1]!, a[2]!, a.length >= 4 ? a[3]! : 1]
-}
-
-function color3(v: GodotValue | undefined, fallback: [number, number, number]): [number, number, number] {
-  const a = ctorArgs(v, 'Color')
-  if (!a || a.length < 3) return fallback
-  return [a[0]!, a[1]!, a[2]!]
-}
-
-function vec2(v: GodotValue | undefined, fallback: [number, number]): [number, number] {
-  const a = ctorArgs(v, 'Vector2') ?? ctorArgs(v, 'Vector2i')
-  return a && a.length >= 2 ? [a[0]!, a[1]!] : fallback
-}
-
-function vec3(v: GodotValue | undefined, fallback: [number, number, number]): [number, number, number] {
-  const a = ctorArgs(v, 'Vector3') ?? ctorArgs(v, 'Vector3i')
-  return a && a.length >= 3 ? [a[0]!, a[1]!, a[2]!] : fallback
-}
-
-function refOf(v: GodotValue | undefined): { ref: 'ext' | 'sub'; id: string } | null {
-  if (!isObj(v)) return null
-  const r = v as Record<string, unknown>
-  if ((r.ref !== 'ext' && r.ref !== 'sub') || typeof r.id !== 'string') return null
-  return { ref: r.ref, id: r.id }
-}
+const color4 = (v: GodotValue | undefined, fallback: [number, number, number, number]): [number, number, number, number] =>
+  readColor4(v, fallback)
+const color3 = (
+  v: GodotValue | undefined,
+  fallback: [number, number, number],
+  opts?: { hdr?: boolean },
+): [number, number, number] => readColor3(v, fallback, opts)
+const vec2 = (v: GodotValue | undefined, fallback: [number, number]): [number, number] => vec2Any(v) ?? fallback
+const vec3 = (v: GodotValue | undefined, fallback: [number, number, number]): [number, number, number] => vec3Any(v) ?? fallback
 
 function extractGradient(sub: GodotSubResource | undefined): { offsets: number[]; colors: number[] } {
   const props = sub?.props
@@ -272,7 +246,7 @@ export function extractGodotPbrProps(
     normalScale: num(props.normal_scale, 1, -16, 16),
     ...(normalTexture ? { normalTexture } : {}),
     emissionEnabled: bool(props.emission_enabled, false),
-    emissionColor: color3(props.emission, [0, 0, 0]),
+    emissionColor: color3(props.emission, [0, 0, 0], { hdr: true }),
     emissionEnergy: num(props.emission_energy_multiplier, 1, 0, 16),
     emissionOperator: int(props.emission_operator, 0, 0, 1) === 1 ? 'multiply' : 'add',
     ...(emissionTexture ? { emissionTexture } : {}),
@@ -501,13 +475,12 @@ export function extractGodotMaterial(doc: GodotDoc): GodotMaterialData | null {
   if (doc.kind !== 'resource' || !doc.resourceType) return null
   const rt = doc.resourceType
   const props = doc.resourceProps ?? {}
-  const extById = new Map<string, GodotExtResource>()
-  for (const e of doc.extResources) if (!extById.has(e.id)) extById.set(e.id, e)
+  const extById = indexExtResources(doc.extResources)
   const subById = new Map<string, GodotSubResource>()
   for (const s of doc.subResources) if (!subById.has(s.id)) subById.set(s.id, s)
 
-  if (rt === 'StandardMaterial3D' || rt === 'ORMMaterial3D') {
-    return extractGodotPbrProps(rt, props, extById, subById)
+  if (rt === 'StandardMaterial3D' || rt === 'ORMMaterial3D' || rt === 'SpatialMaterial') {
+    return extractGodotPbrProps(rt === 'SpatialMaterial' ? 'StandardMaterial3D' : rt, props, extById, subById)
   }
 
   if (rt === 'CanvasItemMaterial') {

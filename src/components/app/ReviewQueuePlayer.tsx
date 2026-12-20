@@ -120,6 +120,7 @@ export function ReviewQueuePlayer({
   const stageRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLDivElement>(null)
   const replyInputRef = useRef<HTMLInputElement>(null)
+  const loadSeqRef = useRef(0)
   const [replyPending, setReplyPending] = useState(false)
   const [replyDraft, setReplyDraft] = useState<{ raw: unknown; preview: ReviewReplyPreview } | null>(null)
 
@@ -156,11 +157,13 @@ export function ReviewQueuePlayer({
     (nextIdx: number) => {
       if (nextIdx < 0 || nextIdx >= queueIds.length) return
       const targetId = queueIds[nextIdx]!
+      const seq = ++loadSeqRef.current
       setIndex(nextIdx)
       setMsg(null)
       resetSpatialState()
       startLoad(async () => {
         const res = await loadReviewItemAction(targetId)
+        if (seq !== loadSeqRef.current) return
         if (!res.ok) {
           setMsg({ text: res.error, bad: true })
           return
@@ -174,8 +177,11 @@ export function ReviewQueuePlayer({
 
   const reloadCurrent = useCallback(() => {
     if (!item) return
+    const targetId = item.versionId
+    const seq = ++loadSeqRef.current
     startLoad(async () => {
-      const res = await loadReviewItemAction(item.versionId)
+      const res = await loadReviewItemAction(targetId)
+      if (seq !== loadSeqRef.current) return
       if (res.ok) setItem(res.item)
     })
   }, [item])
@@ -311,8 +317,22 @@ export function ReviewQueuePlayer({
         return
       }
       const html = await res.text()
-      const slug = playlist.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'queue'
-      const filename = `review-pack-${slug}.html`
+      const cd = res.headers.get('content-disposition') ?? ''
+      const extMatch = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/i.exec(cd)
+      let parsedName = ''
+      if (extMatch?.[1]) {
+        try {
+          parsedName = decodeURIComponent(extMatch[1].trim())
+        } catch {
+          parsedName = extMatch[1].trim()
+        }
+      } else {
+        const quoted = /filename\s*=\s*"([^"]+)"/i.exec(cd)
+        const token = /filename\s*=\s*([^;\s]+)/i.exec(cd)
+        parsedName = (quoted?.[1] ?? token?.[1] ?? '').trim()
+      }
+      const safeName = parsedName.replace(/[/\\]+/g, '')
+      const filename = safeName || `review-pack-${playlist.id}.html`
       const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }))
       const a = document.createElement('a')
       a.href = url
@@ -335,9 +355,16 @@ export function ReviewQueuePlayer({
     if (!file) return
     setReplyPending(true)
     setMsg(null)
+    let raw: unknown
     try {
       const text = await file.text()
-      const raw = JSON.parse(text) as unknown
+      raw = JSON.parse(text) as unknown
+    } catch {
+      setMsg({ text: 'Invalid JSON in selected feedback reply file.', bad: true })
+      setReplyPending(false)
+      return
+    }
+    try {
       const res = await fetch(`/runtime/review/${playlist.id}/import-reply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -350,7 +377,7 @@ export function ReviewQueuePlayer({
       }
       setReplyDraft({ raw, preview: data.preview })
     } catch {
-      setMsg({ text: 'Invalid JSON in selected feedback reply file.', bad: true })
+      setMsg({ text: 'Could not upload feedback reply file.', bad: true })
     } finally {
       setReplyPending(false)
     }
@@ -368,17 +395,17 @@ export function ReviewQueuePlayer({
       })
       const data = (await res.json().catch(() => null)) as {
         ok?: boolean
-        applied?: { appliedStatuses: number; notesCreated: number; skippedMissing: number }
+        applied?: { appliedStatuses: number; notesCreated: number; skippedMissing: number; skippedOutOfQueue?: number }
         error?: string
       } | null
       if (!res.ok || !data?.ok || !data.applied) {
         setMsg({ text: data?.error || 'Could not apply feedback reply.', bad: true })
         return
       }
-      const { appliedStatuses, notesCreated, skippedMissing } = data.applied
+      const { appliedStatuses, notesCreated, skippedMissing, skippedOutOfQueue } = data.applied
       setReplyDraft(null)
       setMsg({
-        text: `Imported feedback: ${appliedStatuses} status update(s), ${notesCreated} note(s)${skippedMissing ? `, ${skippedMissing} missing skipped` : ''}.`,
+        text: `Imported feedback: ${appliedStatuses} status update(s), ${notesCreated} note(s)${skippedMissing ? `, ${skippedMissing} missing skipped` : ''}${skippedOutOfQueue ? `, ${skippedOutOfQueue} out-of-queue skipped` : ''}.`,
         bad: false,
       })
       reloadCurrent()
@@ -561,9 +588,23 @@ export function ReviewQueuePlayer({
               {replyDraft.preview.missingVersions.length
                 ? ` ${replyDraft.preview.missingVersions.length} version(s) not found in this workspace and will be skipped.`
                 : ''}
+              {replyDraft.preview.outOfQueueVersions.length
+                ? ` ${replyDraft.preview.outOfQueueVersions.length} version(s) are outside this review queue and will be skipped.`
+                : ''}
             </Text>
             <Group gap="xs">
-              <Button size="compact-sm" color="blue" loading={replyPending} onClick={applyImportedReply} data-testid="review-reply-apply">
+              <Button
+                size="compact-sm"
+                color="blue"
+                loading={replyPending}
+                disabled={
+                  replyDraft.preview.statusChanges === 0 &&
+                  replyDraft.preview.notesToAdd === 0 &&
+                  replyDraft.preview.strokesToAdd === 0
+                }
+                onClick={applyImportedReply}
+                data-testid="review-reply-apply"
+              >
                 Apply feedback
               </Button>
               <Button size="compact-sm" variant="default" disabled={replyPending} onClick={() => setReplyDraft(null)}>

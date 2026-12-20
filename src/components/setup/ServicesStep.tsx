@@ -14,12 +14,14 @@ export function ServicesStep({
   projectId,
   projectName,
   onGithubSummaryChange,
+  githubCommitRef,
 }: {
   selected: readonly SetupServiceId[]
   onToggle: (id: SetupServiceId, checked: boolean) => void
   projectId: number
   projectName: string
   onGithubSummaryChange: (summary: GithubSetupSummary) => void
+  githubCommitRef?: React.MutableRefObject<(() => Promise<boolean>) | null>
 }) {
   const services = availableServices()
   const githubChecked = selected.includes('github')
@@ -59,7 +61,12 @@ export function ServicesStep({
       </Text>
 
       {githubChecked ? (
-        <GithubServicePanel projectId={projectId} projectName={projectName} onSummaryChange={onGithubSummaryChange} />
+        <GithubServicePanel
+          projectId={projectId}
+          projectName={projectName}
+          onSummaryChange={onGithubSummaryChange}
+          commitPendingRef={githubCommitRef}
+        />
       ) : null}
     </div>
   )

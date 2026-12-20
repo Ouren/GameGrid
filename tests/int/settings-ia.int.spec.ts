@@ -70,6 +70,7 @@ const ALL_SECTION_IDS = [
   'h-units',
   'h-tools',
   'h-fileBrowser',
+  'h-textPreview',
   'h-viewport',
   'h-projects',
   'h-tasks',
@@ -209,7 +210,7 @@ describe('SettingsForm IA: category filter, live search, hash routing & copy', (
     expect(byTestId('settings-search-clear')).not.toBeNull()
     expect(document.getElementById('h-quake-palette')).not.toBeNull()
     expect(document.getElementById('h-appearance')).toBeNull()
-    expect(byTestId('settings-filter-count')?.textContent).toContain('Showing 1 of 21 settings.')
+    expect(byTestId('settings-filter-count')?.textContent).toContain('Showing 1 of 22 settings.')
 
     // Clear button restores all sections.
     await click(byTestId('settings-search-clear'))
@@ -217,6 +218,11 @@ describe('SettingsForm IA: category filter, live search, hash routing & copy', (
     expect(byTestId('settings-search-clear')).toBeNull()
     expect(document.getElementById('h-appearance')).not.toBeNull()
     expect(document.getElementById('h-quake-palette')).not.toBeNull()
+
+    await typeInto(search, 'syntax')
+    expect(document.getElementById('h-textPreview')).not.toBeNull()
+    expect(document.getElementById('h-viewport')).toBeNull()
+    await click(byTestId('settings-search-clear'))
 
     // No-match query shows empty state with Clear filter button.
     await typeInto(search, 'zzzz-no-such-setting')
@@ -279,7 +285,7 @@ describe('SettingsForm IA: category filter, live search, hash routing & copy', (
     // Group headings are <h2>; inner cards rendered by SettingsForm and QuakePaletteSettings are <h3>.
     expect(document.getElementById('g-you-h')?.tagName).toBe('H2')
     expect(document.getElementById('g-project-h')?.tagName).toBe('H2')
-    for (const id of ['h-prof', 'h-appearance', 'h-density', 'h-motion', 'h-units', 'h-fileBrowser', 'h-viewport', 'h-projects', 'h-quake-palette', 'h-gh', 'h-io', 'h-setup', 'h-credits']) {
+    for (const id of ['h-prof', 'h-appearance', 'h-density', 'h-motion', 'h-units', 'h-fileBrowser', 'h-textPreview', 'h-viewport', 'h-projects', 'h-quake-palette', 'h-gh', 'h-io', 'h-setup', 'h-credits']) {
       expect(document.getElementById(id)?.tagName, `#${id} should be H3`).toBe('H3')
     }
 

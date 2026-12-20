@@ -46,16 +46,21 @@ interface Part {
 function parts(root: THREE.Object3D): Part[] {
   root.updateMatrixWorld(true)
   const found: Part[] = []
-  root.traverse((o) => {
+  root.traverseVisible((o) => {
     const mesh = o as THREE.Mesh
     if (!mesh.geometry) return
     const skinned = (o as THREE.SkinnedMesh).isSkinnedMesh === true
+    const instanced = (o as THREE.InstancedMesh).isInstancedMesh === true
     let local: THREE.Box3 | null
     if (skinned) {
       const s = o as THREE.SkinnedMesh
       s.skeleton.update()
       s.computeBoundingBox()
       local = s.boundingBox
+    } else if (instanced) {
+      const im = o as THREE.InstancedMesh
+      if (im.boundingBox === null) im.computeBoundingBox()
+      local = im.boundingBox
     } else {
       if (mesh.geometry.boundingBox === null) mesh.geometry.computeBoundingBox()
       local = mesh.geometry.boundingBox

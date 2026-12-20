@@ -4,12 +4,16 @@ import type {
   PbrMaterialData,
   ProceduralTextureDef,
   SceneEnvironment,
+  SceneLabel3d,
   SceneLight,
   SceneNodeTransform,
   ScenePreviewEngine,
   ScenePrimitiveMesh,
+  SceneSprite3d,
 } from '@/engine/scene3d'
+import type { GodotScene2dRect, GodotScene2dShape, GodotScene2dTransform } from '@/engine/godot/scene2d'
 import type { AudioFacts } from './audio'
+import type { TextLanguage } from './textDocument'
 
 /** Most files the palette list holds (GET /quake/palette), beside a saved choice from past it. */
 export const QUAKE_PALETTE_CANDIDATES = 200
@@ -99,6 +103,10 @@ export interface SceneResolvedNode {
   transform?: SceneNodeTransform
   model?: SceneModelAsset
   primitive?: ScenePrimitiveMesh
+  sprite3d?: SceneSprite3d
+  label3d?: SceneLabel3d
+  instances?: SceneNodeTransform[]
+  collider?: true
   materialKey?: string
   surfaceMaterialKeys?: Record<number, string>
   subNodePath?: string
@@ -119,6 +127,77 @@ export interface Scene3dSource {
     nodeCount: number
     meshCount: number
     lightCount: number
+    subSceneCount: number
+    colliderCount?: number
+  }
+}
+
+export interface Scene2dResolvedTex {
+  url: string
+  region?: { x: number; y: number; w: number; h: number }
+}
+
+export interface Scene2dResolvedNode {
+  name: string
+  type?: string
+  parent: number
+  visible?: false
+  zIndex?: number
+  layer?: number
+  modulate?: [number, number, number, number]
+  transform?: GodotScene2dTransform
+  rect?: GodotScene2dRect
+  sprite?: {
+    tex?: Scene2dResolvedTex
+    hframes?: number
+    vframes?: number
+    frame?: number
+    centered: boolean
+    offset?: [number, number]
+    flipH?: boolean
+    flipV?: boolean
+  }
+  control?: {
+    kind: 'panel' | 'color-rect' | 'texture-rect' | 'nine-patch' | 'button' | 'label' | 'input' | 'progress' | 'container' | 'generic'
+    color?: [number, number, number, number]
+    text?: string
+    tex?: Scene2dResolvedTex
+  }
+  polygon?: {
+    points: [number, number][]
+    color?: [number, number, number, number]
+    tex?: Scene2dResolvedTex
+  }
+  line?: {
+    points: [number, number][]
+    width: number
+    color?: [number, number, number, number]
+    closed?: boolean
+  }
+  collider?: GodotScene2dShape
+  camera?: { zoom: [number, number]; offset?: [number, number] }
+  tileMap?: {
+    tileSize: [number, number]
+    sources: Record<number, { url?: string; regionSize: [number, number] }>
+    cells: [number, number, number, number, number][]
+  }
+}
+
+/** Resolved Godot 2D / UI / TileMap scene preview source. */
+export interface GodotScene2dSource {
+  kind: 'godot-scene-2d'
+  sceneKind: '2d' | 'ui' | 'tilemap'
+  fileRecordId: string | number
+  nodes: Scene2dResolvedNode[]
+  missingAssets: { path: string; reason: string }[]
+  truncated?: boolean
+  stats: {
+    nodeCount: number
+    spriteCount: number
+    controlCount: number
+    tileCount: number
+    shapeCount: number
+    colliderCount: number
     subSceneCount: number
   }
 }
@@ -270,6 +349,8 @@ export type PreviewSource =
   | MaterialSource
   | GodotShaderSource
   | Scene3dSource
+  | GodotScene2dSource
+  | { kind: 'text'; url: string; fileName: string; ext: string; language: TextLanguage; size?: number }
   | { kind: 'none'; reason: string }
 
 /** Every source the 3D viewer, the poster renderer and loadModel can draw. */

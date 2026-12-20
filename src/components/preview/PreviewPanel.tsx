@@ -19,11 +19,13 @@ const MeshViewer = dynamic(() => import('./MeshViewer').then((m) => m.MeshViewer
 const SpritePlayer = dynamic(() => import('./SpritePlayer').then((m) => m.SpritePlayer), { ssr: false })
 const HdrExrViewer = dynamic(() => import('./HdrExrViewer').then((m) => m.HdrExrViewer), { ssr: false })
 const FontViewer = dynamic(() => import('./FontViewer').then((m) => m.FontViewer), { ssr: false })
+const TextDocumentViewer = dynamic(() => import('./TextDocumentViewer').then((m) => m.TextDocumentViewer), { ssr: false })
 // Lazy: the map viewer and its worker load only for a .map.
 const QuakeMapViewer = dynamic(() => import('./quake/QuakeMapViewer').then((m) => m.QuakeMapViewer), { ssr: false })
 const QuakeWadViewer = dynamic(() => import('./quake/QuakeWadViewer').then((m) => m.QuakeWadViewer), { ssr: false })
 const MaterialViewer = dynamic(() => import('./scene3d/MaterialViewer').then((m) => m.MaterialViewer), { ssr: false })
 const SceneViewer = dynamic(() => import('./scene3d/SceneViewer').then((m) => m.SceneViewer), { ssr: false })
+const GodotScene2dViewer = dynamic(() => import('./godot/GodotScene2dViewer').then((m) => m.GodotScene2dViewer), { ssr: false })
 const ShaderViewer = dynamic(() => import('./godot/ShaderViewer').then((m) => m.ShaderViewer), { ssr: false })
 const GmTilesetViewer = dynamic(() => import('./gamemaker/GmTilesetViewer').then((m) => m.GmTilesetViewer), { ssr: false })
 const GmFontViewer = dynamic(() => import('./gamemaker/GmFontViewer').then((m) => m.GmFontViewer), { ssr: false })
@@ -99,6 +101,7 @@ function PanelBody({ source, viewport, onViewportChange, sync, audible, changedF
         {source.kind === 'quake-wad' && <QuakeWadViewer source={source} onRendered={onRendered} onEmpty={onEmpty} />}
         {source.kind === 'material' && <MaterialViewer source={source} onRendered={onRendered} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
         {source.kind === 'scene-3d' && <SceneViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
+        {source.kind === 'godot-scene-2d' && <GodotScene2dViewer source={source} onRendered={onRendered} onEmpty={onEmpty} />}
         {source.kind === 'godot-shader' && <ShaderViewer source={source} onRendered={onRendered} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
         {source.kind === 'gm-tileset' && <GmTilesetViewer source={source} onRendered={onRendered} />}
         {source.kind === 'gm-font' && <GmFontViewer source={source} onRendered={onRendered} />}
@@ -109,6 +112,7 @@ function PanelBody({ source, viewport, onViewportChange, sync, audible, changedF
         {source.kind === 'image' && <TextureInspector url={source.url} onRendered={onRendered} />}
         {source.kind === 'hdr-image' && <HdrExrViewer source={source} onRendered={onRendered} />}
         {source.kind === 'font' && <FontViewer source={source} onRendered={onRendered} />}
+        {source.kind === 'text' && <TextDocumentViewer source={source} onRendered={onRendered} />}
       </PreviewErrorBoundary>
       {source.kind === 'none' && <p role="status">{source.reason === 'excluded (code)' ? 'excluded (code)' : `No preview: ${source.reason}`}</p>}
     </div>

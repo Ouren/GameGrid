@@ -63,7 +63,13 @@ describe('changing a connection’s repositories', () => {
     // Connecting adds the repo: it is read at once, and its issue is offered, not imported.
     expect(created.added).toEqual(['studio/old-game'])
     expect(created.sync).toMatchObject({ state: 'idle', items: 1 })
-    expect(created.connection.importable).toEqual({ count: 1, capped: false, byRepo: { 'studio/old-game': 1 } })
+    expect(created.connection.importable).toEqual({
+      count: 1,
+      openCount: 1,
+      capped: false,
+      byRepo: { 'studio/old-game': 1 },
+      openByRepo: { 'studio/old-game': 1 },
+    })
     expect(await all('tasks', { project: { equals: project.id } })).toHaveLength(0)
     await H.handleImport(payload, String(id), send('POST', `/runtime/task-connections/${id}/import`, { filter: {}, dryRun: false }))
     const oldTask = (await all('tasks', { project: { equals: project.id } }))[0]!
@@ -88,12 +94,24 @@ describe('changing a connection’s repositories', () => {
     expect(repoOut(saved.json, 'studio/new-game').sync.lastSyncedAt).toEqual(expect.any(String))
     // Nothing became a task: the offer counts the issues, as the import itself would.
     expect((await all('tasks', { project: { equals: project.id } })).map((t) => t.title)).toEqual(['Old bug'])
-    expect(saved.json.connection.importable).toEqual({ count: 2, capped: false, byRepo: { 'studio/new-game': 2 } })
+    expect(saved.json.connection.importable).toEqual({
+      count: 2,
+      openCount: 1,
+      capped: false,
+      byRepo: { 'studio/new-game': 2 },
+      openByRepo: { 'studio/new-game': 1 },
+    })
     expect((await importDry(id, { repo: 'studio/new-game', state: 'all' })).count).toBe(2)
 
     // Once imported, the offer is gone.
     await H.handleImport(payload, String(id), send('POST', `/runtime/task-connections/${id}/import`, { filter: { repo: 'studio/new-game', state: 'all' }, dryRun: false }))
-    expect((await syncNow(id)).json.connection.importable).toEqual({ count: 0, capped: false, byRepo: {} })
+    expect((await syncNow(id)).json.connection.importable).toEqual({
+      count: 0,
+      openCount: 0,
+      capped: false,
+      byRepo: {},
+      openByRepo: {},
+    })
   })
 
   it('a repo added clears lastPolledAt, so the timer counts from its first read, not from the old list', async () => {
@@ -170,7 +188,13 @@ describe('changing a connection’s repositories', () => {
     expect(queued).toBe(1)
     expect(saved.json.sync).toMatchObject({ state: 'idle' })
     expect(repoOut(saved.json, 'studio/two').sync).toMatchObject({ unread: false, error: null })
-    expect(saved.json.connection.importable).toEqual({ count: 1, capped: false, byRepo: { 'studio/two': 1 } })
+    expect(saved.json.connection.importable).toEqual({
+      count: 1,
+      openCount: 1,
+      capped: false,
+      byRepo: { 'studio/two': 1 },
+      openByRepo: { 'studio/two': 1 },
+    })
   })
 
   it('a save that adds a repo GitHub doesn’t have still saves, and that repo’s line says why it wasn’t read', async () => {
@@ -239,7 +263,13 @@ describe('changing a connection’s repositories', () => {
     await syncNow(id)
     await H.handleImport(payload, String(id), send('POST', `/runtime/task-connections/${id}/import`, { filter: { labels: ['pick'] }, dryRun: false }))
     const conn = (await syncNow(id)).json.connection
-    expect(conn.importable).toEqual({ count: 3, capped: false, byRepo: { 'studio/a': 2, 'studio/b': 1 } })
+    expect(conn.importable).toEqual({
+      count: 3,
+      openCount: 2,
+      capped: false,
+      byRepo: { 'studio/a': 2, 'studio/b': 1 },
+      openByRepo: { 'studio/a': 1, 'studio/b': 1 },
+    })
     expect((await importDry(id)).count).toBe(conn.importable.count)
     for (const [repo, n] of Object.entries(conn.importable.byRepo)) expect((await importDry(id, { repo, state: 'all' })).count).toBe(n)
   })

@@ -425,7 +425,7 @@ export async function buildEngineFixtures(): Promise<Record<string, EngineFixtur
     files: { 'godot/scenes/sprite.tscn': GODOT.spriteScene },
     main: 'godot/scenes/sprite.tscn',
     expected: {
-      tags: ['godot', 'godot-scene', 'has-sprite'],
+      tags: ['godot', 'godot-2d', 'godot-scene', 'has-sprite'],
       metadata: { kind: 'scene', format: 3, rootType: 'Node2D', nodeCount: 2, nodeTypes: { Node2D: 1, Sprite2D: 1 } },
     },
   }
@@ -581,7 +581,7 @@ export async function buildEngineFixtures(): Promise<Record<string, EngineFixtur
   out.godotHugePath = {
     files: { 'godot/scenes/hugepath.tscn': GODOT.hugePath() },
     main: 'godot/scenes/hugepath.tscn',
-    expected: { tags: ['godot', 'godot-scene'], metadata: { kind: 'scene' } },
+    expected: { tags: ['godot', 'godot-2d', 'godot-scene'], metadata: { kind: 'scene' } },
   }
   out.godotSecretError = {
     files: { 'godot/scenes/secret_error.tres': GODOT.secretError },

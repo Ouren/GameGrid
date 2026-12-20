@@ -240,3 +240,56 @@ describe('appearance style preference', () => {
     })
   })
 })
+
+describe('textPreview syntax highlighting preference', () => {
+  it('provides defaults, validates/clamps invalid values, and survives legacy mergeInitialPrefs', async () => {
+    expect(DEFAULT_PREFS.textPreview).toEqual({
+      syntaxHighlighting: true,
+      theme: 'auto',
+      fontSize: 13,
+      lineNumbers: true,
+      wordWrap: false,
+      tabSize: 2,
+    })
+
+    const legacy = { density: 'compact' }
+    expect(parsePrefs(legacy).textPreview).toEqual(DEFAULT_PREFS.textPreview)
+
+    const { mergeInitialPrefs } = await import('@/prefs/constants')
+    expect(mergeInitialPrefs(legacy).textPreview).toEqual(DEFAULT_PREFS.textPreview)
+
+    const parsed = parsePrefs({
+      textPreview: {
+        syntaxHighlighting: false,
+        theme: 'monokai',
+        fontSize: 99,
+        lineNumbers: false,
+        wordWrap: true,
+        tabSize: 4,
+      },
+    })
+    expect(parsed.textPreview).toEqual({
+      syntaxHighlighting: false,
+      theme: 'monokai',
+      fontSize: 20,
+      lineNumbers: false,
+      wordWrap: true,
+      tabSize: 4,
+    })
+
+    expect(parsePrefs({ textPreview: { theme: 'neon-bogus', tabSize: 7, fontSize: 3 } }).textPreview).toEqual({
+      syntaxHighlighting: true,
+      theme: 'auto',
+      fontSize: 11,
+      lineNumbers: true,
+      wordWrap: false,
+      tabSize: 2,
+    })
+
+    const updated = setPref(DEFAULT_PREFS, 'textPreview', { theme: 'solarized', wordWrap: true })
+    expect(updated.textPreview.theme).toBe('solarized')
+    expect(updated.textPreview.wordWrap).toBe(true)
+    expect(updated.textPreview.lineNumbers).toBe(true)
+    expect(resetSection(updated, 'textPreview').textPreview).toEqual(DEFAULT_PREFS.textPreview)
+  })
+})

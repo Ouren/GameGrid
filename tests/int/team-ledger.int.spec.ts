@@ -18,6 +18,7 @@ import {
 } from '@/model/ledger'
 import { plainTextToNoteDoc } from '@/model/reviewPack'
 import { setReviewStatus } from '@/model/review'
+import { createTeamLedger, type LedgerGitAdapter } from '@/model/teamLedger'
 import { currentOs, type FolderSource } from '@/storage'
 
 import { boot, mkFile, mkVersion, tempDb } from '../helpers/reviewFixtures'
@@ -329,5 +330,55 @@ describe('Git-Native Team Production Ledger', () => {
     } finally {
       fs.rmSync(wtBase, { recursive: true, force: true })
     }
+  })
+
+  it('exercises createTeamLedger directly through an in-memory Git adapter', async () => {
+    const project = await payload.create({ collection: 'projects', data: { name: 'ModuleTest' } })
+    const stored: { oid: string; files: Record<string, string>; ledger?: ReturnType<typeof parseLedgerFromFileTree> }[] = []
+    let repoAvailable = true
+    const memGit: LedgerGitAdapter = {
+      async listProjectRepos() {
+        return repoAvailable ? [{ sourceId: 's1', sourceName: 'MemRepo', repoPath: '(root)' }] : []
+      },
+      async readLedger() {
+        const top = stored[stored.length - 1]
+        if (!top) return { ok: true, exists: false }
+        return { ok: true, exists: true, oid: top.oid, ledger: top.ledger }
+      },
+      async commitLedger(_repo, files) {
+        const oid = `oid-${stored.length + 1}`
+        stored.push({ oid, files, ledger: parseLedgerFromFileTree(files) })
+        return { ok: true, oid, changed: true }
+      },
+    }
+
+    const ledger = createTeamLedger({ payload, git: memGit })
+
+    const badJson = await ledger.previewJsonImport(Number(project.id), { bogus: true })
+    expect(badJson).toMatchObject({ ok: false, code: 'invalid-input' })
+
+    const missingBranch = await ledger.previewGitPull(Number(project.id))
+    expect(missingBranch).toMatchObject({ ok: false, code: 'no-ledger-branch' })
+
+    const exported = await ledger.exportJson(Number(project.id))
+    expect(exported.ok).toBe(true)
+    if (exported.ok) expect(exported.fileName).toBe('gamegrid-ledger-moduletest.json')
+
+    const committed = await ledger.commitToGit(Number(project.id), 's1')
+    expect(committed).toMatchObject({ ok: true, oid: 'oid-1', changed: true })
+
+    const status = await ledger.inspectStatus(Number(project.id))
+    expect(status.ok).toBe(true)
+    if (status.ok) expect(status.repos[0]).toMatchObject({ sourceId: 's1', hasLedgerBranch: true, oid: 'oid-1' })
+
+    const preview = await ledger.previewGitPull(Number(project.id), 's1')
+    expect(preview).toMatchObject({ ok: true, oid: 'oid-1' })
+
+    const applied = await ledger.applyGitPull(Number(project.id), { sourceId: 's1', strategy: 'keep-local', profileId: null })
+    expect(applied).toMatchObject({ ok: true, oid: 'oid-1' })
+
+    repoAvailable = false
+    const noRepo = await ledger.commitToGit(Number(project.id))
+    expect(noRepo).toMatchObject({ ok: false, code: 'no-repo' })
   })
 })

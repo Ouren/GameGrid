@@ -1,7 +1,7 @@
 'use client'
 
 import { OrbitControls } from '@react-three/drei'
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 
@@ -9,11 +9,10 @@ import type { CameraState, SyncBus } from '@/preview/sync'
 import type { MaterialSource } from '@/preview/types'
 import type { ViewportPrefs } from '@/preview/viewport'
 
-import { Lighting, disposeHdriCache } from '../Lighting'
+import { Lighting } from '../Lighting'
 import {
   SETTLE_FRAMES,
   applyRenderSettings,
-  attachWebGlCleanup,
   backgroundCss,
   linkCamera,
   makeUvChecker,
@@ -24,6 +23,7 @@ import {
 import { applySubjectViewMode } from '../viewModeOverride'
 import { ViewportControls } from '../ViewportControls'
 import { buildMaterialScene, PREVIEW_SHAPES, type BuiltMaterial, type PreviewShape } from './buildMaterial'
+import { Viewport3dCanvas } from './Viewport3dCanvas'
 
 function applyMaterialCameraPose(cam: THREE.PerspectiveCamera, controls: Orbit | null, built: BuiltMaterial, fov: number): void {
   if (built.isSky) {
@@ -152,13 +152,15 @@ export function MaterialViewer({
   const [error, setError] = useState<string | null>(null)
   const [shape, setShape] = useState<PreviewShape>('sphere')
   const [tiling, setTiling] = useState(1)
-  const [contextLost, setContextLost] = useState(false)
-  const [canvasKey, setCanvasKey] = useState(0)
   const [resetTick, setResetTick] = useState(0)
-  const unmountingRef = useRef(false)
-  const rendererCleanupRef = useRef<(() => void) | null>(null)
 
   const { prefs, change } = useViewportPrefsState(viewport, onViewportChange)
+  const [seenSource, setSeenSource] = useState(source)
+  if (source !== seenSource) {
+    setSeenSource(source)
+    setBuilt(null)
+    setError(null)
+  }
 
   useEffect(() => {
     const abort = new AbortController()
@@ -178,17 +180,6 @@ export function MaterialViewer({
     }
   }, [source, engineLabel])
 
-  const showCanvas = !error && !contextLost
-  useEffect(() => {
-    if (!showCanvas) return
-    unmountingRef.current = false
-    return () => {
-      unmountingRef.current = true
-      rendererCleanupRef.current?.()
-      rendererCleanupRef.current = null
-    }
-  }, [showCanvas, canvasKey])
-
   if (error) return <p role="alert">{error}</p>
 
   const isPbr = source.material.materialType === 'StandardMaterial3D' || source.material.materialType === 'ORMMaterial3D'
@@ -203,48 +194,19 @@ export function MaterialViewer({
         className={`gg-vp${built?.is2d ? ' gg-checker' : ''}`}
         style={built?.is2d ? undefined : { background: backgroundCss(prefs.background) }}
       >
-        {contextLost ? (
-          <div role="alert" className="gg-vp-lost">
-            Preview paused: the graphics context was lost.{' '}
-            <button
-              type="button"
-              onClick={() => {
-                setContextLost(false)
-                setCanvasKey((k) => k + 1)
-              }}
-            >
-              Reload preview
-            </button>
-          </div>
-        ) : (
-          <Canvas
-            key={canvasKey}
-            frameloop="demand"
-            shadows
-            camera={{ fov: prefs.fov, position: [1.9, 1.65, 2.3] }}
-            gl={{ preserveDrawingBuffer: true, antialias: true, alpha: true }}
-            onCreated={({ gl, scene }) =>
-              attachWebGlCleanup(gl, scene, {
-                unmountingRef,
-                rendererCleanupRef,
-                onLost: () => setContextLost(true),
-                onBeforeDispose: disposeHdriCache,
-              })
-            }
-          >
-            {built && (
-              <MaterialStage
-                built={built}
-                shape={shape}
-                tiling={tiling}
-                prefs={prefs}
-                resetTick={resetTick}
-                onFirstFrame={onRendered}
-                sync={sync}
-              />
-            )}
-          </Canvas>
-        )}
+        <Viewport3dCanvas fov={prefs.fov} cameraPosition={[1.9, 1.65, 2.3]} active={!error}>
+          {built && (
+            <MaterialStage
+              built={built}
+              shape={shape}
+              tiling={tiling}
+              prefs={prefs}
+              resetTick={resetTick}
+              onFirstFrame={onRendered}
+              sync={sync}
+            />
+          )}
+        </Viewport3dCanvas>
         {!built?.isSky && !built?.is2d && (
           <ViewportControls prefs={prefs} onChange={change} onResetView={() => setResetTick((t) => t + 1)} />
         )}

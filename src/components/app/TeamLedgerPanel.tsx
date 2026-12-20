@@ -1,6 +1,6 @@
 'use client'
 
-import { Alert, Badge, Button, Group, SegmentedControl, Stack, Text, Title } from '@mantine/core'
+import { Alert, Badge, Button, Group, NativeSelect, SegmentedControl, Stack, Text, Title } from '@mantine/core'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { LedgerApplySummary, LedgerDiffSummary, LedgerStatusResponse } from '@/model/ledgerTypes'
@@ -12,6 +12,8 @@ import type { LedgerApplySummary, LedgerDiffSummary, LedgerStatusResponse } from
  */
 export function TeamLedgerPanel({ project }: { project: { id: number; name: string } | null }) {
   const [status, setStatus] = useState<LedgerStatusResponse | null>(null)
+  const [selectedSourceId, setSelectedSourceId] = useState<string>('')
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [strategy, setStrategy] = useState<'keep-local' | 'prefer-incoming'>('keep-local')
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
@@ -26,24 +28,36 @@ export function TeamLedgerPanel({ project }: { project: { id: number; name: stri
   const loadStatus = useCallback(async () => {
     if (!project) return
     try {
-      const res = await fetch(`/runtime/ledger?projectId=${project.id}`)
-      if (!res.ok) return
+      const res = await fetch(`/runtime/ledger?projectId=${project.id}`, { cache: 'no-store' })
+      if (!res.ok) {
+        setLoadError('Could not load team ledger status.')
+        return
+      }
       const data = (await res.json()) as LedgerStatusResponse
       setStatus(data)
+      setLoadError(null)
     } catch {
-      // ignore status failures
+      setLoadError('Could not load team ledger status.')
     }
   }, [project])
 
   useEffect(() => {
     if (!project) return
     let active = true
-    fetch(`/runtime/ledger?projectId=${project.id}`)
+    fetch(`/runtime/ledger?projectId=${project.id}`, { cache: 'no-store' })
       .then((res) => (res.ok ? (res.json() as Promise<LedgerStatusResponse>) : null))
       .then((data) => {
-        if (active && data) setStatus(data)
+        if (!active) return
+        if (data) {
+          setStatus(data)
+          setLoadError(null)
+        } else {
+          setLoadError('Could not load team ledger status.')
+        }
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (active) setLoadError('Could not load team ledger status.')
+      })
     return () => {
       active = false
     }
@@ -181,7 +195,8 @@ export function TeamLedgerPanel({ project }: { project: { id: number; name: stri
     }
   }
 
-  const primaryRepo = status?.repos[0] ?? null
+  const repos = status?.repos ?? []
+  const primaryRepo = repos.find((r) => r.sourceId === selectedSourceId) ?? repos[0] ?? null
 
   return (
     <section aria-labelledby="h-ledger" data-testid="settings-team-ledger">
@@ -199,6 +214,16 @@ export function TeamLedgerPanel({ project }: { project: { id: number; name: stri
         </Text>
       ) : (
         <Stack gap="sm" maw={600}>
+          {loadError ? (
+            <Group gap="xs" align="center" data-testid="ledger-load-error">
+              <Text size="sm" c="red" role="alert">
+                {loadError}
+              </Text>
+              <Button size="compact-xs" variant="default" onClick={() => void loadStatus()}>
+                Try again
+              </Button>
+            </Group>
+          ) : null}
           {status ? (
             <Group gap="xs" wrap="wrap">
               <Badge variant="outline" color="gray" size="sm">
@@ -218,6 +243,17 @@ export function TeamLedgerPanel({ project }: { project: { id: number; name: stri
 
           {primaryRepo ? (
             <Stack gap="xs">
+              {repos.length > 1 ? (
+                <NativeSelect
+                  size="xs"
+                  label="Git repository"
+                  data-testid="ledger-repo-select"
+                  value={primaryRepo.sourceId}
+                  onChange={(e) => setSelectedSourceId(e.currentTarget.value)}
+                  data={repos.map((r) => ({ value: r.sourceId, label: `${r.sourceName} (${r.repoPath})` }))}
+                  maw={360}
+                />
+              ) : null}
               <Text size="sm">
                 Git repository: <strong>{primaryRepo.sourceName}</strong> ({primaryRepo.repoPath}) —{' '}
                 {primaryRepo.hasLedgerBranch ? `gamegrid-state at ${primaryRepo.oid?.slice(0, 7)}` : 'gamegrid-state not initialized yet'}

@@ -16,8 +16,9 @@ import { describeTracker } from './providers/tracker'
 import { ProviderError } from './providers/types'
 import { isRepoName } from './refs'
 import { cleanOneLine } from './remoteText'
-import { COLLECTIONS, SyncError, connectionsOf, disconnect, fieldReadError, foldLabel, importItems, importableCounts, linkTask, readFieldDefs, repoSyncStatus, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
-import type { ConnectionRepo, ImportFilter, SyncResult } from './sync/engine'
+import { COLLECTIONS, SyncError, autoImportModeOf, connectionsOf, disconnect, fieldReadError, foldLabel, importItems, importableCounts, linkTask, readFieldDefs, repoSyncStatus, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
+import { runSerializedWithSync, updateProviderConfigTx } from './sync/taskConnection'
+import type { AutoImportMode, ConnectionRepo, ImportFilter, SyncResult } from './sync/engine'
 import { commitsForTask, pullsWithStatusForTask } from './sync/links'
 import { getTaskSyncRuntime, getTrackerRuntime } from './sync/runtime'
 import { forgetLogins } from './sync/forget'
@@ -124,6 +125,7 @@ async function connectionOut(payload: Payload, c: Doc) {
   return {
     ...connectionRow(c),
     tracker: { kind: desc.kind, name: desc.name, itemNoun: desc.itemNoun, containerNoun: desc.containerNoun, capabilities: desc.capabilities, unavailable: !reg && !writer },
+    autoImport: autoImportModeOf(c),
     repos: repos.map((r) => ({ ...r, sync: repoSyncStatus(c, r.fullName) })),
     edits,
     importable,
@@ -144,6 +146,47 @@ const connectionRow = (c: Doc) => ({
   lastError: c.lastError ?? null,
   fieldsError: fieldReadError(c),
 })
+
+function parseAutoImport(v: unknown): AutoImportMode {
+  if (v === 'off' || v === 'open' || v === 'all') return v
+  throw new HttpError('autoImport must be off, open, or all')
+}
+
+/** GitHub owner/name slugs suggested by Git repositories inside folders belonging to `project`. */
+async function suggestedReposForProject(payload: Payload, project: number): Promise<string[]> {
+  try {
+    const sourcesRes = await payload.find({
+      collection: 'folder-sources',
+      where: { project: { equals: project } },
+      limit: 100,
+      pagination: false,
+      depth: 0,
+    })
+    const sourceIds = sourcesRes.docs.map((s) => String(s.id)).filter(Boolean)
+    if (!sourceIds.length) return []
+    const reposRes = await payload.find({
+      collection: 'git-repos',
+      where: { sourceId: { in: sourceIds } },
+      limit: 200,
+      pagination: false,
+      depth: 0,
+    })
+    const out: string[] = []
+    const seen = new Set<string>()
+    const add = (cand: unknown) => {
+      if (typeof cand !== 'string') return
+      const clean = cand.trim()
+      if (!isRepoName(clean) || seen.has(clean.toLowerCase())) return
+      seen.add(clean.toLowerCase())
+      out.push(clean)
+    }
+    for (const r of reposRes.docs) add((r as { githubRepo?: unknown }).githubRepo)
+    for (const r of reposRes.docs) add((r as { originSuggestion?: unknown }).originSuggestion)
+    return out
+  } catch {
+    return []
+  }
+}
 
 function parseRepos(v: unknown): ConnectionRepo[] {
   if (!Array.isArray(v) || v.length > 20) throw new HttpError('repos must be a list of at most 20 { fullName, repoId }')
@@ -184,6 +227,7 @@ export function handleListConnections(payload: Payload, req: Request): Promise<R
       connections: await Promise.all((await connectionsOf(payload, project)).map((c) => connectionOut(payload, c))),
       defaultConnection,
       defaultRepo,
+      suggestedRepos: await suggestedReposForProject(payload, project),
     })
   })
 }
@@ -206,6 +250,12 @@ export function handleCreateConnection(payload: Payload, req: Request): Promise<
     if (account.state !== 'signed-in') throw new HttpError(`Sign in to ${rt.descriptor.name} first.`, 409)
     const repos = parseRepos(body.repos ?? [])
     if ((await connectionsOf(payload, project)).some((c) => String(c.provider) === requestedProvider)) throw new HttpError(`This project is already connected to ${rt.descriptor.name}.`, 409)
+    const autoImport = body.autoImport !== undefined ? parseAutoImport(body.autoImport) : 'off'
+    const autoMapLogin = body.autoMapLogin === true
+    const loginMap =
+      autoMapLogin && typeof account.login === 'string' && LOGIN.test(account.login)
+        ? [{ login: account.login, profile: await profileId(payload, req) }]
+        : []
     const instanceUrl = typeof body.instanceUrl === 'string' && body.instanceUrl.trim() ? body.instanceUrl.trim() : account.instanceUrl
     const created = (await payload.create({
       collection: COLLECTIONS.connections as never,
@@ -216,6 +266,8 @@ export function handleCreateConnection(payload: Payload, req: Request): Promise<
         accountId: account.accountId,
         ...(typeof account.userId === 'number' ? { accountUserId: account.userId } : {}),
         repos,
+        ...(loginMap.length ? { loginMap } : {}),
+        ...(autoImport !== 'off' ? { providerConfig: { autoImport } } : {}),
       } as never,
       depth: 0,
     })) as unknown as Doc
@@ -234,23 +286,51 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
     const id = idParam(rawId, 'connection')
     await connection(payload, id)
     const body = await readBody(req)
-    if (!isObj(body)) throw new HttpError('expected { repos?, pollSec?, loginMap?, edits?, allowRepo? }')
+    if (!isObj(body)) throw new HttpError('expected { repos?, pollSec?, loginMap?, edits?, allowRepo?, autoImport? }')
     const data: Record<string, unknown> = {}
+    let requestedAutoImport: AutoImportMode | undefined
+    if (body.autoImport !== undefined) {
+      requestedAutoImport = parseAutoImport(body.autoImport)
+    }
     if (body.pollSec !== undefined) {
       if (!Number.isInteger(body.pollSec) || (body.pollSec as number) < 60 || (body.pollSec as number) > 86_400) throw new HttpError('pollSec must be 60 to 86400 seconds')
       data.pollSec = body.pollSec
     }
     if (body.loginMap !== undefined) data.loginMap = await parseLoginMap(payload, body.loginMap)
+    const parsedRepos = body.repos !== undefined ? parseRepos(body.repos) : undefined
+    if (body.allowRepo !== undefined && !Number.isInteger(body.allowRepo)) throw new HttpError('allowRepo is a repo id')
+    if (body.edits !== undefined && typeof body.edits !== 'boolean') throw new HttpError('edits must be true or false')
+    const actingProfile = await profileId(payload, req)
+
+    // Persist providerConfig (re-read inside tx to prevent clobber), pollSec, and loginMap BEFORE
+    // setRepos / grantAdded / setEdits so no racing scheduler tick sees new repos with old autoImport.
+    if (requestedAutoImport !== undefined || Object.keys(data).length) {
+      await inTransaction(payload, async (txReq) => {
+        if (requestedAutoImport !== undefined) {
+          await updateProviderConfigTx(payload, txReq, id, (prev) => ({ ...prev, autoImport: requestedAutoImport }))
+        }
+        if (Object.keys(data).length) {
+          if (data.loginMap) {
+            const was = ((await payload.findByID({ collection: COLLECTIONS.connections as never, id, depth: 0, req: txReq })) as unknown as Doc).loginMap
+            const now = new Map((data.loginMap as { login: string; profile: number }[]).map((e) => [e.login.toLowerCase(), Number(e.profile)]))
+            const changed = (Array.isArray(was) ? (was as { login: string; profile: number }[]) : []).filter((e) => now.get(String(e.login).toLowerCase()) !== Number(e.profile))
+            if (changed.length) await forgetLogins(payload, txReq, id, changed.map((e) => String(e.login)))
+          }
+          await payload.update({ collection: COLLECTIONS.connections as never, id, data: data as never, depth: 0, req: txReq })
+        }
+      })
+    }
+
     let unlinked = 0
     let added: string[] = []
     let grants: { granted: boolean } | undefined
-    if (body.repos !== undefined) {
+    if (parsedRepos !== undefined) {
       const before = await connection(payload, id)
       const had = new Map(reposOf(before).map((r) => [r.repoId, r]))
       const twoWay = before.mode === 'two-way'
       // A repo added while edits are on has no grant yet: it is marked so until main grants it.
-      const next = parseRepos(body.repos).map((r) => (!had.has(r.repoId) ? (twoWay ? { ...r, noGrant: true as const } : r) : had.get(r.repoId)!.noGrant ? { ...r, noGrant: true as const } : r))
-      const set = await setRepos(payload, id, next, await profileId(payload, req))
+      const next = parsedRepos.map((r) => (!had.has(r.repoId) ? (twoWay ? { ...r, noGrant: true as const } : r) : had.get(r.repoId)!.noGrant ? { ...r, noGrant: true as const } : r))
+      const set = await setRepos(payload, id, next, actingProfile)
       unlinked = set.unlinked
       added = set.added
       // Repos removed: main's grant for them goes too, unless another connection with edits on uses them.
@@ -263,38 +343,48 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
     // "Allow edits for this repo": main's grant window for one repo it holds no grant for (added while edits were
     // on, or lost at a sign-out).
     if (body.allowRepo !== undefined) {
-      if (!Number.isInteger(body.allowRepo)) throw new HttpError('allowRepo is a repo id')
       const conn = await connection(payload, id)
       if (!(await writability(getTaskSyncRuntime()?.writer, conn)).repos.some((r) => r.repoId === body.allowRepo && r.noGrant)) throw new HttpError('That repo is not waiting for a grant.', 409)
       grants = await grantAdded(writeDeps(payload), id, [body.allowRepo as number])
     }
     let edits: { on: boolean; granted?: boolean } | undefined
     if (body.edits !== undefined) {
-      if (typeof body.edits !== 'boolean') throw new HttpError('edits must be true or false')
       // Turning on opens main's grant window and waits for the person.
-      edits = await setEdits(writeDeps(payload), id, body.edits)
+      edits = await setEdits(writeDeps(payload), id, body.edits as boolean)
     }
-    if (Object.keys(data).length)
-      await inTransaction(payload, async (req) => {
-        if (data.loginMap) {
-          // A login no longer matched, or matched to someone else: what the links last agreed on forgets it, so
-          // the change of match never looks as if the task had taken that person off.
-          const was = ((await payload.findByID({ collection: COLLECTIONS.connections as never, id, depth: 0, req })) as unknown as Doc).loginMap
-          const now = new Map((data.loginMap as { login: string; profile: number }[]).map((e) => [e.login.toLowerCase(), Number(e.profile)]))
-          const changed = (Array.isArray(was) ? (was as { login: string; profile: number }[]) : []).filter((e) => now.get(String(e.login).toLowerCase()) !== Number(e.profile))
-          if (changed.length) await forgetLogins(payload, req, id, changed.map((e) => String(e.login)))
-        }
-        await payload.update({ collection: COLLECTIONS.connections as never, id, data: data as never, depth: 0, req })
-      })
+
     // A repo added: it is read at once, through the same queue as Sync now, so the page can offer its issues.
-    // Nothing becomes a task here: that waits for the person's Import.
     const sync = added.length ? await syncAfterSave(payload, id) : undefined
+    let imported: number | undefined
+    let importError: string | undefined
+    const syncRanAutoImport = Boolean(sync && 'items' in sync && sync.state === 'idle')
+    if (requestedAutoImport && requestedAutoImport !== 'off' && !syncRanAutoImport) {
+      try {
+        const imp = await runSerializedWithSync(async () => {
+          const updatedConn = await connection(payload, id)
+          const rt = getTaskSyncRuntime()
+          return importItems(
+            { payload, provider: rt?.provider ?? ({ id: String(updatedConn.provider ?? 'github') } as never), accounts: rt?.accounts },
+            id,
+            { state: requestedAutoImport },
+            false,
+            actingProfile,
+            { excludeDismissed: true, skipComments: true },
+          )
+        })
+        imported = imp.created ?? 0
+      } catch (e) {
+        importError = e instanceof SyncError ? e.message : 'Could not import existing issues.'
+      }
+    }
     return json({
       connection: await connectionOut(payload, await connection(payload, id)),
       unlinked,
       ...(added.length ? { added, sync } : {}),
       ...(edits ? { edits } : {}),
       ...(grants ? { addedGranted: grants.granted } : {}),
+      ...(imported !== undefined ? { imported } : {}),
+      ...(importError ? { importError } : {}),
     })
   })
 }
@@ -457,7 +547,12 @@ export function handleImport(payload: Payload, rawId: string, req: Request): Pro
     const body = await readBody(req)
     if (!isObj(body) || typeof body.dryRun !== 'boolean') throw new HttpError('expected { filter, dryRun: true | false }')
     const provider = getTaskSyncRuntime()?.provider ?? (null as never)
-    return json(await importItems({ payload, provider }, id, parseImportFilter(body.filter), body.dryRun, await profileId(payload, req)))
+    const filter = parseImportFilter(body.filter)
+    const acting = await profileId(payload, req)
+    const result = body.dryRun
+      ? await importItems({ payload, provider }, id, filter, true, acting)
+      : await runSerializedWithSync(() => importItems({ payload, provider }, id, filter, false, acting))
+    return json(result)
   })
 }
 

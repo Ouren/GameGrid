@@ -7,7 +7,9 @@ import { Payload } from 'payload'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { buildReviewSummary } from '@/model/export'
 import { createPlaylist } from '@/model/playlists'
+import { setReviewStatus } from '@/model/review'
 import { applyReviewReply, buildPortableReviewPack, noteDocToPlainText, previewReviewReply } from '@/model/reviewPack'
 import { thumbnailKeyFor } from '@/runtime/fileResponse'
 import { createCacheStore } from '@/storage'
@@ -159,6 +161,7 @@ describe('Portable HTML5 Review Pack & offline reply import', () => {
           lineTo: () => {},
           stroke: () => {},
           strokeRect: () => {},
+          ellipse: () => {},
         }),
         addEventListener: (ev: string, fn: (e: unknown) => void) => {
           const arr = listeners.get(ev) ?? []
@@ -203,6 +206,7 @@ describe('Portable HTML5 Review Pack & offline reply import', () => {
     const canvas = elements.get('draw-canvas') as { _emit: (ev: string, e: unknown) => void }
     for (let i = 0; i < 35; i++) {
       canvas._emit('pointerdown', { pointerId: 1, clientX: 10 + i, clientY: 10 + i })
+      canvas._emit('pointermove', { pointerId: 1, clientX: 30 + i, clientY: 30 + i })
       for (const fn of winListeners.get('pointerup') ?? []) fn({})
     }
     ;(elements.get('export-reply-btn') as { onclick: () => void }).onclick()
@@ -218,5 +222,142 @@ describe('Portable HTML5 Review Pack & offline reply import', () => {
     })
     expect(applied.appliedStatuses).toBe(1)
     expect(applied.notesCreated).toBe(1)
+  })
+
+  it('enforces playlistId queue scoping, skips out-of-queue versions, avoids duplicate version-reviews prose, and includes ellipse tool', async () => {
+    const project = await payload.create({ collection: 'projects', data: { name: 'ScopedPackProject' } })
+    const asset = await payload.create({
+      collection: 'assets',
+      data: { project: project.id, name: 'Jet', assetType: 'prop', status: 'todo' },
+    })
+    const fileA = await mkFile(payload, { name: 'jet_a.glb', ext: 'glb', checksum: `sha256:${'c'.repeat(64)}` })
+    const fileB = await mkFile(payload, { name: 'jet_b.glb', ext: 'glb', checksum: `sha256:${'d'.repeat(64)}` })
+    const inQueueVer = await mkVersion(payload, asset.id, [fileA.id], { description: 'In queue' })
+    const outQueueVer = await mkVersion(payload, asset.id, [fileB.id], { description: 'Out of queue' })
+
+    // Add a note on the out-of-queue version to verify buildPortableReviewPack does not leak it.
+    await payload.create({
+      collection: 'notes',
+      data: {
+        target: { relationTo: 'versions', value: Number(outQueueVer.id) },
+        body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'PRIVATE_OTHER_QUEUE_NOTE' }] }] },
+      },
+      depth: 0,
+    })
+
+    const playlist = await createPlaylist(payload, {
+      projectId: Number(project.id),
+      name: 'Scoped Queue',
+      kind: 'manual',
+      versionIds: [Number(inQueueVer.id)],
+    })
+
+    const pack = await buildPortableReviewPack(payload, playlist.id, { includeNotes: true })
+    expect(pack.html).toContain('<option value="ellipse">Ellipse</option>')
+    expect(pack.html).not.toContain('PRIVATE_OTHER_QUEUE_NOTE')
+
+    const reply = {
+      schema: 1 as const,
+      reviewer: 'Bob',
+      decisions: [
+        { versionId: Number(inQueueVer.id), status: 'needs-changes' as const, note: 'Round cockpit edge' },
+        { versionId: Number(outQueueVer.id), status: 'approved' as const, note: 'Should be ignored' },
+      ],
+    }
+
+    const preview = await previewReviewReply(payload, reply, { playlistId: playlist.id })
+    expect(preview.statusChanges).toBe(1)
+    expect(preview.outOfQueueVersions).toEqual([Number(outQueueVer.id)])
+
+    const applied = await applyReviewReply(payload, reply, { playlistId: playlist.id })
+    expect(applied).toMatchObject({ appliedStatuses: 1, notesCreated: 1, skippedOutOfQueue: 1 })
+
+    // Out-of-queue version remains untouched.
+    const untouched = await payload.findByID({ collection: 'versions', id: outQueueVer.id, depth: 0 })
+    expect(untouched.reviewStatus).toBe('pending')
+
+    // Comment prose lives once in notes, not duplicated inside version-reviews.note.
+    const [vr] = (
+      await payload.find({ collection: 'version-reviews', where: { version: { equals: inQueueVer.id } }, depth: 0 })
+    ).docs
+    expect(vr?.note ?? null).toBeNull()
+    const inNotes = await payload.find({
+      collection: 'notes',
+      where: { and: [{ 'target.relationTo': { equals: 'versions' } }, { 'target.value': { equals: Number(inQueueVer.id) } }] },
+      depth: 0,
+    })
+    expect(inNotes.docs).toHaveLength(1)
+    expect(noteDocToPlainText(inNotes.docs[0]!.body)).toContain('[Bob] Round cockpit edge')
+  })
+
+  it('merges imported notes into buildReviewSummary, scopes dynamic queues without locking on stale review status, deduplicates preview status counts, validates fileId, and fixes screening room HTML', async () => {
+    const project = await payload.create({ collection: 'projects', data: { name: 'Step5PackProject' } })
+    const otherProject = await payload.create({ collection: 'projects', data: { name: 'OtherProject' } })
+    const propAsset = await payload.create({ collection: 'assets', data: { project: project.id, name: 'Barrel', assetType: 'prop', status: 'todo' } })
+    const otherAsset = await payload.create({ collection: 'assets', data: { project: otherProject.id, name: 'Foreign', assetType: 'prop', status: 'todo' } })
+    const fProp = await mkFile(payload, { name: 'barrel.glb', ext: 'glb', checksum: `sha256:${'e'.repeat(64)}` })
+    const fOther = await mkFile(payload, { name: 'foreign.glb', ext: 'glb', checksum: `sha256:${'f'.repeat(64)}` })
+    const vProp = await mkVersion(payload, propAsset.id, [fProp.id], { description: 'Prop v1' })
+    const vOther = await mkVersion(payload, otherAsset.id, [fOther.id], { description: 'Foreign v1' })
+
+    const dynQueue = await createPlaylist(payload, {
+      projectId: Number(project.id),
+      name: 'Pending Props',
+      kind: 'dynamic',
+      filter: { review: 'pending', assetType: 'prop' },
+    })
+
+    // Export pack while vProp is still pending, then change its status locally while reviewer is "offline"
+    const pack = await buildPortableReviewPack(payload, dynQueue.id)
+    expect(pack.html).toContain('class="img-stage"')
+    expect(pack.html).toContain('maxlength="4000"')
+    expect(pack.html).toContain('pointercancel')
+
+    await setReviewStatus(payload, vProp.id, 'needs-changes')
+
+    // Reply has: valid dynamic queue version (even though status is no longer pending), foreign fileId,
+    // plus a duplicate decision switching back to pending (should count 2 status changes in preview AND apply).
+    const reply = {
+      schema: 1 as const,
+      reviewer: 'Eve',
+      decisions: [
+        {
+          versionId: Number(vProp.id),
+          status: 'approved' as const,
+          note: 'Fix handle bevel',
+          fileId: Number(fOther.id),
+          strokes: [{ kind: 'rect' as const, color: '#e03131', size: 0.008, x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.5 }],
+        },
+        {
+          versionId: Number(vProp.id),
+          status: 'pending' as const,
+        },
+        {
+          versionId: Number(vOther.id),
+          status: 'approved' as const,
+        },
+      ],
+    }
+
+    const preview = await previewReviewReply(payload, reply, { playlistId: dynQueue.id })
+    expect(preview.outOfQueueVersions).toEqual([Number(vOther.id)])
+    expect(preview.statusChanges).toBe(2)
+
+    const applied = await applyReviewReply(payload, reply, { playlistId: dynQueue.id })
+    expect(applied.appliedStatuses).toBe(2)
+    expect(applied.skippedOutOfQueue).toBe(1)
+
+    // Foreign fileId must NOT be stored on annotation
+    const notes = await payload.find({
+      collection: 'notes',
+      where: { and: [{ 'target.relationTo': { equals: 'versions' } }, { 'target.value': { equals: Number(vProp.id) } }] },
+      depth: 0,
+    })
+    expect((notes.docs[0]?.annotation as { fileId?: number } | undefined)?.fileId).toBeUndefined()
+
+    // Markdown review summary must include note prose stored only in `notes`
+    const md = await buildReviewSummary(payload, [Number(vProp.id)], { includeNotes: true, includeHistory: false })
+    expect(md).toContain('Latest note:')
+    expect(md).toContain('Fix handle bevel')
   })
 })

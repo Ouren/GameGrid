@@ -13,6 +13,7 @@ import { usedBy, usesOf } from '@/model/references'
 import type { FileAccess } from '@/storage/fileAccess'
 
 import { resolveGodotTextureMap } from './godotMaterial'
+import { createPreviewLoader } from './scene3d'
 import type { GodotShaderSource, PreviewSource } from './types'
 
 type Id = string | number
@@ -29,25 +30,12 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const MAX_LINKED_MATERIALS = 10
 const MAX_INCLUDES_RESOLVED = 32
 
-async function getAnalysisMeta(payload: Payload, id: Id, analyzer: string): Promise<Record<string, unknown> | null> {
-  const res = await payload.find({
-    collection: 'file-metadata',
-    where: { and: [{ fileRecordId: { equals: String(id) } }, { analyzer: { equals: analyzer } }] },
-    depth: 0,
-    limit: 1,
-    pagination: false,
-    overrideAccess: true,
-  })
-  const row = res.docs[0] as { data?: unknown; error?: string | null } | undefined
-  if (!row || row.error || !isObj(row.data)) return null
-  return row.data
-}
-
 /** Collects resolved `#include` URLs (direct and transitive up to depth/count caps) for a `.gdshader` file. */
 async function collectShaderIncludes(
   payload: Payload,
   shaderFileId: Id,
   declaredIncludes: string[],
+  getMeta: ReturnType<typeof createPreviewLoader>['getMeta'],
 ): Promise<{ includes: Record<string, string>; missingIncludes: string[] }> {
   const includes: Record<string, string> = {}
   const missingIncludes: string[] = []
@@ -97,7 +85,7 @@ async function collectShaderIncludes(
         const childKey = String(matchedId)
         if (!visitedFiles.has(childKey) && cur.depth + 1 < SHADER_LIMITS.maxIncludeDepth) {
           visitedFiles.add(childKey)
-          const childMeta = await getAnalysisMeta(payload, matchedId, 'godot-shader')
+          const childMeta = await getMeta(matchedId, 'godot-shader')
           const childDeclared = Array.isArray(childMeta?.includes)
             ? childMeta.includes.filter((x): x is string => typeof x === 'string')
             : []
@@ -124,7 +112,8 @@ export async function godotShaderFileSource(
   if (ext === 'gdshaderinc') {
     return { kind: 'none', reason: 'Godot shader include (.gdshaderinc) files are previewed through the shaders that include them' }
   }
-  const meta = await getAnalysisMeta(payload, file.id, 'godot-shader')
+  const loader = createPreviewLoader(payload)
+  const meta = await loader.getMeta(file.id, 'godot-shader')
   if (!meta) return { kind: 'none', reason: 'not analyzed yet' }
 
   const shaderType = (typeof meta.shaderType === 'string' ? meta.shaderType : 'unknown') as GodotShaderSource['shaderType']
@@ -139,7 +128,7 @@ export async function godotShaderFileSource(
     : []
 
   const [{ includes, missingIncludes }, used] = await Promise.all([
-    collectShaderIncludes(payload, file.id, declaredIncludes),
+    collectShaderIncludes(payload, file.id, declaredIncludes, loader.getMeta),
     usedBy(payload, String(file.id), { kinds: ['shader'], limit: MAX_LINKED_MATERIALS }).catch(() => null),
   ])
 

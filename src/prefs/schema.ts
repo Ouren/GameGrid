@@ -28,6 +28,7 @@ import {
 import {
   DEFAULT_AUDIO_VOLUME,
   DEFAULT_PREFS,
+  DEFAULT_TEXT_PREVIEW,
   LAYOUT_BOUNDS,
   LAYOUT_REGIONS,
   MAX_COLUMN_KEYS,
@@ -38,6 +39,11 @@ import {
   PALETTE_RECENTS_PER_PROJECT,
   PIN_WORK_KINDS,
   PREFS_VERSION,
+  SYNTAX_THEMES,
+  SYNTAX_THEME_LABELS,
+  TEXT_FONT_SIZE_MAX,
+  TEXT_FONT_SIZE_MIN,
+  TEXT_TAB_SIZES,
   cleanPaletteRecents,
   cleanPinnedWork,
   type LayoutRegion,
@@ -45,12 +51,16 @@ import {
   type PaletteRecents,
   type PinWorkKind,
   type PinnedWorkItem,
+  type SyntaxTheme,
+  type TextPreviewPrefs,
+  type TextTabSize,
 } from './constants'
 
 export type { ViewportPrefs } from '@/preview/viewport'
 export {
   DEFAULT_AUDIO_VOLUME,
   DEFAULT_PREFS,
+  DEFAULT_TEXT_PREVIEW,
   LAYOUT_BOUNDS,
   LAYOUT_REGIONS,
   MAX_COLUMN_KEYS,
@@ -61,11 +71,19 @@ export {
   PALETTE_RECENTS_PER_PROJECT,
   PIN_WORK_KINDS,
   PREFS_VERSION,
+  SYNTAX_THEMES,
+  SYNTAX_THEME_LABELS,
+  TEXT_FONT_SIZE_MAX,
+  TEXT_FONT_SIZE_MIN,
+  TEXT_TAB_SIZES,
   type LayoutRegion,
   type PaletteRecentEntry,
   type PaletteRecents,
   type PinWorkKind,
   type PinnedWorkItem,
+  type SyntaxTheme,
+  type TextPreviewPrefs,
+  type TextTabSize,
 }
 
 export { THEMES, TOURNAMENT_PALETTES, UI_STYLES, type Theme, type TournamentPalette, type UiStyle }
@@ -164,6 +182,17 @@ const audio = z
   .object({ volume: z.number().min(0).max(1).catch(DEFAULT_AUDIO_VOLUME) })
   .catch({ volume: DEFAULT_AUDIO_VOLUME })
 
+const textPreview = z
+  .object({
+    syntaxHighlighting: z.boolean().catch(DEFAULT_TEXT_PREVIEW.syntaxHighlighting),
+    theme: z.enum(SYNTAX_THEMES).catch(DEFAULT_TEXT_PREVIEW.theme),
+    fontSize: clampInt(TEXT_FONT_SIZE_MIN, TEXT_FONT_SIZE_MAX, DEFAULT_TEXT_PREVIEW.fontSize),
+    lineNumbers: z.boolean().catch(DEFAULT_TEXT_PREVIEW.lineNumbers),
+    wordWrap: z.boolean().catch(DEFAULT_TEXT_PREVIEW.wordWrap),
+    tabSize: z.union([z.literal(2), z.literal(4)]).catch(DEFAULT_TEXT_PREVIEW.tabSize),
+  })
+  .catch(DEFAULT_TEXT_PREVIEW)
+
 export const MAX_NAMING_PRESETS = 50
 export interface NamingPreset {
   name: string
@@ -226,6 +255,7 @@ export const prefsSchema = z.object({
   highlights: z.unknown().optional().transform((v) => cleanHighlights(v)),
   audio,
   viewport: z.unknown().optional().transform((v): ViewportPrefs => parseViewport(v)),
+  textPreview,
   /** Command palette Recent, per project id: at most 5 entries for 20 projects, app-relative links only. Missing in older profiles (then none). */
   paletteRecents: z.unknown().optional().transform((v): PaletteRecents => cleanPaletteRecents(v)),
   /** Active focus workbench pins (up to 6 items with app-relative links). */

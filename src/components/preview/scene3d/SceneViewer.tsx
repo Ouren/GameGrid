@@ -1,8 +1,8 @@
 'use client'
 
 import { OrbitControls } from '@react-three/drei'
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 
 import type { SceneEnvironment } from '@/engine/scene3d'
@@ -11,11 +11,10 @@ import type { Scene3dSource } from '@/preview/types'
 import type { ViewportPrefs } from '@/preview/viewport'
 
 import { fitBounds } from '../animationFit'
-import { Lighting, RoomEnv, disposeHdriCache } from '../Lighting'
+import { Lighting, RoomEnv } from '../Lighting'
 import {
   SETTLE_FRAMES,
   applyRenderSettings,
-  attachWebGlCleanup,
   backgroundCss,
   linkCamera,
   makeUvChecker,
@@ -23,9 +22,11 @@ import {
   useViewportPrefsState,
   type OrbitControlsHandle as Orbit,
 } from '../r3fViewport'
+import { SceneOutliner } from '../SceneOutliner'
 import { applySubjectViewMode } from '../viewModeOverride'
 import { ViewportControls } from '../ViewportControls'
 import { buildScene3d, type BuiltScene3d } from './buildScene3d'
+import { Viewport3dCanvas } from './Viewport3dCanvas'
 
 function fitSceneCamera(cam: THREE.PerspectiveCamera, controls: Orbit | null, built: BuiltScene3d, fov: number): void {
   const { box } = fitBounds(built.scene)
@@ -54,6 +55,7 @@ export function SceneStage({
   nodeHidden,
   prefs,
   sceneLightsOn,
+  collidersOn,
   resetTick,
   onFirstFrame,
   sync,
@@ -63,6 +65,7 @@ export function SceneStage({
   nodeHidden: Record<number, boolean>
   prefs: ViewportPrefs
   sceneLightsOn: boolean
+  collidersOn: boolean
   resetTick: number
   onFirstFrame: () => void
   sync?: SyncBus<CameraState>
@@ -90,6 +93,11 @@ export function SceneStage({
     built.setSceneLightsEnabled(sceneLightsOn)
     redraw()
   }, [built, sceneLightsOn, redraw])
+
+  useEffect(() => {
+    built.setCollidersVisible(collidersOn)
+    redraw()
+  }, [built, collidersOn, redraw])
 
   useEffect(() => {
     Object.entries(nodeHidden).forEach(([k, hidden]) => {
@@ -177,15 +185,11 @@ export function SceneViewer({
   const [built, setBuilt] = useState<BuiltScene3d | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [sceneLightsOn, setSceneLightsOn] = useState(false)
-  const [contextLost, setContextLost] = useState(false)
-  const [canvasKey, setCanvasKey] = useState(0)
+  const [collidersOn, setCollidersOn] = useState(() => source.stats.meshCount === 0 && (source.stats.colliderCount ?? 0) > 0)
   const [resetTick, setResetTick] = useState(0)
   const [outlinerOpen, setOutlinerOpen] = useState(false)
   const [selectedNode, setSelectedNode] = useState<number | null>(null)
   const outlinerToggleRef = useRef<HTMLButtonElement>(null)
-  const outlinerRef = useRef<HTMLElement>(null)
-  const unmountingRef = useRef(false)
-  const rendererCleanupRef = useRef<(() => void) | null>(null)
   const [hiddenNodes, setHiddenNodes] = useState<Record<number, boolean>>(() => {
     const out: Record<number, boolean> = {}
     source.nodes.forEach((n, idx) => {
@@ -194,19 +198,41 @@ export function SceneViewer({
     return out
   })
 
-  const nodeDepths = source.nodes.map((_, idx) => {
-    let d = 0
-    let p = source.nodes[idx]?.parent ?? -1
-    const guard = new Set<number>()
-    while (p >= 0 && p < source.nodes.length && !guard.has(p)) {
-      guard.add(p)
-      d++
-      p = source.nodes[p]!.parent
-    }
-    return d
-  })
+  const outlinerItems = useMemo(
+    () =>
+      source.nodes.map((node, idx) => {
+        let depth = 0
+        let p = node.parent
+        const guard = new Set<number>()
+        while (p >= 0 && p < source.nodes.length && !guard.has(p)) {
+          guard.add(p)
+          depth++
+          p = source.nodes[p]!.parent
+        }
+        return { idx, name: node.name, type: node.type, depth }
+      }),
+    [source.nodes],
+  )
 
   const { prefs, change } = useViewportPrefsState(viewport, onViewportChange)
+  const onEmptyRef = useRef(onEmpty)
+  useEffect(() => {
+    onEmptyRef.current = onEmpty
+  }, [onEmpty])
+
+  const [seenSource, setSeenSource] = useState(source)
+  if (source !== seenSource) {
+    setSeenSource(source)
+    setBuilt(null)
+    setError(null)
+    setSelectedNode(null)
+    setCollidersOn(source.stats.meshCount === 0 && (source.stats.colliderCount ?? 0) > 0)
+    const nextHidden: Record<number, boolean> = {}
+    source.nodes.forEach((n, idx) => {
+      if (n.visible === false) nextHidden[idx] = true
+    })
+    setHiddenNodes(nextHidden)
+  }
 
   useEffect(() => {
     const abort = new AbortController()
@@ -216,7 +242,7 @@ export function SceneViewer({
         if (abort.signal.aborted) return b.dispose()
         active = b
         setBuilt(b)
-        if (b.empty) onEmpty?.()
+        if (b.empty) onEmptyRef.current?.()
       })
       .catch(() => {
         if (!abort.signal.aborted) setError(`Could not preview this ${engineLabel} scene.`)
@@ -225,37 +251,12 @@ export function SceneViewer({
       abort.abort()
       active?.dispose()
     }
-  }, [source, onEmpty, engineLabel])
-
-  const showCanvas = !error && !built?.empty && !contextLost
-  useEffect(() => {
-    if (!showCanvas) return
-    unmountingRef.current = false
-    return () => {
-      unmountingRef.current = true
-      rendererCleanupRef.current?.()
-      rendererCleanupRef.current = null
-    }
-  }, [showCanvas, canvasKey])
+  }, [source, engineLabel])
 
   const closeOutliner = useCallback((returnFocus: boolean) => {
     setOutlinerOpen(false)
     if (returnFocus) outlinerToggleRef.current?.focus()
   }, [])
-
-  useEffect(() => {
-    if (!outlinerOpen) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
-      const target = e.target instanceof Element ? e.target : null
-      if (target?.closest('details.gg-vp-panel[open]')) return
-      const insideOutliner = Boolean(outlinerRef.current && target && outlinerRef.current.contains(target))
-      e.preventDefault()
-      closeOutliner(insideOutliner)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [outlinerOpen, closeOutliner])
 
   if (error) return <p role="alert">{error}</p>
 
@@ -266,11 +267,16 @@ export function SceneViewer({
   ]
   if (stats.subSceneCount > 0) parts.push(`${stats.subSceneCount} instanced ${stats.subSceneCount === 1 ? 'scene' : 'scenes'}`)
   if (stats.lightCount > 0) parts.push(`${stats.lightCount} ${stats.lightCount === 1 ? 'light' : 'lights'}`)
+  if ((stats.colliderCount ?? 0) > 0) parts.push(`${stats.colliderCount} ${stats.colliderCount === 1 ? 'collider' : 'colliders'}`)
 
+  const toHex = (rgb: [number, number, number]) =>
+    `#${rgb.map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0')).join('')}`
   const envBgCss =
     sceneLightsOn && source.environment?.backgroundColor
-      ? `#${source.environment.backgroundColor.map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0')).join('')}`
-      : backgroundCss(prefs.background)
+      ? toHex(source.environment.backgroundColor)
+      : sceneLightsOn && source.environment?.skyTopColor && source.environment?.skyHorizonColor
+        ? `linear-gradient(180deg, ${toHex(source.environment.skyTopColor)} 0%, ${toHex(source.environment.skyHorizonColor)} 100%)`
+        : backgroundCss(prefs.background)
 
   return (
     <div data-viewport-preset={prefs.lighting.preset} data-view-mode={prefs.viewMode} data-testid="godot-scene-viewer">
@@ -280,49 +286,21 @@ export function SceneViewer({
         </p>
       ) : (
         <div className="gg-vp" style={{ background: envBgCss }}>
-          {contextLost ? (
-            <div role="alert" className="gg-vp-lost">
-              Preview paused: the graphics context was lost.{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  setContextLost(false)
-                  setCanvasKey((k) => k + 1)
-                }}
-              >
-                Reload preview
-              </button>
-            </div>
-          ) : (
-            <Canvas
-              key={canvasKey}
-              frameloop="demand"
-              shadows
-              camera={{ fov: prefs.fov, position: [2.2, 1.8, 2.5] }}
-              gl={{ preserveDrawingBuffer: true, antialias: true, alpha: true }}
-              onCreated={({ gl, scene }) =>
-                attachWebGlCleanup(gl, scene, {
-                  unmountingRef,
-                  rendererCleanupRef,
-                  onLost: () => setContextLost(true),
-                  onBeforeDispose: disposeHdriCache,
-                })
-              }
-            >
-              {built && (
-                <SceneStage
-                  built={built}
-                  environment={source.environment}
-                  nodeHidden={hiddenNodes}
-                  prefs={prefs}
-                  sceneLightsOn={sceneLightsOn}
-                  resetTick={resetTick}
-                  onFirstFrame={onRendered}
-                  sync={sync}
-                />
-              )}
-            </Canvas>
-          )}
+          <Viewport3dCanvas fov={prefs.fov} cameraPosition={[2.2, 1.8, 2.5]} active={!error && !built?.empty}>
+            {built && (
+              <SceneStage
+                built={built}
+                environment={source.environment}
+                nodeHidden={hiddenNodes}
+                prefs={prefs}
+                sceneLightsOn={sceneLightsOn}
+                collidersOn={collidersOn}
+                resetTick={resetTick}
+                onFirstFrame={onRendered}
+                sync={sync}
+              />
+            )}
+          </Viewport3dCanvas>
           <ViewportControls prefs={prefs} onChange={change} onResetView={() => setResetTick((t) => t + 1)} />
           <div role="group" aria-label="Scene lighting and outliner" className="gg-vp-bar gg-vp-bottom">
             <button
@@ -335,6 +313,17 @@ export function SceneViewer({
             >
               Tree ({source.nodes.length})
             </button>
+            {(stats.colliderCount ?? 0) > 0 ? (
+              <button
+                type="button"
+                aria-pressed={collidersOn}
+                data-testid="scene-colliders-toggle"
+                className="gg-vp-btn"
+                onClick={() => setCollidersOn((v) => !v)}
+              >
+                Colliders
+              </button>
+            ) : null}
             {(built ? built.sceneLights.length > 0 : stats.lightCount > 0) || Boolean(source.environment) ? (
               <>
                 <button
@@ -358,85 +347,19 @@ export function SceneViewer({
               </>
             ) : null}
           </div>
-          {outlinerOpen ? (
-            <aside
-              ref={outlinerRef}
-              data-testid="godot-scene-outliner"
-              data-vp-overlay=""
-              className="gg-vp-outliner"
-              aria-label={`${engineLabel} scene tree outliner`}
-              onKeyDown={(e) => {
-                if (e.key !== 'Escape') return
-                e.preventDefault()
-                e.stopPropagation()
-                closeOutliner(true)
-              }}
-              style={{
-                position: 'absolute',
-                top: 56,
-                left: 8,
-                maxHeight: 'calc(100% - 108px)',
-                width: 'min(240px, calc(100cqw - 16px))',
-                overflowY: 'auto',
-                background: 'rgba(18, 20, 24, 0.88)',
-                color: '#eef1f6',
-                borderRadius: 6,
-                padding: '6px 8px',
-                fontSize: 12,
-                zIndex: 4,
-                border: '1px solid rgba(255,255,255,0.14)',
-              }}
-            >
-              <div style={{ fontWeight: 600, marginBottom: 4 }}>Scene tree</div>
-              <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-                {source.nodes.map((node, idx) => {
-                  const isHidden = hiddenNodes[idx] === true
-                  const depth = nodeDepths[idx] ?? 0
-                  return (
-                    <li
-                      key={`${idx}-${node.name}`}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        padding: '2px 4px',
-                        paddingLeft: 4 + Math.min(depth, 6) * 10,
-                        borderRadius: 4,
-                        background: selectedNode === idx ? 'rgba(90, 150, 255, 0.25)' : 'transparent',
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        aria-label={`Toggle ${node.name} visibility`}
-                        checked={!isHidden}
-                        onChange={(e) => {
-                          const vis = e.target.checked
-                          setHiddenNodes((prev) => ({ ...prev, [idx]: !vis }))
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setSelectedNode((cur) => (cur === idx ? null : idx))}
-                        style={{
-                          all: 'unset',
-                          cursor: 'pointer',
-                          flex: '1 1 auto',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                          opacity: isHidden ? 0.5 : 1,
-                        }}
-                        title={`${node.name}${node.type ? ` (${node.type})` : ''}`}
-                      >
-                        {node.name}
-                        {node.type ? <span style={{ opacity: 0.65 }}> · {node.type}</span> : null}
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            </aside>
-          ) : null}
+          <SceneOutliner
+            open={outlinerOpen}
+            onClose={closeOutliner}
+            toggleRef={outlinerToggleRef}
+            testId="godot-scene-outliner"
+            ariaLabel={`${engineLabel} scene tree outliner`}
+            items={outlinerItems}
+            hiddenNodes={hiddenNodes}
+            onToggleVisible={(idx, vis) => setHiddenNodes((prev) => ({ ...prev, [idx]: !vis }))}
+            selectedIdx={selectedNode}
+            onSelect={(idx) => setSelectedNode((cur) => (cur === idx ? null : idx))}
+            overlay
+          />
         </div>
       )}
       <div style={{ marginTop: 6, fontSize: 12, color: 'var(--mantine-color-dimmed)' }}>

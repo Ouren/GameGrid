@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { godotAnalyzer } from '@/analysis/godot'
 import type { FileDoc } from '@/analysis/types'
-import { applySceneNodeTransform, makePrimitiveGeometry } from '@/components/preview/scene3d/buildScene3d'
+import { applySceneNodeTransform, buildScene3d, makePrimitiveGeometry } from '@/components/preview/scene3d/buildScene3d'
 import { parseGodotText } from '@/engine/godot/parse'
 import { extractGodotScene3d, MAX_SCENE_NODES } from '@/engine/godot/scene3d'
 import { resolveRef, type FileAccess } from '@/storage/fileAccess'
@@ -134,7 +134,7 @@ describe('extractGodotScene3d & parser allowlist', () => {
       'textures/wood.png': 'png',
     })
     const res = await godotAnalyzer.analyze({ file: docOf('levels/rich.tscn'), access })
-    expect(godotAnalyzer.version).toBe(9)
+    expect(godotAnalyzer.version).toBe(10)
     expect(res.metadata.scene3d).toEqual(scene)
     expect(JSON.stringify(res.metadata)).not.toContain(SECRET)
   })
@@ -257,6 +257,263 @@ material_override = SubResource("ShaderMaterial_inline")
       id: '4_tex',
       path: 'res://tex/inline_albedo.png',
     })
+  })
+
+  it('extracts Sprite3D, Label3D, Decal, MultiMeshInstance3D, GridMap, CollisionShape3D, TextMesh, Tube/RibbonTrailMesh, CSG subtract, external Environment/Mesh, and Godot 3 aliases', async () => {
+    const src = `[gd_scene format=3]
+[ext_resource type="Texture2D" path="res://tex/hero.png" id="1_tex"]
+[ext_resource type="Environment" path="res://env/sunset.tres" id="2_env"]
+[ext_resource type="BoxMesh" path="res://meshes/crate.tres" id="3_mesh"]
+
+[sub_resource type="BoxMesh" id="mm_box"]
+size = Vector3(0.5, 0.5, 0.5)
+
+[sub_resource type="MultiMesh" id="mm_1"]
+mesh = SubResource("mm_box")
+buffer = PackedFloat32Array(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 3)
+
+[sub_resource type="BoxShape3D" id="col_box"]
+size = Vector3(2, 3, 4)
+
+[sub_resource type="TextMesh" id="tm_1"]
+text = "EXIT"
+
+[sub_resource type="TubeTrailMesh" id="tube_1"]
+radius = 0.2
+section_length = 0.5
+sections = 4
+
+[sub_resource type="RibbonTrailMesh" id="rib_1"]
+size = 0.6
+section_length = 0.5
+sections = 4
+
+[node name="Root" type="Node3D"]
+[node name="Env" type="WorldEnvironment" parent="."]
+environment = ExtResource("2_env")
+[node name="Billboard" type="Sprite3D" parent="."]
+texture = ExtResource("1_tex")
+hframes = 4
+vframes = 2
+frame = 3
+billboard = 2
+[node name="Title" type="Label3D" parent="."]
+text = "Checkpoint"
+pixel_size = 0.01
+font_size = 48
+[node name="Scorch" type="Decal" parent="."]
+size = Vector3(3, 1, 3)
+[node name="Rocks" type="MultiMeshInstance3D" parent="."]
+multimesh = SubResource("mm_1")
+[node name="Tiles" type="GridMap" parent="."]
+cell_size = Vector3(2, 2, 2)
+data = {
+"cells": PackedInt32Array(0, 0, 0, 65537, 2, 0)
+}
+[node name="Hitbox" type="CollisionShape3D" parent="."]
+shape = SubResource("col_box")
+[node name="Sign" type="MeshInstance3D" parent="."]
+mesh = SubResource("tm_1")
+[node name="Tube" type="MeshInstance3D" parent="."]
+mesh = SubResource("tube_1")
+[node name="Ribbon" type="MeshInstance3D" parent="."]
+mesh = SubResource("rib_1")
+[node name="Cutout" type="CSGBox3D" parent="."]
+operation = 2
+size = Vector3(1, 2, 1)
+[node name="ExtBox" type="MeshInstance3D" parent="."]
+mesh = ExtResource("3_mesh")
+`
+    const s = extractGodotScene3d(parseGodotText(src, { keepScene3d: true }))!
+    expect(s).not.toBeNull()
+    expect(s.environmentExt).toEqual({ id: '2_env', path: 'res://env/sunset.tres' })
+    expect(s.nodes.find((n) => n.name === 'Billboard')?.sprite3d).toMatchObject({ hframes: 4, vframes: 2, frame: 3, billboard: 'fixed-y' })
+    expect(s.nodes.find((n) => n.name === 'Title')?.label3d).toMatchObject({ text: 'Checkpoint', pixelSize: 0.01, fontSize: 48 })
+    expect(s.nodes.find((n) => n.name === 'Scorch')?.collider).toBe(true)
+    expect(s.nodes.find((n) => n.name === 'Rocks')?.instances).toHaveLength(2)
+    const gm = s.nodes.find((n) => n.name === 'Tiles')
+    expect(gm?.primitive).toEqual({ kind: 'box', size: [2, 2, 2] })
+    expect(gm?.instances).toHaveLength(2)
+    expect(s.nodes.find((n) => n.name === 'Hitbox')).toMatchObject({ primitive: { kind: 'box', size: [2, 3, 4] }, collider: true })
+    expect(s.nodes.find((n) => n.name === 'Sign')?.label3d?.text).toBe('EXIT')
+    expect(s.nodes.find((n) => n.name === 'Tube')?.primitive).toEqual({ kind: 'cylinder', topRadius: 0.2, bottomRadius: 0.2, height: 2 })
+    expect(s.nodes.find((n) => n.name === 'Ribbon')?.primitive).toEqual({ kind: 'quad', size: [0.6, 2] })
+    expect(s.nodes.find((n) => n.name === 'Cutout')?.collider).toBe(true)
+    expect(s.nodes.find((n) => n.name === 'ExtBox')?.meshExt?.path).toBe('res://meshes/crate.tres')
+
+    // Godot 3 Spatial/MeshInstance/Transform/SpatialMaterial/CSGBox/DirectionalLight + .escn
+    const g3 = `[gd_scene format=2]
+[sub_resource type="SpatialMaterial" id=1]
+albedo_color = Color(0.9, 0.2, 0.2, 1)
+[sub_resource type="BoxShape" id=2]
+extents = Vector3(1, 2, 3)
+[node name="World" type="Spatial"]
+[node name="Block" type="CSGBox" parent="."]
+transform = Transform(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, -2)
+material = SubResource(1)
+[node name="Sun" type="DirectionalLight" parent="."]
+[node name="Col" type="CollisionShape" parent="."]
+shape = SubResource(2)
+`
+    const s3 = extractGodotScene3d(parseGodotText(g3, { keepScene3d: true }))!
+    expect(s3.nodes.find((n) => n.name === 'Block')?.transform?.matrix).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, -2])
+    expect(s3.subMaterials?.['1']?.materialType).toBe('StandardMaterial3D')
+    expect(s3.nodes.find((n) => n.name === 'Sun')?.light?.kind).toBe('directional')
+    expect(s3.nodes.find((n) => n.name === 'Col')).toMatchObject({ primitive: { kind: 'box', size: [2, 4, 6] }, collider: true })
+
+    // Analyzer accepts .escn and extracts tags + standalone .tres primitiveMesh/environment
+    const { access, docOf } = fakeAccess({
+      'project.godot': '',
+      'levels/exported.escn': g3,
+      'meshes/crate.tres': `[gd_resource type="BoxMesh" format=3]\n[resource]\nsize = Vector3(3, 2, 1)\n`,
+      'env/sunset.tres': `[gd_resource type="Environment" format=3]\n[sub_resource type="ProceduralSkyMaterial" id="ps"]\nsky_top_color = Color(0.1, 0.2, 0.5, 1)\nsky_horizon_color = Color(0.9, 0.5, 0.3, 1)\n[sub_resource type="Sky" id="s"]\nsky_material = SubResource("ps")\n[resource]\nsky = SubResource("s")\nambient_light_energy = 0.8\n`,
+    })
+    expect(godotAnalyzer.accepts(docOf('levels/exported.escn'))).toBe(true)
+    const escnRes = await godotAnalyzer.analyze({ file: docOf('levels/exported.escn'), access })
+    expect(escnRes.tags).toContain('has-csg')
+    expect(escnRes.tags).toContain('has-collider')
+    expect(escnRes.tags).toContain('has-mesh')
+    const meshRes = await godotAnalyzer.analyze({ file: docOf('meshes/crate.tres'), access })
+    expect(meshRes.metadata.primitiveMesh).toEqual({ kind: 'box', size: [3, 2, 1] })
+    const envRes = await godotAnalyzer.analyze({ file: docOf('env/sunset.tres'), access })
+    expect(envRes.metadata.environment).toEqual({
+      ambientEnergy: 0.8,
+      skyTopColor: [0.1, 0.2, 0.5],
+      skyHorizonColor: [0.9, 0.5, 0.3],
+    })
+  })
+
+  it('keeps collider-only 3D prefabs previewable and toggles collider visibility in buildScene3d', async () => {
+    const colOnly = `[gd_scene format=3]
+[sub_resource type="CapsuleShape3D" id="c1"]
+radius = 0.4
+height = 1.8
+[node name="Trigger" type="Area3D"]
+[node name="Shape" type="CollisionShape3D" parent="."]
+shape = SubResource("c1")
+`
+    const s = extractGodotScene3d(parseGodotText(colOnly, { keepScene3d: true }))!
+    expect(s).not.toBeNull()
+    expect(s.nodes.find((n) => n.name === 'Shape')?.collider).toBe(true)
+
+    const built = await buildScene3d(
+      {
+        kind: 'scene-3d',
+        engine: 'godot',
+        fileRecordId: 99,
+        nodes: s.nodes,
+        materials: {},
+        missingAssets: [],
+        stats: { nodeCount: s.nodes.length, meshCount: 0, lightCount: 0, subSceneCount: 0, colliderCount: 1 },
+      },
+      new AbortController().signal,
+    )
+    expect(built.empty).toBe(false)
+    expect(built.colliderCount).toBe(1)
+    built.setCollidersVisible(false)
+    const meshChild = built.content.children[0]?.children[0]?.children[0]
+    expect(meshChild?.visible).toBe(false)
+    built.setCollidersVisible(true)
+    expect(meshChild?.visible).toBe(true)
+    built.dispose()
+  })
+
+  it('batches primitive MultiMeshInstance3D and GridMap instances into a single THREE.InstancedMesh draw call', async () => {
+    const built = await buildScene3d(
+      {
+        kind: 'scene-3d',
+        engine: 'godot',
+        fileRecordId: 123,
+        nodes: [
+          {
+            name: 'Grid',
+            parent: -1,
+            primitive: { kind: 'box', size: [1, 1, 1] },
+            instances: [
+              { position: [0, 0, 0] },
+              { position: [2, 0, 0] },
+              { position: [4, 0, 0] },
+            ],
+          },
+        ],
+        materials: {},
+        missingAssets: [],
+        stats: { nodeCount: 1, meshCount: 1, lightCount: 0, subSceneCount: 0 },
+      },
+      new AbortController().signal,
+    )
+    const instanced: THREE.InstancedMesh[] = []
+    built.content.traverse((o) => {
+      if ((o as THREE.InstancedMesh).isInstancedMesh) instanced.push(o as THREE.InstancedMesh)
+    })
+    expect(instanced).toHaveLength(1)
+    expect(instanced[0]!.count).toBe(3)
+    expect(built.empty).toBe(false)
+    const disposeSpy = vi.spyOn(instanced[0]!, 'dispose')
+    // fitBounds must honor InstancedMesh.boundingBox (instances at x = 0, 2, 4 -> centered at x = 2)
+    expect(built.scene.position.x).toBeCloseTo(-2, 3)
+    expect(built.radius).toBeGreaterThan(2)
+    built.dispose()
+    expect(disposeSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('excludes hidden colliders from fitBounds staging and radius', async () => {
+    const built = await buildScene3d(
+      {
+        kind: 'scene-3d',
+        engine: 'godot',
+        fileRecordId: 124,
+        nodes: [
+          { name: 'UnitBox', parent: -1, primitive: { kind: 'box', size: [1, 1, 1] } },
+          { name: 'HugeCol', parent: -1, primitive: { kind: 'box', size: [100, 100, 100] }, collider: true },
+        ],
+        materials: {},
+        missingAssets: [],
+        stats: { nodeCount: 2, meshCount: 1, lightCount: 0, subSceneCount: 0, colliderCount: 1 },
+      },
+      new AbortController().signal,
+    )
+    expect(built.radius).toBeLessThan(2)
+    built.dispose()
+  })
+
+  it('swizzles Godot 4 MultiMesh.buffer row-major 3x4 matrices, honors color/custom_data stride 20, and reads GridMap item from c2', () => {
+    const mmSrc = `[gd_scene format=3]
+[sub_resource type="BoxMesh" id="mm_box"]
+size = Vector3(1, 1, 1)
+[sub_resource type="MultiMesh" id="mm_4"]
+mesh = SubResource("mm_box")
+transform_format = 1
+use_colors = true
+use_custom_data = true
+buffer = PackedFloat32Array(
+  1, 0, 0, 10, 0, 1, 0, 20, 0, 0, 1, 30, 1, 1, 1, 1, 0, 0, 0, 0,
+  1, 0, 0, -5, 0, 1, 0, 6, 0, 0, 1, -7, 1, 0, 0, 1, 0, 0, 0, 0
+)
+[node name="Root" type="Node3D"]
+[node name="Rocks" type="MultiMeshInstance3D" parent="."]
+multimesh = SubResource("mm_4")
+[node name="Tiles" type="GridMap" parent="."]
+cell_size = Vector3(2, 2, 2)
+data = {
+"cells": PackedInt32Array(0, 0, 65535, 0, -1, 0)
+}
+`
+    const s = extractGodotScene3d(parseGodotText(mmSrc, { keepScene: true }))!
+    const rocks = s.nodes.find((n) => n.name === 'Rocks')
+    expect(rocks?.instances).toHaveLength(2)
+    const obj0 = new THREE.Group()
+    applySceneNodeTransform(obj0, rocks?.instances?.[0])
+    expect(obj0.position.toArray()).toEqual([10, 20, 30])
+    expect(obj0.scale.toArray().map((v) => Math.round(v * 1000) / 1000)).toEqual([1, 1, 1])
+
+    const obj1 = new THREE.Group()
+    applySceneNodeTransform(obj1, rocks?.instances?.[1])
+    expect(obj1.position.toArray()).toEqual([-5, 6, -7])
+
+    const gm = s.nodes.find((n) => n.name === 'Tiles')
+    expect(gm?.instances).toHaveLength(1)
+    expect(gm?.instances?.[0]?.position).toEqual([1, 1, -1])
   })
 })
 

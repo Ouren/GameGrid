@@ -93,10 +93,12 @@ export interface ParseGodotOptions {
    */
   keepEmbeddedShader?: boolean
   /**
-   * When true, retains allowlisted 3D scene node properties (`transform`, `mesh`, `material_override`,
-   * lights, `visible`) and primitive/material sub-resources on `.tscn` files for 3D scene composition.
-   * Default false: node sections keep only FuncGodot map properties.
+   * When true, retains allowlisted scene node properties (transform, mesh, material_override,
+   * lights, sprites, UI rects, TileMap, colliders, visible) and scene sub-resources on `.tscn`/`.escn`
+   * files for 2D/3D scene composition. Default false: node sections keep only FuncGodot map properties.
    */
+  keepScene?: boolean
+  /** @deprecated Use `keepScene`. Retained as a backward-compatible alias. */
   keepScene3d?: boolean
 }
 
@@ -104,6 +106,7 @@ export const MAX_EMBEDDED_SHADER_BYTES = 256 * 1024
 
 export const MATERIAL_RESOURCE_TYPES: ReadonlySet<string> = new Set([
   'StandardMaterial3D',
+  'SpatialMaterial',
   'ORMMaterial3D',
   'CanvasItemMaterial',
   'ShaderMaterial',
@@ -116,6 +119,22 @@ export const MATERIAL_RESOURCE_TYPES: ReadonlySet<string> = new Set([
   'ParticleProcessMaterial',
 ])
 
+const SCENE_RESOURCE_TYPES: ReadonlySet<string> = new Set([
+  'Environment',
+  'BoxMesh',
+  'SphereMesh',
+  'PlaneMesh',
+  'QuadMesh',
+  'CylinderMesh',
+  'CapsuleMesh',
+  'TorusMesh',
+  'PrismMesh',
+  'TextMesh',
+  'TubeTrailMesh',
+  'RibbonTrailMesh',
+  'TileSet',
+])
+
 const PROCEDURAL_SUB_TYPES: ReadonlySet<string> = new Set([
   'Gradient',
   'GradientTexture1D',
@@ -123,12 +142,16 @@ const PROCEDURAL_SUB_TYPES: ReadonlySet<string> = new Set([
   'FastNoiseLite',
   'NoiseTexture2D',
   'StandardMaterial3D',
+  'SpatialMaterial',
   'ORMMaterial3D',
   'CanvasItemMaterial',
   'ShaderMaterial',
+  'Sky',
   'ProceduralSkyMaterial',
   'PanoramaSkyMaterial',
   'PhysicalSkyMaterial',
+  'TileSetAtlasSource',
+  'AtlasTexture',
 ])
 
 const NUMERIC_CTORS: ReadonlySet<string> = new Set([
@@ -142,20 +165,40 @@ const NUMERIC_CTORS: ReadonlySet<string> = new Set([
   'Vector4',
   'Vector4i',
   'Transform3D',
+  'Transform',
+  'Transform2D',
   'Basis',
   'Quaternion',
   'PackedFloat32Array',
+  'PackedInt32Array',
+  'PackedByteArray',
   'PackedColorArray',
   'PackedVector2Array',
+  'PoolVector2Array',
+  'PoolIntArray',
+  'PoolRealArray',
 ])
 
-const MAX_CTOR_NUMS = 64
+const LARGE_ARRAY_CTORS: ReadonlySet<string> = new Set([
+  'PackedFloat32Array',
+  'PackedInt32Array',
+  'PackedByteArray',
+  'PackedVector2Array',
+  'PoolVector2Array',
+  'PoolIntArray',
+  'PoolRealArray',
+])
+
+const MAX_CTOR_NUMS = 512
+const MAX_LARGE_CTOR_NUMS = 4096
+const MAX_PACKED_BYTES = 24576
+const MAX_BASE64_BYTES_STR = 32768
 const MAX_RESOURCE_PROPS = 256
 const MAX_SUB_PROPS = 64
 const MAX_KEPT_SUBS = 32
 const MAX_ATLAS_SUBS = 256
-const MAX_SCENE_SUBS = 64
-const MAX_SCENE_NODE_PROPS = 32
+const MAX_SCENE_SUBS = 128
+const MAX_SCENE_NODE_PROPS = 48
 const MAX_SCENE_PARSE_NODES = 1024
 
 const SCENE_SUB_TYPES: ReadonlySet<string> = new Set([
@@ -167,7 +210,12 @@ const SCENE_SUB_TYPES: ReadonlySet<string> = new Set([
   'CapsuleMesh',
   'TorusMesh',
   'PrismMesh',
+  'TextMesh',
+  'TubeTrailMesh',
+  'RibbonTrailMesh',
+  'MultiMesh',
   'StandardMaterial3D',
+  'SpatialMaterial',
   'ORMMaterial3D',
   'ShaderMaterial',
   'Gradient',
@@ -176,6 +224,27 @@ const SCENE_SUB_TYPES: ReadonlySet<string> = new Set([
   'FastNoiseLite',
   'NoiseTexture2D',
   'Environment',
+  'Sky',
+  'ProceduralSkyMaterial',
+  'PanoramaSkyMaterial',
+  'PhysicalSkyMaterial',
+  'BoxShape3D',
+  'SphereShape3D',
+  'CapsuleShape3D',
+  'CylinderShape3D',
+  'BoxShape',
+  'SphereShape',
+  'CapsuleShape',
+  'CylinderShape',
+  'AtlasTexture',
+  'SpriteFrames',
+  'RectangleShape2D',
+  'CircleShape2D',
+  'CapsuleShape2D',
+  'SegmentShape2D',
+  'TileSet',
+  'TileSetAtlasSource',
+  'StyleBoxFlat',
 ])
 
 const SURFACE_MAT_PROP = /^(?:surface_material_override|material)\/([0-9]|[12][0-9]|3[01])$/
@@ -207,6 +276,65 @@ const SCENE_NODE_PROPS: ReadonlySet<string> = new Set([
   'polygon',
   'depth',
   'environment',
+  'sky',
+  // 3D sprite / text / decal / multimesh / gridmap / collider / csg
+  'texture',
+  'texture_albedo',
+  'sprite_frames',
+  'animation',
+  'frame',
+  'hframes',
+  'vframes',
+  'pixel_size',
+  'centered',
+  'offset',
+  'flip_h',
+  'flip_v',
+  'billboard',
+  'modulate',
+  'self_modulate',
+  'region_enabled',
+  'region_rect',
+  'text',
+  'font_size',
+  'multimesh',
+  'mesh_library',
+  'cell_size',
+  'data',
+  'shape',
+  'operation',
+  'color',
+  // 2D / UI / TileMap
+  'offset_left',
+  'offset_top',
+  'offset_right',
+  'offset_bottom',
+  'margin_left',
+  'margin_top',
+  'margin_right',
+  'margin_bottom',
+  'anchor_left',
+  'anchor_top',
+  'anchor_right',
+  'anchor_bottom',
+  'custom_minimum_size',
+  'pivot_offset',
+  'z_index',
+  'points',
+  'width',
+  'default_color',
+  'closed',
+  'zoom',
+  'tile_set',
+  'tile_map_data',
+  'layer',
+  'theme_override_styles/panel',
+  'expand_mode',
+  'stretch_mode',
+  'patch_margin_left',
+  'patch_margin_top',
+  'patch_margin_right',
+  'patch_margin_bottom',
 ])
 
 const CODE_TYPES = new Set(['GDScript', 'Shader', 'ShaderInclude', 'CSharpScript'])
@@ -241,7 +369,7 @@ class Parser {
   constructor(s: string, opts: ParseGodotOptions = {}) {
     this.s = s
     this.keepEmbeddedShader = opts.keepEmbeddedShader === true
-    this.keepScene3d = opts.keepScene3d === true
+    this.keepScene3d = opts.keepScene === true || opts.keepScene3d === true
   }
 
   fail(msg: string): never {
@@ -399,7 +527,11 @@ class Parser {
       return { ref: id === 'ExtResource' ? 'ext' : 'sub', id: rid ?? '' }
     }
     if (keep && NUMERIC_CTORS.has(id)) {
-      const nums = this.readNumericCtorArgs()
+      if (id === 'PackedByteArray') {
+        const b64 = this.readPackedByteArrayBase64()
+        if (b64 !== null) return { ctor: 'PackedByteArray', args: b64 }
+      }
+      const nums = this.readNumericCtorArgs(LARGE_ARRAY_CTORS.has(id) ? MAX_LARGE_CTOR_NUMS : MAX_CTOR_NUMS)
       if (nums !== null) return { ctor: id, args: nums }
       return { opaque: id }
     }
@@ -408,10 +540,37 @@ class Parser {
   }
 
   /**
-   * Reads a numeric constructor's `(...)` arguments (Color, Vector2/3/4, PackedFloat32Array, PackedColorArray).
-   * Always consumes through the matching `)`. Returns null if any arg is non-numeric/non-finite or count > MAX_CTOR_NUMS.
+   * Decodes `PackedByteArray("base64...")` (Godot 4.3+ tile_map_data / compact byte arrays)
+   * into an array of byte values (capped at MAX_LARGE_CTOR_NUMS). Returns null if not base64 form.
    */
-  readNumericCtorArgs(): number[] | null {
+  readPackedByteArrayBase64(): number[] | null {
+    const start = this.i
+    this.i++ // '('
+    this.ws()
+    if (this.s[this.i] !== '"') {
+      this.i = start
+      return null
+    }
+    const raw = this.cappedString(MAX_BASE64_BYTES_STR)
+    this.ws()
+    if (raw === null || this.s[this.i] !== ')') {
+      this.i = start
+      return null
+    }
+    this.i++ // ')'
+    const bytes = decodeBase64Bounded(raw, MAX_PACKED_BYTES)
+    if (bytes === null) {
+      this.i = start
+      return null
+    }
+    return bytes
+  }
+
+  /**
+   * Reads a numeric constructor's `(...)` arguments (Color, Vector2/3/4, PackedFloat32Array, PackedColorArray, etc.).
+   * Always consumes through the matching `)`. Returns null if any arg is non-numeric/non-finite or count > maxNums.
+   */
+  readNumericCtorArgs(maxNums: number = MAX_CTOR_NUMS): number[] | null {
     const start = this.i
     this.i++ // '('
     const args: number[] = []
@@ -429,7 +588,7 @@ class Parser {
         return null
       }
       const v = Number(num)
-      if (!Number.isFinite(v) || args.length >= MAX_CTOR_NUMS) {
+      if (!Number.isFinite(v) || args.length >= maxNums) {
         this.i = start
         this.skipParens()
         return null
@@ -614,7 +773,12 @@ class Parser {
           codeSection = true
           sub.skippedCode = true
           doc.embeddedCodeSkipped++
-        } else if (doc.kind === 'resource' && MATERIAL_RESOURCE_TYPES.has(doc.resourceType ?? '') && PROCEDURAL_SUB_TYPES.has(type) && this.keptSubs < MAX_KEPT_SUBS) {
+        } else if (
+          doc.kind === 'resource' &&
+          (MATERIAL_RESOURCE_TYPES.has(doc.resourceType ?? '') || SCENE_RESOURCE_TYPES.has(doc.resourceType ?? '')) &&
+          PROCEDURAL_SUB_TYPES.has(type) &&
+          this.keptSubs < MAX_KEPT_SUBS
+        ) {
           this.keptSubs++
           target = { subPropsOf: sub, count: 0 }
         } else if (doc.kind === 'resource' && doc.resourceType === 'SpriteFrames' && type === 'AtlasTexture' && this.keptAtlasSubs < MAX_ATLAS_SUBS) {
@@ -637,7 +801,8 @@ class Parser {
       } else if (tag === 'resource') {
         doc.resourceSectionType = doc.resourceType
         if (doc.kind === 'resource' && doc.scriptClass === SETTINGS_CLASS) target = { settingsOf: doc }
-        else if (doc.kind === 'resource' && MATERIAL_RESOURCE_TYPES.has(doc.resourceType ?? '')) target = { resourcePropsOf: doc, count: 0 }
+        else if (doc.kind === 'resource' && (MATERIAL_RESOURCE_TYPES.has(doc.resourceType ?? '') || SCENE_RESOURCE_TYPES.has(doc.resourceType ?? '')))
+          target = { resourcePropsOf: doc, count: 0 }
         else if (doc.kind === 'resource' && doc.resourceType === 'SpriteFrames') target = { spriteFramesOf: doc }
       }
       this.body(doc, codeSection, subIndex, target)
@@ -689,6 +854,32 @@ class Parser {
       out[name] = this.value(0, true)
     }
   }
+}
+
+const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+const B64_TABLE = new Int8Array(128).fill(-1)
+for (let i = 0; i < B64_ALPHABET.length; i++) B64_TABLE[B64_ALPHABET.charCodeAt(i)] = i
+
+/** Clean-room bounded base64 decoder returning byte values (0..255). Returns null on invalid chars or cap overflow. */
+function decodeBase64Bounded(b64: string, maxBytes: number): number[] | null {
+  const out: number[] = []
+  let acc = 0
+  let bits = 0
+  for (let i = 0; i < b64.length; i++) {
+    const ch = b64.charCodeAt(i)
+    if (ch === 32 || ch === 9 || ch === 10 || ch === 13) continue
+    if (ch === 61) break // '=' padding
+    const val = ch < 128 ? B64_TABLE[ch]! : -1
+    if (val < 0) return null
+    acc = (acc << 6) | val
+    bits += 6
+    if (bits >= 8) {
+      bits -= 8
+      if (out.length >= maxBytes) return out
+      out.push((acc >> bits) & 0xff)
+    }
+  }
+  return out
 }
 
 /** A coarse class for an offending character, so error reasons never echo file content. */

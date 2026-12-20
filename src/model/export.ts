@@ -9,6 +9,7 @@
  */
 import type { Payload } from 'payload'
 
+import { noteDocToPlainText } from './reviewPack'
 import { chunked } from './tx'
 
 export const MAX_EXPORT_VERSIONS = 2000
@@ -86,12 +87,53 @@ export async function buildReviewSummary(payload: Payload, versionIds: readonly 
   // Review history (also gives the latest note).
   type Review = { version: unknown; status: string; note?: string | null; profile?: unknown; at: string }
   const reviews = new Map<string, Review[]>()
+  const latestNoteByVersion = new Map<string, string>()
   if (withHistory || withNotes) {
     for (const part of chunked(versions.map((v) => String(v.id)))) {
       const rows = (await payload.find({ collection: 'version-reviews', where: { version: { in: part } }, sort: '-id', limit: 0, pagination: false, depth: 0 })).docs
       for (const r of rows) {
         const k = idStr(r.version)
         ;(reviews.get(k) ?? reviews.set(k, []).get(k)!).push(r)
+      }
+    }
+  }
+  if (withNotes) {
+    const versionNotes = new Map<string, { text: string; createdAt: string }>()
+    for (const part of chunked(versions.map((v) => Number(v.id)))) {
+      const noteRows = (
+        await payload.find({
+          collection: 'notes',
+          where: {
+            and: [
+              { deleted: { not_equals: true } },
+              { 'target.relationTo': { equals: 'versions' } },
+              { 'target.value': { in: part } },
+            ],
+          },
+          sort: '-id',
+          limit: 0,
+          pagination: false,
+          depth: 0,
+        })
+      ).docs
+      for (const n of noteRows) {
+        const target = n.target as { value?: unknown } | undefined
+        const k = idStr(target?.value)
+        if (!k || versionNotes.has(k)) continue
+        const txt = noteDocToPlainText(n.body).trim()
+        if (txt) versionNotes.set(k, { text: txt, createdAt: String(n.createdAt ?? '') })
+      }
+    }
+    for (const v of versions) {
+      const k = String(v.id)
+      const vr = (reviews.get(k) ?? []).find((r) => (r.note ?? '').trim())
+      const nt = versionNotes.get(k)
+      if (vr && nt) {
+        latestNoteByVersion.set(k, nt.createdAt >= vr.at ? nt.text : String(vr.note).trim())
+      } else if (nt) {
+        latestNoteByVersion.set(k, nt.text)
+      } else if (vr) {
+        latestNoteByVersion.set(k, String(vr.note).trim())
       }
     }
   }
@@ -148,8 +190,8 @@ export async function buildReviewSummary(payload: Payload, versionIds: readonly 
       const rows = reviews.get(String(v.id)) ?? []
       out.push('', `### Version ${v.number ?? '?'}: ${statusWord(v.reviewStatus)}`)
       if (v.description) out.push('', `Description: ${escapeMarkdown(v.description)}`)
-      const latestNote = rows.find((r) => (r.note ?? '').trim())
-      if (withNotes && latestNote) out.push('', `Latest note: ${escapeMarkdown(latestNote.note)}`)
+      const latestNoteText = latestNoteByVersion.get(String(v.id))
+      if (withNotes && latestNoteText) out.push('', `Latest note: ${escapeMarkdown(latestNoteText)}`)
       const pubs = published.get(String(v.id)) ?? []
       if (pubs.length) {
         out.push('', 'Published outputs:')

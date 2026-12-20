@@ -15,7 +15,10 @@ import { pause, rowReader } from '@/lib/pagedRows'
 import { MAX_QUERY_LIMIT } from '@/tasks/constants'
 import { localYmd } from '@/tasks/dates'
 import { decodeCursor, queryTasks, type TaskCursor } from '@/tasks/query'
+import { projectHealthAndImportable, type ConnectionAttention } from '@/tasks/sync/taskConnection'
 import type { TaskFilterGroup } from '@/tasks/taskFilter'
+
+export type { ConnectionAttention }
 
 export interface TaskSyncSummary {
   unsent: number
@@ -23,6 +26,8 @@ export interface TaskSyncSummary {
   remoteMissing: number
   pendingCreate: number
   queuedResend: number
+  importable?: number
+  connectionAttention?: ConnectionAttention
 }
 
 export const EMPTY_SYNC_SUMMARY: TaskSyncSummary = { unsent: 0, conflict: 0, remoteMissing: 0, pendingCreate: 0, queuedResend: 0 }
@@ -114,6 +119,9 @@ export async function computeTaskSyncSummary(payload: Payload, project: number):
     cursor = page.nextCursor ? decodeCursor(page.nextCursor) : null
   } while (cursor)
   out.queuedResend = await countQueuedResends(payload, project)
+  const { importable, attention } = await projectHealthAndImportable(payload, project)
+  if (importable > 0) out.importable = importable
+  if (attention) out.connectionAttention = attention
   return out
 }
 

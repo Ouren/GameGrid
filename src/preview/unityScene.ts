@@ -5,7 +5,6 @@
  */
 import type { Payload } from 'payload'
 
-import { DECODED_IMAGE_EXTS } from '@/engine/image/exts'
 import {
   MAX_SCENE_NESTING_DEPTH,
   MAX_SCENE_TOTAL_NODES,
@@ -16,13 +15,14 @@ import {
 import type { UnityPbrMaterialData, UnityPrimitiveKind, UnityScene3dData } from '@/engine/unity/scene3d'
 import { usesOf } from '@/model/references'
 
+import { imagePreviewUrl } from './godotRefs'
 import {
   createMissingTracker,
   createPreviewLoader,
   isSceneObj as isObj,
+  MAX_MATERIALS_TOTAL,
   resolveSceneModelFile,
   sceneExtOf as extOf,
-  sceneRawUrl as rawUrl,
   type PreviewId as Id,
   type SceneFileRow as FileRow,
 } from './scene3d'
@@ -34,7 +34,7 @@ import type {
 } from './types'
 
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'dib', 'tga', 'targa', 'pcx', 'dds', 'tif', 'tiff', 'svg'])
-const texUrl = (f: FileRow) => (DECODED_IMAGE_EXTS.has(extOf(f)) ? `/files/${f.id}/image` : rawUrl(f.id))
+const texUrl = (f: FileRow) => imagePreviewUrl(f)
 
 function toNeutralPbr(m: UnityPbrMaterialData): PbrMaterialData {
   return {
@@ -168,8 +168,12 @@ export async function unitySceneSource(
   let truncated = rootMeta.scene3d.truncated === true
 
   const resolveMaterialGuid = async (ownerFileId: Id, matGuid: string): Promise<string | undefined> => {
-    const cacheKey = `umat:${matGuid}`
+    const cacheKey = `umat:${matGuid.toLowerCase()}`
     if (materials[cacheKey]) return cacheKey
+    if (Object.keys(materials).length >= MAX_MATERIALS_TOTAL) {
+      truncated = true
+      return undefined
+    }
     const map = await getGuidMap(ownerFileId)
     const matFile = map.get(matGuid.toLowerCase())
     if (!matFile || extOf(matFile) !== 'mat') return undefined
@@ -230,12 +234,17 @@ export async function unitySceneSource(
       if (sn.primitive || model) meshCount++
       if (sn.light) lightCount++
 
-      if (sn.prefabGuid && depth < MAX_SCENE_NESTING_DEPTH && subSceneCount < MAX_SCENE_TOTAL_SUBSCENES) {
+      if (sn.prefabGuid) {
+        if (depth >= MAX_SCENE_NESTING_DEPTH || subSceneCount >= MAX_SCENE_TOTAL_SUBSCENES) {
+          truncated = true
+          continue
+        }
         const pf = guidMap.get(sn.prefabGuid.toLowerCase())
         if (pf && extOf(pf) === 'prefab' && !stack.has(String(pf.id))) {
           const full = await getFile(pf.id)
           const pfMeta = await getMeta(pf.id, 'unity')
           if (full && pfMeta && isObj(pfMeta.scene3d) && Array.isArray(pfMeta.scene3d.nodes)) {
+            if (pfMeta.scene3d.truncated === true) truncated = true
             subSceneCount++
             stack.add(String(pf.id))
             await expandScene(full, pfMeta.scene3d as unknown as UnityScene3dData, globalIdx, depth + 1, stack)

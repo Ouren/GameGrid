@@ -18,7 +18,7 @@ import { DEFAULT_ACCOUNT_ID } from '@/github/broker'
 import { getTaskGithubJson as getJson, RepoPicker } from './RepoPicker'
 import { escapeCancels, useReturnFocus } from './useReturnFocus'
 import { WriteSetup } from './WriteSetup'
-import { connectionStateText, editsText, fieldsErrorText, halfRowsText, importOffer, missingIssueFieldsText, repoSyncText, splitLoginRows, type ConnectionRepo, type ImportFilterView, type ImportPreview, type TaskConnection } from './githubTasksView'
+import { AUTO_IMPORT_LABELS, connectionStateText, editsText, fieldsErrorText, halfRowsText, importOffer, missingIssueFieldsText, repoSyncText, splitLoginRows, type AutoImportMode, type ConnectionRepo, type ImportFilterView, type ImportPreview, type TaskConnection } from './githubTasksView'
 
 type Msg = { text: string; bad: boolean } | null
 
@@ -112,11 +112,14 @@ function LoginMatches({ conn, onSaved }: { conn: TaskConnection; onSaved: (c: Ta
 /** What a sync's answer says, in one line. */
 function syncedText(res: SyncAnswer, conn: TaskConnection): Msg {
   if (!res) return { text: 'A sync is already running. It finishes by itself.', bad: false }
-  if (res.state === 'idle') return { text: `Synced: ${res.items} issue${res.items === 1 ? '' : 's'} read, ${res.tasksChanged} task${res.tasksChanged === 1 ? '' : 's'} updated.`, bad: Boolean(res.error) }
+  if (res.state === 'idle') {
+    const imp = (res.tasksImported ?? 0) > 0 ? `, ${res.tasksImported} imported` : ''
+    return { text: `Synced: ${res.items} issue${res.items === 1 ? '' : 's'} read, ${res.tasksChanged} task${res.tasksChanged === 1 ? '' : 's'} updated${imp}.`, bad: Boolean(res.error) }
+  }
   if (res.state === 'waiting') return { text: 'GitHub asked GameGrid to wait. Sync starts again by itself.', bad: false }
   return { text: connectionStateText(conn).text, bad: true }
 }
-type SyncAnswer = { state: string; items: number; tasksChanged: number; error?: string } | null
+type SyncAnswer = { state: string; items: number; tasksChanged: number; tasksImported?: number; error?: string } | null
 /** A connect's or a save's answer when it added repos: the read it ran at once. */
 type AddedAnswer = { connection: TaskConnection; added?: string[]; sync?: SyncAnswer | { state: 'error'; error: string } }
 
@@ -250,6 +253,7 @@ function ImportIssues({ conn, request, onImported, onRequestDone }: { conn: Task
 
 function Connected({
   conn,
+  suggestedRepos,
   defaultConnection,
   defaultRepo,
   onDefaultChange,
@@ -258,6 +262,7 @@ function Connected({
   note,
 }: {
   conn: TaskConnection
+  suggestedRepos: readonly string[]
   defaultConnection: number | null
   defaultRepo: string | null
   onDefaultChange: (next: { connection: number | null; repo: string | null }) => void
@@ -268,6 +273,7 @@ function Connected({
   const [editing, setEditing] = useState(false)
   const [msg, setMsg] = useState<Msg>(note?.msg ?? null)
   const [syncing, setSyncing] = useState(false)
+  const [savingAutoImport, setSavingAutoImport] = useState(false)
   const [savingDefault, setSavingDefault] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [leaving, setLeaving] = useState(false)
@@ -372,6 +378,22 @@ function Connected({
     setMsg({ text: repo ? `Default repository for new tasks set to ${repo}.` : 'Default repository cleared.', bad: false })
   }
 
+  const saveAutoImport = async (autoImport: AutoImportMode) => {
+    setSavingAutoImport(true)
+    const r = await apiSend<{ connection: TaskConnection; imported?: number; importError?: string }>(
+      `/runtime/task-connections/${conn.id}`,
+      'PATCH',
+      { autoImport },
+      'Could not update automatic issue sync.',
+    )
+    setSavingAutoImport(false)
+    if (!r.ok) return setMsg({ text: r.error, bad: true })
+    onChange(r.doc.connection)
+    if (r.doc.importError) return setMsg({ text: r.doc.importError, bad: true })
+    const importedMsg = (r.doc.imported ?? 0) > 0 ? ` Imported ${r.doc.imported} issue${r.doc.imported === 1 ? '' : 's'} into Tasks.` : ''
+    setMsg({ text: `Issue sync set to ${AUTO_IMPORT_LABELS[autoImport].toLowerCase()}.${importedMsg}`, bad: false })
+  }
+
   const disconnect = async () => {
     setLeaving(true)
     const r = await apiSend<{ unlinked: number }>(`/runtime/task-connections/${conn.id}`, 'DELETE', undefined, 'Could not disconnect.')
@@ -394,6 +416,7 @@ function Connected({
       {editing ? (
         <RepoPicker
           chosen={conn.repos}
+          suggestedRepos={suggestedRepos}
           removing
           saveLabel="Save repos"
           onCancel={() => setEditing(false)}
@@ -447,6 +470,22 @@ function Connected({
               Change repos
             </Button>
           </div>
+          <Stack gap={2} maw={360}>
+            <NativeSelect
+              size="xs"
+              label="Automatic issue sync"
+              data-testid="tgh-auto-import"
+              disabled={savingAutoImport}
+              value={conn.autoImport ?? 'off'}
+              onChange={(e) => void saveAutoImport(e.currentTarget.value as AutoImportMode)}
+              data={[
+                { value: 'open', label: AUTO_IMPORT_LABELS.open },
+                { value: 'all', label: AUTO_IMPORT_LABELS.all },
+                { value: 'off', label: AUTO_IMPORT_LABELS.off },
+              ]}
+            />
+            <Hint>Automatically creates Tasks from GitHub issues during each sync.</Hint>
+          </Stack>
           {conn.mode === 'two-way' && conn.repos.some((r) => !r.noGrant) ? (
             <Stack gap={2} maw={360}>
               <NativeSelect
@@ -501,6 +540,7 @@ function Connected({
 export function TaskGithubSettings({ projectId, projectName }: { projectId: number; projectName: string }) {
   const { status, failed, reload } = useGithubStatus()
   const [conn, setConn] = useState<TaskConnection | null | undefined>(undefined)
+  const [suggestedRepos, setSuggestedRepos] = useState<string[]>([])
   const [defaultTarget, setDefaultTarget] = useState<{ connection: number | null; repo: string | null }>({ connection: null, repo: null })
   const [error, setError] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
@@ -512,9 +552,10 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
   const focusHeading = () => setTimeout(() => heading.current?.focus(), 0)
 
   const load = useCallback(async () => {
-    const r = await getJson<{ connections: TaskConnection[]; defaultConnection?: number | null; defaultRepo?: string | null }>(`/runtime/task-connections?project=${projectId}`)
+    const r = await getJson<{ connections: TaskConnection[]; suggestedRepos?: string[]; defaultConnection?: number | null; defaultRepo?: string | null }>(`/runtime/task-connections?project=${projectId}`)
     if (r.ok) {
       setConn(r.body.connections[0] ?? null)
+      setSuggestedRepos(r.body.suggestedRepos ?? [])
       setDefaultTarget({ connection: r.body.defaultConnection ?? null, repo: r.body.defaultRepo ?? null })
     } else setError(r.error)
   }, [projectId])
@@ -558,6 +599,7 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
           ) : null}
           <Connected
             conn={conn}
+            suggestedRepos={suggestedRepos}
             defaultConnection={defaultTarget.connection}
             defaultRepo={defaultTarget.repo}
             onDefaultChange={setDefaultTarget}
@@ -589,6 +631,7 @@ export function TaskGithubSettings({ projectId, projectName }: { projectId: numb
       ) : connecting ? (
         <RepoPicker
           chosen={[]}
+          suggestedRepos={suggestedRepos}
           saveLabel="Connect"
           onCancel={() => setConnecting(false)}
           onSave={async (repos) => {

@@ -3,7 +3,10 @@
  * AtlasTexture crop regions from a parsed Godot `SpriteFrames` `.tres` document.
  * Pure TypeScript, bounded by hard caps so untrusted files cannot exhaust memory.
  */
-import type { GodotDoc } from './parse'
+import type { GodotDoc, GodotValue } from './parse'
+import { isGodotObj, rectRegion, refOf } from './values'
+
+const asRecord = (v: unknown): Record<string, unknown> | null => (isGodotObj(v) ? v : null)
 
 export const MAX_SF_ANIMATIONS = 64
 export const MAX_SF_FRAMES = 1024
@@ -31,21 +34,8 @@ export interface GodotSpriteAnimation {
   frames: GodotSpriteFrameEntry[]
 }
 
-const asRecord = (v: unknown): Record<string, unknown> | null =>
-  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null
-const isRef = (v: unknown): v is { ref: 'ext' | 'sub'; id: string } => {
-  const r = asRecord(v)
-  return Boolean(r && (r.ref === 'ext' || r.ref === 'sub') && typeof r.id === 'string' && r.id.length > 0)
-}
-
-function regionFromRect2(v: unknown): GodotFrameRegion | undefined {
-  const r = asRecord(v)
-  if (!r || (r.ctor !== 'Rect2' && r.ctor !== 'Rect2i') || !Array.isArray(r.args) || r.args.length !== 4) return undefined
-  const [x, y, w, h] = r.args as number[]
-  if (![x, y, w, h].every((n) => typeof n === 'number' && Number.isFinite(n))) return undefined
-  if (w! <= 0 || h! <= 0 || x! < 0 || y! < 0) return undefined
-  return { x: x!, y: y!, w: w!, h: h! }
-}
+const isRef = (v: unknown): v is { ref: 'ext' | 'sub'; id: string } => refOf(v as GodotValue | undefined) !== null
+const regionFromRect2 = (v: unknown): GodotFrameRegion | undefined => rectRegion(v as GodotValue | undefined)
 
 /** Resolves a Godot frame texture reference (direct ExtResource or AtlasTexture SubResource). */
 function resolveTextureRef(

@@ -113,6 +113,8 @@ vi.mock('@/components/preview/scene3d/buildScene3d', () => ({
 }))
 
 import { SceneStage, SceneViewer } from '@/components/preview/scene3d/SceneViewer'
+import { Viewport3dCanvas } from '@/components/preview/scene3d/Viewport3dCanvas'
+import { loadImageBitmaps, useCanvas2dViewport } from '@/components/preview/useCanvas2dViewport'
 import { ViewportControls } from '@/components/preview/ViewportControls'
 import type { Scene3dSource } from '@/preview/types'
 import { defaultViewport } from '@/preview/viewport'
@@ -348,6 +350,8 @@ describe('SceneStage FOV vs camera framing', () => {
       sceneLights: [],
       setWireframe: vi.fn(),
       setSceneLightsEnabled: vi.fn(),
+      setCollidersVisible: vi.fn(),
+      colliderCount: 0,
       setNodeVisible: vi.fn(),
       dispose: vi.fn(),
     }
@@ -362,6 +366,7 @@ describe('SceneStage FOV vs camera framing', () => {
             nodeHidden: {},
             prefs: basePrefs,
             sceneLightsOn: false,
+            collidersOn: false,
             resetTick: 0,
             onFirstFrame: vi.fn(),
           }),
@@ -380,6 +385,7 @@ describe('SceneStage FOV vs camera framing', () => {
             nodeHidden: {},
             prefs: { ...basePrefs, fov: 70 },
             sceneLightsOn: false,
+            collidersOn: false,
             resetTick: 0,
             onFirstFrame: vi.fn(),
           }),
@@ -400,6 +406,7 @@ describe('SceneStage FOV vs camera framing', () => {
             nodeHidden: {},
             prefs: { ...basePrefs, fov: 70 },
             sceneLightsOn: false,
+            collidersOn: false,
             resetTick: 1,
             onFirstFrame: vi.fn(),
           }),
@@ -408,5 +415,134 @@ describe('SceneStage FOV vs camera framing', () => {
     })
 
     expect(sharedThreeState.camera.position.toArray()).not.toEqual([11, 22, 33])
+  })
+})
+
+describe('Viewport3dCanvas, Escape coordination, and 2D viewport regressions', () => {
+  it('does not mount Canvas when active={false}, and keeps WebGL alive across StrictMode replay', async () => {
+    await act(async () => {
+      root.render(React.createElement(Viewport3dCanvas, { fov: 45, cameraPosition: [1, 1, 1], active: false }))
+    })
+    expect(createdCanvases).toHaveLength(0)
+
+    await act(async () => {
+      root.render(
+        React.createElement(
+          React.StrictMode,
+          null,
+          React.createElement(Viewport3dCanvas, { fov: 45, cameraPosition: [1, 1, 1], active: true }),
+        ),
+      )
+    })
+    await flush()
+    expect(createdCanvases.length).toBeGreaterThanOrEqual(1)
+    const last = createdCanvases[createdCanvases.length - 1]!
+    expect(last.dispose).not.toHaveBeenCalled()
+    expect(last.forceContextLoss).not.toHaveBeenCalled()
+  })
+
+  it('Escape inside open ViewportControls details panel closes only the panel, not SceneOutliner', async () => {
+    await act(async () => {
+      root.render(
+        React.createElement(
+          MantineProvider,
+          null,
+          React.createElement(SceneViewer, { source: SAMPLE_SCENE, onRendered: vi.fn() }),
+        ),
+      )
+    })
+    await flush()
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="godot-outliner-toggle"]')!
+    await act(async () => toggle.click())
+    const panel = host.querySelector<HTMLDetailsElement>('[data-testid="viewport-controls"]')!
+    panel.open = true
+    const select = panel.querySelector('select')!
+    select.focus()
+    await act(async () => {
+      select.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(panel.open).toBe(false)
+    expect(host.querySelector('[data-testid="godot-scene-outliner"]')).not.toBeNull()
+  })
+
+  it('useCanvas2dViewport tracks total drag distance, ignores pointercancel for onPick, compounds rapid wheels, and closes overwritten duplicate ImageBitmaps', async () => {
+    const onPick = vi.fn()
+    let latestZoom = 1
+    function Harness() {
+      const ref = React.useRef<HTMLCanvasElement>(null)
+      const vp = useCanvas2dViewport({
+        canvasRef: ref,
+        viewW: 400,
+        viewH: 300,
+        initialCamera: { zoom: 1, x: 0, y: 0 },
+        fitCameraFn: () => ({ zoom: 1, x: 0, y: 0 }),
+        onPick,
+      })
+      latestZoom = vp.cam.zoom
+      return React.createElement('canvas', {
+        ref,
+        'data-testid': 'vp2d-test',
+        onPointerDown: vp.onPointerDown,
+        onPointerMove: vp.onPointerMove,
+        onPointerUp: vp.onPointerUp,
+        onPointerCancel: (vp as { onPointerCancel?: React.PointerEventHandler<HTMLCanvasElement> }).onPointerCancel,
+      })
+    }
+    await act(async () => {
+      root.render(React.createElement(Harness))
+    })
+    const canvas = host.querySelector<HTMLCanvasElement>('[data-testid="vp2d-test"]')!
+    canvas.setPointerCapture = vi.fn()
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
+
+    // Pan 20px in 2px steps -> must count as a drag, NOT a click pick
+    await act(async () => {
+      canvas.dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 100, clientY: 100, bubbles: true }))
+      for (let step = 1; step <= 10; step++) {
+        canvas.dispatchEvent(new PointerEvent('pointermove', { button: 0, pointerId: 1, clientX: 100 + step * 2, clientY: 100, bubbles: true }))
+      }
+      canvas.dispatchEvent(new PointerEvent('pointerup', { button: 0, pointerId: 1, clientX: 120, clientY: 100, bubbles: true }))
+    })
+    expect(onPick).not.toHaveBeenCalled()
+
+    // pointercancel must never fire onPick
+    await act(async () => {
+      canvas.dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 2, clientX: 50, clientY: 50, bubbles: true }))
+      canvas.dispatchEvent(new PointerEvent('pointercancel', { button: 0, pointerId: 2, clientX: 50, clientY: 50, bubbles: true }))
+    })
+    expect(onPick).not.toHaveBeenCalled()
+
+    // Two synchronous wheel events must compound
+    await act(async () => {
+      canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: 200, clientY: 150, cancelable: true }))
+      canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: 200, clientY: 150, cancelable: true }))
+    })
+    expect(latestZoom).toBeCloseTo(Math.exp(0.3), 3)
+
+    // Duplicate key in loadImageBitmaps closes overwritten bitmap
+    const closed: string[] = []
+    let n = 0
+    const origFetch = globalThis.fetch
+    const origCreate = (globalThis as { createImageBitmap?: unknown }).createImageBitmap
+    globalThis.fetch = vi.fn(async () => ({ ok: true, blob: async () => new Blob(['x']) })) as unknown as typeof fetch
+    ;(globalThis as { createImageBitmap?: unknown }).createImageBitmap = vi.fn(async () => {
+      const id = `b${++n}`
+      return { close: () => closed.push(id) }
+    })
+    try {
+      const map = await loadImageBitmaps(
+        [
+          ['dup', '/a.png'],
+          ['dup', '/b.png'],
+        ],
+        new AbortController().signal,
+        { maxConcurrent: 1 },
+      )
+      expect(map.size).toBe(1)
+      expect(closed).toEqual(['b1'])
+    } finally {
+      globalThis.fetch = origFetch
+      ;(globalThis as { createImageBitmap?: unknown }).createImageBitmap = origCreate
+    }
   })
 })

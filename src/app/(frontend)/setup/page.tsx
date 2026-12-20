@@ -12,9 +12,15 @@ export const dynamic = 'force-dynamic'
 
 export const metadata = { title: 'Setup Wizard' }
 
-export default async function SetupPage(props: { searchParams?: Promise<{ rerun?: string }> }) {
+export default async function SetupPage(props: { searchParams?: Promise<{ rerun?: string; mode?: string }> }) {
   const params = (await props.searchParams) ?? {}
   const rerun = params.rerun === '1'
+  const mode =
+    params.mode === 'new-project'
+      ? 'new-project'
+      : params.mode === 'project-setup'
+        ? 'project-setup'
+        : undefined
   const payload = await getAppPayload()
   const [profileCtx, currentProject, profiles, projectsRes] = await Promise.all([
     getRequestProfile(payload),
@@ -36,6 +42,7 @@ export default async function SetupPage(props: { searchParams?: Promise<{ rerun?
   return (
     <SetupWizard
       rerun={rerun}
+      mode={mode}
       os={process.platform}
       appVersion={process.env.NEXT_PUBLIC_GG_VERSION ?? ''}
       initialProfile={{ id: profileCtx.profileId, name: String(profileCtx.profile.name) }}

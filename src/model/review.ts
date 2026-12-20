@@ -3,7 +3,7 @@
  * change also appends a `version-reviews` row, in the same transaction, so the history can never
  * disagree with the status. Files get the status of the newest version that includes them.
  */
-import type { Payload } from 'payload'
+import type { Payload, PayloadRequest } from 'payload'
 
 import { MAX_NOTE_LENGTH, REVIEW_STATUSES } from '../collections/Review'
 import type { ReviewStatus } from '../collections/Review'
@@ -43,13 +43,13 @@ export async function setReviewStatus(
   versionId: string | number,
   status: ReviewStatus,
   /** `createTask`: also create a task when this writes a new needs-changes row. Never passed by the agent path. */
-  opts: { note?: string | null; profileId?: string | number | null; createTask?: boolean } = {},
+  opts: { note?: string | null; profileId?: string | number | null; createTask?: boolean; req?: PayloadRequest } = {},
 ): Promise<SetReviewResult> {
   if (!isReviewStatus(status)) throw new ReviewError(`status must be one of ${REVIEW_STATUSES.join(', ')}`)
   const note = (opts.note ?? '').trim()
   if (note.length > MAX_NOTE_LENGTH) throw new ReviewError(`a note can be at most ${MAX_NOTE_LENGTH} characters`)
 
-  return inTransaction(payload, async (req) => {
+  const run = async (req: PayloadRequest): Promise<SetReviewResult> => {
     let version
     try {
       version = await payload.findByID({ collection: 'versions', id: versionId, depth: 0, req })
@@ -80,7 +80,9 @@ export async function setReviewStatus(
     }
     if (status === 'approved' && current !== status) out.openLinkedTasks = await openTasksForVersion(payload, Number(version.id), req)
     return out
-  })
+  }
+
+  return opts.req?.transactionID != null ? run(opts.req) : inTransaction(payload, run)
 }
 
 /** History for a version, newest first. */

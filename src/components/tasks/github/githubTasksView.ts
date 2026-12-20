@@ -23,8 +23,10 @@ export interface RepoSyncView {
 /** How many of the mirror's issues an import would bring in now (the import's own count). */
 export interface ImportableView {
   count: number
+  openCount?: number
   capped: boolean
   byRepo: Record<string, number>
+  openByRepo?: Record<string, number>
 }
 
 export interface LoginMapEntry {
@@ -32,10 +34,20 @@ export interface LoginMapEntry {
   profile: number
 }
 
+export type AutoImportMode = 'off' | 'open' | 'all'
+
+export const AUTO_IMPORT_LABELS: Record<AutoImportMode, string> = {
+  open: 'Auto-sync open issues',
+  all: 'Auto-sync all issues',
+  off: 'Manual import only',
+}
+
 /** A connection as GET /runtime/task-connections answers it. */
 export interface TaskConnection {
   /** 'two-way': edits to the tracker were turned on. Whether they are allowed now is `edits` and each repo's noGrant. */
   mode?: string
+  /** Automatic issue import preference stored per connection. */
+  autoImport?: AutoImportMode
   /** Tracker provider id ('github', 'gitlab', 'forgejo', 'gitea', ...). */
   provider?: string
   /** Optional base URL for self-hosted trackers. */
@@ -282,10 +294,16 @@ export function oldDescriptionOf(from: unknown): { doc: Record<string, unknown>;
 
 const isDoc = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v) && (v as { type?: unknown }).type === 'doc'
 
-/** Repos for the picker: those already chosen first, then by name. */
-export function sortRepos(repos: ConnectionRepo[], chosen: ConnectionRepo[]): ConnectionRepo[] {
+/** Repos for the picker: those already chosen first, then matching folder remotes, then by name. */
+export function sortRepos(repos: ConnectionRepo[], chosen: ConnectionRepo[], suggested: readonly string[] = []): ConnectionRepo[] {
   const picked = new Set(chosen.map((r) => r.repoId))
-  return [...repos].sort((a, b) => Number(picked.has(b.repoId)) - Number(picked.has(a.repoId)) || a.fullName.localeCompare(b.fullName))
+  const matched = new Set(suggested.map((s) => s.toLowerCase()))
+  return [...repos].sort(
+    (a, b) =>
+      Number(picked.has(b.repoId)) - Number(picked.has(a.repoId)) ||
+      Number(matched.has(b.fullName.toLowerCase())) - Number(matched.has(a.fullName.toLowerCase())) ||
+      a.fullName.localeCompare(b.fullName),
+  )
 }
 
 export const REPO_MAX = 20

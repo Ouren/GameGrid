@@ -6,7 +6,8 @@
 import { EngineParseError } from '@/engine/errors'
 import { extractGodotMaterial, materialExternalTextures, type GodotMaterialData } from '@/engine/godot/material'
 import { parseGodotText, type GodotDoc, type GodotExtResource, type GodotMapString, type GodotNode } from '@/engine/godot/parse'
-import { extractGodotScene3d } from '@/engine/godot/scene3d'
+import { extractGodotScene2d, extractGodotTileSet } from '@/engine/godot/scene2d'
+import { extractGodotEnvironment, extractGodotPrimitiveMesh, extractGodotScene3d } from '@/engine/godot/scene3d'
 import { extractGodotSpriteFrames } from '@/engine/godot/spriteFrames'
 import { capText, LIMITS } from '@/engine/limits'
 import { isGodotUid, isMapFileRef, isResPath, literalRef, MAX_MAP_NODES, resSegments } from '@/engine/quake/funcgodot'
@@ -15,7 +16,7 @@ import { CodeFileExcludedError, OffLimitsRefError, type FileAccess } from '@/sto
 
 import type { Analyzer, FileDoc, ReferenceOut } from './types'
 
-const EXTS = new Set(['tscn', 'tres', 'material'])
+const EXTS = new Set(['tscn', 'escn', 'tres', 'material'])
 const MAX_RESOLVED = 500 // distinct paths resolved per file (each is an index lookup)
 const MAX_LISTED = 1000 // ext resources listed in metadata
 const MAX_PROJECT_CLIMB = 32
@@ -258,12 +259,54 @@ function funcGodotDirs(doc: GodotDoc): { dirs: FuncGodotFolders; cut: boolean } 
 }
 
 const MESH_PATH = /\.(glb|gltf|fbx|obj|dae|blend|mesh|res)$/i
-const SPRITE_NODES = ['Sprite2D', 'Sprite3D', 'AnimatedSprite2D', 'AnimatedSprite3D']
+const SPRITE_NODES = ['Sprite2D', 'Sprite3D', 'AnimatedSprite2D', 'AnimatedSprite3D', 'Sprite', 'AnimatedSprite']
+const MESH_NODES = [
+  'MeshInstance3D',
+  'MeshInstance',
+  'MultiMeshInstance3D',
+  'MultiMeshInstance',
+  'GridMap',
+  'CSGBox3D',
+  'CSGSphere3D',
+  'CSGCylinder3D',
+  'CSGTorus3D',
+  'CSGPolygon3D',
+  'CSGMesh3D',
+  'CSGBox',
+  'CSGSphere',
+  'CSGCylinder',
+  'CSGTorus',
+  'CSGPolygon',
+  'CSGMesh',
+]
+const CSG_NODE_SET: ReadonlySet<string> = new Set([
+  'CSGBox3D',
+  'CSGSphere3D',
+  'CSGCylinder3D',
+  'CSGTorus3D',
+  'CSGPolygon3D',
+  'CSGMesh3D',
+  'CSGCombiner3D',
+  'CSGBox',
+  'CSGSphere',
+  'CSGCylinder',
+  'CSGTorus',
+  'CSGPolygon',
+  'CSGMesh',
+  'CSGCombiner',
+])
+const COLLIDER_NODE_SET: ReadonlySet<string> = new Set([
+  'CollisionShape3D',
+  'CollisionShape',
+  'CollisionPolygon3D',
+  'CollisionShape2D',
+  'CollisionPolygon2D',
+])
 
 export const godotAnalyzer: Analyzer = {
   id: 'godot',
-  /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. 4: uids scoped to the project folder; a rejected reference is counted. 5: material properties, typed shader/material/texture references, .material support. 6: SpriteFrames animation order, speed, loop, duration and AtlasTexture regions. 7: 3D scene composition node tree, primitives, lights and inline materials. 8: `has-mesh` also for FBX, OBJ, DAE and Blender model paths. 9: inherited-scene child material overrides, multi-surface overrides, ShaderMaterial PBR preview extraction, `Sky` wrapper materials, and relative `./` resource paths. */
-  version: 9,
+  /** 2: FuncGodot's map properties, settings folders and script_class. 3: ext resource uids, `references` and the file's own uid as a key. 4: uids scoped to the project folder; a rejected reference is counted. 5: material properties, typed shader/material/texture references, .material support. 6: SpriteFrames animation order, speed, loop, duration and AtlasTexture regions. 7: 3D scene composition node tree, primitives, lights and inline materials. 8: `has-mesh` also for FBX, OBJ, DAE and Blender model paths. 9: inherited-scene child material overrides, multi-surface overrides, ShaderMaterial PBR preview extraction, `Sky` wrapper materials, and relative `./` resource paths. 10: 2D/UI/TileMap scenes (`scene2d`), `.escn` support, expanded 3D nodes (`Sprite3D`, `AnimatedSprite3D`, `Label3D`, `Decal`, `MultiMeshInstance3D`, `GridMap`, `CollisionShape3D`, `TextMesh`, `TubeTrailMesh`, `RibbonTrailMesh`), Godot 3 aliases, and standalone `.tres` `primitiveMesh` / `environment` / `tileSet` metadata. */
+  version: 10,
   exts: [...EXTS],
   projectScoped: 'godot',
   accepts: (file) => EXTS.has(extOf(file)),
@@ -271,7 +314,7 @@ export const godotAnalyzer: Analyzer = {
     signal?.throwIfAborted()
     const bytes = await access.readBytes(file.id, LIMITS.textBytes + 1)
     if (bytes.byteLength > LIMITS.textBytes) throw new EngineParseError('godot', 'file is too large')
-    const doc = parseGodotText(new TextDecoder('utf-8').decode(bytes), { keepScene3d: true })
+    const doc = parseGodotText(new TextDecoder('utf-8').decode(bytes), { keepScene: true })
 
     signal?.throwIfAborted()
     const up = await projectDepth(access, file)
@@ -344,6 +387,11 @@ export const godotAnalyzer: Analyzer = {
 
     const scene3d = doc.kind === 'scene' ? extractGodotScene3d(doc) : null
     if (scene3d?.truncated) truncated = true
+    const scene2d = doc.kind === 'scene' ? extractGodotScene2d(doc) : null
+    if (scene2d?.truncated) truncated = true
+    const primitiveMesh = doc.kind === 'resource' ? extractGodotPrimitiveMesh(doc) : undefined
+    const environment = doc.kind === 'resource' ? extractGodotEnvironment(doc) : undefined
+    const tileSet = doc.kind === 'resource' ? extractGodotTileSet(doc) : null
 
     const extIdToFileId = new Map<string, string | number | null>()
     doc.extResources.slice(0, MAX_LISTED).forEach((e, idx) => {
@@ -382,6 +430,10 @@ export const godotAnalyzer: Analyzer = {
     if (doc.scriptClass && !scriptClassCut) metadata.scriptClass = doc.scriptClass
     if (material) metadata.material = material
     if (scene3d) metadata.scene3d = scene3d
+    if (scene2d) metadata.scene2d = scene2d
+    if (primitiveMesh) metadata.primitiveMesh = primitiveMesh
+    if (environment) metadata.environment = environment
+    if (tileSet) metadata.tileSet = tileSet
     if (spriteFrames) metadata.spriteFrames = spriteFrames
     if (mapNodes.nodes.length) metadata.mapNodes = mapNodes.nodes
     if (Object.keys(funcGodot.dirs).length) metadata.funcGodot = funcGodot.dirs
@@ -398,11 +450,15 @@ export const godotAnalyzer: Analyzer = {
 
     const tags = ['godot', doc.kind === 'scene' ? 'godot-scene' : 'godot-resource']
     const hasMesh =
-      types.has('MeshInstance3D') ||
+      MESH_NODES.some((t) => types.has(t)) ||
       doc.extResources.some((e) => (e.type === 'PackedScene' || e.type === 'Mesh') && MESH_PATH.test(e.path))
     if (hasMesh) tags.push('has-mesh')
     if (SPRITE_NODES.some((t) => types.has(t)) || resType === 'SpriteFrames') tags.push('has-sprite')
-    if (types.has('AnimationPlayer') || types.has('AnimatedSprite2D') || types.has('AnimatedSprite3D') || resType === 'Animation' || resType === 'SpriteFrames') {
+    if (scene2d) tags.push(scene2d.sceneKind === 'ui' ? 'godot-ui' : 'godot-2d')
+    if (types.has('TileMapLayer') || types.has('TileMap') || resType === 'TileSet') tags.push('has-tilemap')
+    if ([...types].some((t) => CSG_NODE_SET.has(t))) tags.push('has-csg')
+    if ([...types].some((t) => COLLIDER_NODE_SET.has(t))) tags.push('has-collider')
+    if (types.has('AnimationPlayer') || types.has('AnimatedSprite2D') || types.has('AnimatedSprite3D') || types.has('AnimatedSprite') || resType === 'Animation' || resType === 'SpriteFrames') {
       tags.push('animated')
     }
     if (/Material(2D|3D)?$/.test(resType) || resType === 'VisualShader' || material) {

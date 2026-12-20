@@ -27,6 +27,8 @@ import type { GroupCount, QueryPage, QueryRow, QuickCounts } from './taskQueryVi
 import { PRIORITY_GLYPH, PRIORITY_LABEL, STATUS_COLOR, STATUS_GLYPH, TASK_STATUSES, dueState, dueText, safeColor, statusWord } from './tasksView'
 import type { ProjectTrackerInfo } from './tasksView'
 import { SyncBadge } from '@/components/tasks/sync/SyncBadge'
+import { TasksSyncBar } from '@/components/tasks/sync/TasksSyncBar'
+import { useRuntimeEvents } from './useRuntimeEvents'
 
 const TRACKER_QUICK_CHIPS: { key: 'unsent' | 'conflict'; label: string; clause: TaskFilterClause }[] = [
   { key: 'unsent', label: 'Not sent', clause: { field: 'sync', op: 'is', value: 'unsent' } },
@@ -207,6 +209,16 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
     window.addEventListener('gg:tasks-changed', reload)
     return () => window.removeEventListener('gg:tasks-changed', reload)
   }, [reload])
+
+  useRuntimeEvents(
+    (e) => {
+      if (e.name === 'reconnected') return reload()
+      if (e.name !== 'taskSync') return
+      const about = e.data?.projectId
+      if (mine || about === undefined || Number(about) === projectId) reload()
+    },
+    ['taskSync'],
+  )
 
   const more = async () => {
     const cursor = data?.nextCursor
@@ -570,6 +582,7 @@ export function TasksWorkspace({
   const titleRef = useRef<HTMLInputElement>(null)
   return (
     <>
+      {!mine ? <TasksSyncBar projectId={projectId} /> : null}
       <NewTask
         projectId={projectId}
         assets={options.assets.map((a) => ({ id: a.id, label: a.name }))}

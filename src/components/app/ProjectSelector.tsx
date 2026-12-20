@@ -1,6 +1,6 @@
 'use client'
 
-import { NativeSelect, Stack, Text } from '@mantine/core'
+import { Group, NativeSelect, Stack, Text } from '@mantine/core'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import React, { useEffect, useState, useTransition } from 'react'
@@ -85,13 +85,28 @@ export function ProjectSelector() {
 
   const current = data.projects.find((p) => p.id === data.current)
   return (
-    <Stack gap={4} data-testid="project-selector" role="group" aria-label="Project">
+    <Stack gap={2} data-testid="project-selector" role="group" aria-label="Project">
       {data.projects.length > 1 ? (
-        <NativeSelect label="Project" size="xs" data-testid="project-select" value={String(data.current)} disabled={pending} onChange={(e) => switchTo(Number(e.currentTarget.value))} data={data.projects.map((p) => ({ value: String(p.id), label: p.name }))} />
+        <>
+          <Group justify="space-between" align="center" gap={6} wrap="nowrap">
+            <Text component="label" htmlFor="gg-project-select" size="xs" fw={500} style={{ color: 'inherit' }}>
+              Project
+            </Text>
+            <Link href="/setup?mode=new-project" className="gg-projlink" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} data-testid="sidebar-new-project">
+              + New
+            </Link>
+          </Group>
+          <NativeSelect id="gg-project-select" aria-label="Project" size="xs" data-testid="project-select" value={String(data.current)} disabled={pending} onChange={(e) => switchTo(Number(e.currentTarget.value))} data={data.projects.map((p) => ({ value: String(p.id), label: p.name }))} />
+        </>
       ) : (
-        <Link href="/settings#h-projects" className="gg-projlink" data-testid="project-current">
-          Project: {current?.name ?? 'My project'}
-        </Link>
+        <Group justify="space-between" align="center" gap={6} wrap="nowrap">
+          <Link href="/settings#h-projects" className="gg-projlink" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} data-testid="project-current">
+            Project: {current?.name ?? 'My project'}
+          </Link>
+          <Link href="/setup?mode=new-project" className="gg-projlink" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} data-testid="sidebar-new-project">
+            + New
+          </Link>
+        </Group>
       )}
       {error ? (
         <Text size="xs" c="red" role="alert" data-testid="project-error">

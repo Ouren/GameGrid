@@ -11,6 +11,9 @@ export type WizardStepIndex = 0 | 1 | 2 | 3 | 4
 export function SetupWizardShell({
   step,
   totalSteps = 5,
+  displayStep,
+  displayTotalSteps,
+  windowTitle = 'GameGrid Setup Wizard',
   exterior = false,
   title,
   subtitle,
@@ -18,6 +21,7 @@ export function SetupWizardShell({
   busy = false,
   canBack = true,
   nextLabel = 'Next >',
+  skipLabel = 'Skip setup',
   onBack,
   onNext,
   onSkip,
@@ -25,6 +29,9 @@ export function SetupWizardShell({
 }: {
   step: WizardStepIndex
   totalSteps?: number
+  displayStep?: number
+  displayTotalSteps?: number
+  windowTitle?: string
   exterior?: boolean
   title: string
   subtitle?: string
@@ -32,6 +39,7 @@ export function SetupWizardShell({
   busy?: boolean
   canBack?: boolean
   nextLabel?: string
+  skipLabel?: string
   onBack?: () => void
   onNext: () => void
   onSkip: () => void
@@ -66,10 +74,10 @@ export function SetupWizardShell({
             <span className="gg-wiz-title-mark" aria-hidden="true">
               <Mark size={14} />
             </span>
-            <span>GameGrid Setup Wizard</span>
+            <span>{windowTitle}</span>
           </div>
           <span className="gg-wiz-step-label">
-            Step {step + 1} of {totalSteps}
+            Step {displayStep ?? step + 1} of {displayTotalSteps ?? totalSteps}
           </span>
         </div>
 
@@ -112,7 +120,7 @@ export function SetupWizardShell({
 
         <footer className="gg-wiz-footer">
           <button type="button" className="gg-wiz-btn" onClick={onSkip} disabled={busy} data-testid="setup-skip">
-            Skip setup
+            {skipLabel}
           </button>
           <div className="gg-wiz-footer-actions">
             <button type="button" className="gg-wiz-btn" onClick={onBack} disabled={busy || !canBack || step === 0} data-testid="setup-back">

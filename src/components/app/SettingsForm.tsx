@@ -26,8 +26,19 @@ import { Tip } from './Tip'
 import { getSkipPicker, setSkipPicker } from './ProfileGate'
 import { readSettingsImport } from '@/prefs/importSettings'
 import { usePrefs } from '@/prefs/PrefsProvider'
-import { LENGTH_UNITS } from '@/prefs/schema'
-import type { PrefsSection } from '@/prefs/schema'
+import {
+  DEFAULT_TEXT_PREVIEW,
+  LENGTH_UNITS,
+  SYNTAX_THEMES,
+  SYNTAX_THEME_LABELS,
+  TEXT_FONT_SIZE_MAX,
+  TEXT_FONT_SIZE_MIN,
+  type PrefsSection,
+  type SyntaxTheme,
+  type TextTabSize,
+} from '@/prefs/schema'
+import { SyntaxCodeBlock } from '@/components/preview/TextDocumentViewer'
+import type { TextLanguage } from '@/preview/textDocument'
 import { LIGHTING_PRESETS, PRESET_LABELS, SHADOW_MODES, TONE_MAPPINGS, VIEW_MODES } from '@/preview/viewport'
 
 function Section({ id, title, onReset, children }: { id: PrefsSection; title: string; onReset: () => void; children: React.ReactNode }) {
@@ -71,9 +82,10 @@ const GROUPS = [
   {
     id: 'g-viewing',
     title: 'Files and 3D view',
-    hint: 'How files are listed and how models are shown.',
+    hint: 'How files are listed, and how text and 3D previews are shown.',
     items: [
       ['h-fileBrowser', 'File browser'],
+      ['h-textPreview', 'Text and syntax highlighting'],
       ['h-viewport', '3D viewport'],
     ],
   },
@@ -131,6 +143,7 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   'h-units': 'model length meters centimeters millimeters inches feet file size kib mib kb mb iec si',
   'h-tools': 'tools launcher blender godot aseprite krita gimp audacity photoshop marmoset substance open with external app dcc',
   'h-fileBrowser': 'list grid thumbnail size folder tree engine files godot unity import meta dotfiles',
+  'h-textPreview': 'syntax highlighting json xml yaml yml toml ini cfg csv markdown text document preview color theme font size line numbers word wrap tab size',
   'h-viewport': '3d orbit pan zoom speed invert grid axes view mode wireframe fov field of view exposure tone mapping lighting preset hdri sky blur brightness shadows ground plane',
   'h-projects': 'create rename delete switch projects machine workspace across all projects',
   'h-tasks': 'review labels milestones default',
@@ -189,6 +202,12 @@ function SettingsGroup({ id, title, hint, children }: { id: string; title: strin
   )
 }
 
+const SYNTAX_PREVIEW_SAMPLES: Record<'json' | 'xml' | 'yaml', string> = {
+  json: '{\n  // Game manifest settings\n  "name": "DungeonForge",\n  "version": 1.42,\n  "hdr": true,\n  "tags": ["rpg", null]\n}',
+  xml: '<!-- Level config -->\n<scene id="arena_01" enabled="true">\n  <lighting exposure="1.25" />\n  <spawn x="0" y="64" />\n</scene>',
+  yaml: '# Pipeline preset\nscene: arena_01\nstreaming: true\nlods:\n  - distance: 25\n    budget: "medium"',
+}
+
 const seg = (values: readonly string[], labels?: Record<string, string>) =>
   values.map((v) => ({ value: v, label: labels?.[v] ?? v.charAt(0).toUpperCase() + v.slice(1) }))
 
@@ -199,7 +218,9 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
   const [note, setNote] = useState<string | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
   const [confirmingReset, setConfirmingReset] = useState(false)
+  const [sampleLang, setSampleLang] = useState<'json' | 'xml' | 'yaml'>('json')
   const v = prefs.viewport
+  const tp = prefs.textPreview ?? DEFAULT_TEXT_PREVIEW
   const [, rerender] = useReducer((n: number) => n + 1, 0)
   const skipPicker = useSyncExternalStore(() => () => undefined, getSkipPicker, () => false)
   const [category, setCategory] = useState<CategoryFilter>('all')
@@ -566,7 +587,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       ) : null}
 
       {showGroup('g-viewing') ? (
-      <SettingsGroup id="g-viewing" title="Files and 3D view" hint="How files are listed and how models are shown.">
+      <SettingsGroup id="g-viewing" title="Files and 3D view" hint="How files are listed, and how text and 3D previews are shown.">
       {showSection('h-fileBrowser') ? (
       <Section id="fileBrowser" title="File browser" onReset={() => reset('fileBrowser')}>
         <SegmentedControl aria-label="Default layout" value={prefs.fileBrowser.layout} onChange={(x) => set('fileBrowser', { layout: x as 'grid' | 'list' })} data={seg(['list', 'grid'])} />
@@ -583,6 +604,94 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           checked={prefs.fileBrowser.showEngineFiles}
           onChange={(e) => set('fileBrowser', { showEngineFiles: e.currentTarget.checked })}
         />
+      </Section>
+      ) : null}
+
+      {showSection('h-textPreview') ? (
+      <Section id="textPreview" title="Text and syntax highlighting" onReset={() => reset('textPreview')}>
+        <Switch
+          label="Enable syntax highlighting"
+          description="Applies color tokens when previewing JSON, XML, YAML, TOML, INI, CSV, Markdown, and engine text files."
+          data-testid="pref-syntax-enabled"
+          checked={tp.syntaxHighlighting}
+          onChange={(e) => set('textPreview', { syntaxHighlighting: e.currentTarget.checked })}
+        />
+        <NativeSelect
+          label="Color theme"
+          data-testid="pref-syntax-theme"
+          data={SYNTAX_THEMES.map((t) => ({ value: t, label: SYNTAX_THEME_LABELS[t] }))}
+          value={tp.theme}
+          onChange={(e) => set('textPreview', { theme: e.currentTarget.value as SyntaxTheme })}
+        />
+        <div>
+          <Text id="lbl-text-font-size" size="sm" fw={500}>
+            Font size: {tp.fontSize}px
+          </Text>
+          <Slider
+            aria-labelledby="lbl-text-font-size"
+            data-testid="pref-syntax-fontsize"
+            min={TEXT_FONT_SIZE_MIN}
+            max={TEXT_FONT_SIZE_MAX}
+            step={1}
+            value={tp.fontSize}
+            onChange={(n) => set('textPreview', { fontSize: n })}
+          />
+        </div>
+        <Group>
+          <Switch
+            label="Show line numbers"
+            data-testid="pref-syntax-linenumbers"
+            checked={tp.lineNumbers}
+            onChange={(e) => set('textPreview', { lineNumbers: e.currentTarget.checked })}
+          />
+          <Switch
+            label="Wrap long lines"
+            data-testid="pref-syntax-wordwrap"
+            checked={tp.wordWrap}
+            onChange={(e) => set('textPreview', { wordWrap: e.currentTarget.checked })}
+          />
+        </Group>
+        <div>
+          <Text id="lbl-text-tab-size" size="sm" fw={500} mb={4}>
+            Indent size
+          </Text>
+          <SegmentedControl
+            aria-labelledby="lbl-text-tab-size"
+            data-testid="pref-syntax-tabsize"
+            value={String(tp.tabSize)}
+            onChange={(x) => set('textPreview', { tabSize: (x === '4' ? 4 : 2) as TextTabSize })}
+            data={[
+              { value: '2', label: '2 spaces' },
+              { value: '4', label: '4 spaces' },
+            ]}
+          />
+        </div>
+        <div>
+          <Group justify="space-between" mb={4}>
+            <Text size="sm" fw={500}>
+              Live sample
+            </Text>
+            <SegmentedControl
+              size="xs"
+              aria-label="Sample format"
+              data-testid="pref-syntax-sample-lang"
+              value={sampleLang}
+              onChange={(x) => setSampleLang(x as 'json' | 'xml' | 'yaml')}
+              data={[
+                { value: 'json', label: 'JSON' },
+                { value: 'xml', label: 'XML' },
+                { value: 'yaml', label: 'YAML' },
+              ]}
+            />
+          </Group>
+          <SyntaxCodeBlock
+            text={SYNTAX_PREVIEW_SAMPLES[sampleLang]}
+            language={sampleLang as TextLanguage}
+            prefs={tp}
+            compact
+            testId="pref-syntax-sample"
+          />
+        </div>
       </Section>
       ) : null}
 

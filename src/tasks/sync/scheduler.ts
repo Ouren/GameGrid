@@ -12,7 +12,9 @@
  * Server only.
  */
 
+import { publishTaskSync } from '../../runtime/events'
 import { ProviderError, type TaskWriter } from '../providers/types'
+import { idOf } from '../validate'
 import { refreshPeople } from '../people'
 import { COLLECTIONS, reconcile, syncConnection, type EngineDeps, type SyncResult } from './engine'
 import { drainResends, pendingSendsOf } from './resendQueue'
@@ -87,8 +89,17 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     return s
   }
 
-  const setState = (id: number, state: string) =>
-    deps.payload.update({ collection: COLLECTIONS.connections as never, id, data: { state } as never, depth: 0 }).catch(() => undefined)
+  const setState = async (id: number, state: string) => {
+    try {
+      const updated = (await deps.payload.update({ collection: COLLECTIONS.connections as never, id, data: { state } as never, depth: 0 })) as unknown as Record<string, unknown>
+      if (state === 'paused' || state === 'error' || state === 'idle') {
+        const project = idOf(updated?.project)
+        if (project !== null) publishTaskSync(project)
+      }
+    } catch {
+      // connection may have been removed concurrently
+    }
+  }
 
   function waitFor(s: ConnectionStatus, retryAt: string | Date | undefined, t: Date) {
     const at = retryAt ? new Date(retryAt).getTime() : 0
@@ -210,6 +221,7 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
   return {
     tick,
     syncNow,
+    runSerialized: serial,
     status: (id: number): ConnectionStatus => ({ ...statusOf(id) }),
     /** Starts the timer. A 'polling' state left by an earlier run of the app is cleared first. */
     async start() {

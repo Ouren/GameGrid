@@ -3,9 +3,12 @@
  * /files/:id/sibling routes. Nothing here puts an absolute path, a folder name or an OS error
  * message into a response: failures map to fixed, generic bodies.
  */
+import { createHash } from 'node:crypto'
+
 import type { Payload } from 'payload'
 
 import { DECODED_IMAGE_EXTS, openImage } from '../analysis/imageDecode'
+import { POSTER_ENGINE_ANALYZER } from '../preview/posterPolicy'
 import {
   CodeFileExcludedError,
   FileNotFoundError,
@@ -228,6 +231,10 @@ export async function handleThumbnail(payload: Payload, rawId: string, req: Requ
     let bytes = key ? await cache.get(key) : null
 
     const ext = (doc.ext ?? '').replace(/^\./, '').toLowerCase()
+    if (bytes && etag && ext in POSTER_ENGINE_ANALYZER) {
+      const bytesHash = createHash('sha256').update(bytes).digest('hex').slice(0, 12)
+      etag = `"${doc.checksum}-256-${bytesHash}"`
+    }
     if (!bytes && ext === 'yy') {
       const gm = await resolveGameMakerThumbnail(payload, access, cache, doc).catch(() => null)
       if (gm) {

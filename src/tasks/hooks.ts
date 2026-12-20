@@ -14,6 +14,7 @@ import type {
 } from 'payload'
 
 import { diffTask, writeTaskEvents } from './events'
+import { recordAutoImportDismissal } from './sync/taskConnection'
 import { idOf, validateLabel, validateMilestone, validateTask } from './validate'
 
 /** Set on req.context while this module tombstones a deleted task's notes. Server-set only. */
@@ -37,12 +38,16 @@ export const tasksBeforeValidate: CollectionBeforeValidateHook = async ({ data, 
 async function unlinkMovedTask(req: Parameters<CollectionBeforeValidateHook>[0]['req'], task: Record<string, unknown>): Promise<void> {
   const { payload } = req
   if (!(payload.collections as Record<string, unknown>)['task-links']) return
-  const links = (await payload.find({ collection: 'task-links' as never, where: { task: { equals: task.id } } as never, limit: 0, pagination: false, depth: 0, req })).docs as unknown as { id: number; remoteItem: unknown }[]
+  const links = (await payload.find({ collection: 'task-links' as never, where: { task: { equals: task.id } } as never, limit: 0, pagination: false, depth: 0, req })).docs as unknown as { id: number; connection: unknown; remoteItem: unknown }[]
   for (const link of links) {
-    const item = (await payload.find({ collection: 'remote-items' as never, where: { id: { equals: idOf(link.remoteItem) } } as never, limit: 1, depth: 0, req })).docs[0] as { id?: number; repo?: unknown; number?: unknown } | undefined
+    const item = (await payload.find({ collection: 'remote-items' as never, where: { id: { equals: idOf(link.remoteItem) } } as never, limit: 1, depth: 0, req })).docs[0] as { id?: number; repo?: unknown; number?: unknown; remoteId?: unknown } | undefined
     await payload.delete({ collection: 'task-links' as never, id: link.id, req })
     if (item?.id) {
       await payload.update({ collection: 'remote-items' as never, id: item.id, data: { events: null, eventsEtag: null } as never, req, depth: 0 })
+    }
+    const connId = idOf(link.connection)
+    if (connId !== null && typeof item?.remoteId === 'string' && item.remoteId) {
+      await recordAutoImportDismissal(payload, req, connId, [item.remoteId])
     }
     await writeTaskEvents(payload, req, task as Parameters<typeof writeTaskEvents>[2], [{ field: 'unlink', from: item ? { repo: item.repo, number: item.number } : null, to: null }])
   }
@@ -78,9 +83,34 @@ export const tasksBeforeDelete: CollectionBeforeDeleteHook = async ({ id, req })
     if (before === undefined) delete ctx[TASK_DELETE_CONTEXT]
     else ctx[TASK_DELETE_CONTEXT] = before
   }
-  // A linked task's link goes with it (T2 contract §1). The remote issue is never touched.
+  // A linked task's link goes with it (T2 contract §1). The remote issue is never touched, and its
+  // remoteId is dismissed from automatic import so future sync passes never resurrect the deleted task.
   if ((req.payload.collections as Record<string, unknown>)['task-links']) {
-    await req.payload.delete({ collection: 'task-links' as never, where: { task: { equals: id } } as never, req })
+    const links = (
+      await req.payload.find({
+        collection: 'task-links' as never,
+        where: { task: { equals: id } } as never,
+        limit: 0,
+        pagination: false,
+        depth: 0,
+        req,
+      })
+    ).docs as unknown as { id: number; connection: unknown; remoteItem: unknown }[]
+    for (const link of links) {
+      const connId = idOf(link.connection)
+      const itemId = idOf(link.remoteItem)
+      if (connId !== null && itemId !== null && (req.payload.collections as Record<string, unknown>)['remote-items']) {
+        const item = (await req.payload
+          .findByID({ collection: 'remote-items' as never, id: itemId, depth: 0, req })
+          .catch(() => null)) as unknown as { remoteId?: unknown } | null
+        if (typeof item?.remoteId === 'string' && item.remoteId) {
+          await recordAutoImportDismissal(req.payload, req, connId, [item.remoteId])
+        }
+      }
+    }
+    if (links.length) {
+      await req.payload.delete({ collection: 'task-links' as never, where: { task: { equals: id } } as never, req })
+    }
   }
 }
 

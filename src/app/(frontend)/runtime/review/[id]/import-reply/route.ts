@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 import { getAppPayload } from '@/lib/getAppPayload'
 import { applyReviewReply, MAX_REPLY_BYTES, previewReviewReply } from '@/model/reviewPack'
-import { readProfileCookie } from '@/profiles'
+import { getCurrentProfile } from '@/profiles'
 import { parseId } from '@/runtime/fileResponse'
 import { assertSameOrigin } from '@/runtime/http'
 
@@ -50,17 +50,23 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   try {
     const payload = await getAppPayload()
     if (parsedBody.mode === 'preview') {
-      const preview = await previewReviewReply(payload, parsedBody.reply)
+      const preview = await previewReviewReply(payload, parsedBody.reply, { playlistId })
       return Response.json({ ok: true, mode: 'preview', preview }, { status: 200, headers: NO_STORE })
     }
-    const rawCookie = readProfileCookie(req)
-    const profileId = rawCookie ? Number(rawCookie) : null
+    const profile = await getCurrentProfile(req, payload)
     const applied = await applyReviewReply(payload, parsedBody.reply, {
-      profileId: profileId && Number.isSafeInteger(profileId) ? profileId : null,
+      playlistId,
+      profileId: Number(profile.id),
     })
     return Response.json({ ok: true, mode: 'apply', applied }, { status: 200, headers: NO_STORE })
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Could not process feedback reply.'
-    return Response.json({ error: message }, { status: 400, headers: NO_STORE })
+    const rawMsg = err instanceof Error ? err.message : ''
+    if (rawMsg.startsWith('Review queue not found')) {
+      return Response.json({ error: 'Review queue not found.' }, { status: 404, headers: NO_STORE })
+    }
+    if (rawMsg.startsWith('Invalid review reply')) {
+      return Response.json({ error: rawMsg }, { status: 400, headers: NO_STORE })
+    }
+    return Response.json({ error: 'Could not process feedback reply.' }, { status: 400, headers: NO_STORE })
   }
 }

@@ -5,7 +5,36 @@
  */
 import type { ViewportPrefs } from '@/preview/viewport'
 import { isTheme, isTournamentPalette, isUiStyle } from './appearance'
+import {
+  DEFAULT_TEXT_PREVIEW,
+  SYNTAX_THEMES,
+  SYNTAX_THEME_LABELS,
+  TEXT_FONT_SIZE_MAX,
+  TEXT_FONT_SIZE_MIN,
+  TEXT_TAB_SIZES,
+  cleanTextPreview,
+  isSyntaxTheme,
+  isTextTabSize,
+  type SyntaxTheme,
+  type TextPreviewPrefs,
+  type TextTabSize,
+} from './textPreview'
 import type { Prefs } from './schema'
+
+export {
+  DEFAULT_TEXT_PREVIEW,
+  SYNTAX_THEMES,
+  SYNTAX_THEME_LABELS,
+  TEXT_FONT_SIZE_MAX,
+  TEXT_FONT_SIZE_MIN,
+  TEXT_TAB_SIZES,
+  cleanTextPreview,
+  isSyntaxTheme,
+  isTextTabSize,
+  type SyntaxTheme,
+  type TextPreviewPrefs,
+  type TextTabSize,
+}
 
 export const PREFS_VERSION = 1
 export const DEFAULT_AUDIO_VOLUME = 0.25
@@ -166,6 +195,7 @@ export const DEFAULT_PREFS: Prefs = {
   highlights: [],
   audio: { volume: DEFAULT_AUDIO_VOLUME },
   viewport: DEFAULT_VIEWPORT,
+  textPreview: DEFAULT_TEXT_PREVIEW,
   paletteRecents: {},
   pinnedWork: [],
 }
@@ -207,6 +237,16 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
     Array.isArray(value.highlights) &&
     isObj(value.audio) &&
     isObj(value.viewport) &&
+    isObj(value.textPreview) &&
+    typeof value.textPreview.syntaxHighlighting === 'boolean' &&
+    isSyntaxTheme(value.textPreview.theme) &&
+    typeof value.textPreview.fontSize === 'number' &&
+    Number.isInteger(value.textPreview.fontSize) &&
+    value.textPreview.fontSize >= TEXT_FONT_SIZE_MIN &&
+    value.textPreview.fontSize <= TEXT_FONT_SIZE_MAX &&
+    typeof value.textPreview.lineNumbers === 'boolean' &&
+    typeof value.textPreview.wordWrap === 'boolean' &&
+    isTextTabSize(value.textPreview.tabSize) &&
     isObj(value.paletteRecents) &&
     Array.isArray(value.pinnedWork)
   ) {
@@ -259,5 +299,6 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
       lighting: mergeObj(DEFAULT_VIEWPORT.lighting, vpCand.lighting),
       fly: mergeObj(DEFAULT_VIEWPORT.fly, vpCand.fly),
     },
+    textPreview: cleanTextPreview(r.textPreview),
   }
 }

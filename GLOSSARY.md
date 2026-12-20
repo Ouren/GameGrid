@@ -17,7 +17,7 @@ The semantic relationship between two indexed files (such as texture usage, mate
 _Avoid_: link type, ref label
 
 **Scene Preview**:
-An engine-neutral hierarchy of resolved meshes, primitive shapes, transforms, materials, lights, and nested sub-scenes assembled for interactive 3D inspection and thumbnail rendering.
+An engine-neutral hierarchy of resolved meshes, sprites, UI controls, tiles, primitive shapes, transforms, materials, lights, colliders, and nested sub-scenes assembled for interactive 2D or 3D inspection and thumbnail rendering.
 _Avoid_: Godot scene source, prefab preview source
 
 **Material Preview**:
@@ -27,3 +27,23 @@ _Avoid_: material ball source, Godot material source
 **Appearance**:
 The visual presentation state—theme style (Classic, Tournament, or Modern), Tournament color palette (Gold or Ice), and color scheme (light, dark, or system)—shared consistently across the web app, splash window, and confirmation dialogs.
 _Avoid_: theme config, splash appearance, confirm theme
+
+**Task Connection**:
+The per-Project link between GameGrid Tasks and an external issue tracker, governing which repositories sync, whether open or all issues import automatically, which dismissed issues stay skipped on future syncs, and the tracker health shown in the workspace.
+_Avoid_: GitHub hook, sync config
+
+**File Format Catalog**:
+The single registry defining how each non-code file extension is indexed, represented with an icon, previewed as text, and allowed or gated for opening in the OS default app.
+_Avoid_: extension list, open allowlist
+
+**Team Ledger**:
+A deterministic snapshot of a Project's production metadata—assets, versions, reviews, notes, waivers, and tag overrides—exchanged through an isolated Git branch (`refs/heads/gamegrid-state`) or portable JSON files without altering working files.
+_Avoid_: ledger route, sync dump
+
+**Poster Policy**:
+The engine-neutral rules determining which indexed files can generate cached 3D, material, or shader poster thumbnails, their byte limits, and which referenced files invalidate a cached poster.
+_Avoid_: poster list, Godot poster filter
+
+**Review Pack**:
+A self-contained offline HTML5 screening bundle exported from a Review Queue and its matching queue-scoped feedback reply payload of review decisions, notes, and draw-over annotations.
+_Avoid_: html export, reply json

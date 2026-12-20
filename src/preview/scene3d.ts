@@ -28,8 +28,11 @@ export const MODEL_EXTS = new Set(['glb', 'gltf', 'fbx', 'obj', 'stl', 'ply', 'd
 
 export const sceneRawUrl = (id: PreviewId): string => `/files/${id}/raw`
 
-export const sceneExtOf = (f: { name: string; ext?: string | null }): string =>
-  (f.ext ?? f.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
+export const sceneExtOf = (f: { name: string; ext?: string | null }): string => {
+  const rawExt = f.ext?.trim()
+  const fromName = !rawExt && f.name.includes('.') ? f.name.slice(f.name.lastIndexOf('.') + 1) : ''
+  return (rawExt || fromName).replace(/^\./, '').toLowerCase()
+}
 
 export const isSceneObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 

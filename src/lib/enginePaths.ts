@@ -12,7 +12,7 @@ export interface EnginePathCopy {
   value: string
 }
 
-const GODOT_EXTS = new Set(['tscn', 'tres', 'scn', 'gdshader', 'gdshaderinc', 'import', 'godot'])
+const GODOT_EXTS = new Set(['tscn', 'escn', 'tres', 'scn', 'gdshader', 'gdshaderinc', 'import', 'godot'])
 
 function extOf(relPath: string): string {
   const base = relPath.split('/').pop() ?? ''

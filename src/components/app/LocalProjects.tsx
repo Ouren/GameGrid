@@ -1,6 +1,7 @@
 'use client'
 
 import { Badge, Button, Group, Stack, Text, TextInput } from '@mantine/core'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import React, { useCallback, useEffect, useRef, useState, useTransition } from 'react'
 
@@ -28,6 +29,7 @@ export function LocalProjects() {
   const [confirming, setConfirming] = useState<number | null>(null)
   const [confirmDraft, setConfirmDraft] = useState('')
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
+  const [justCreated, setJustCreated] = useState(false)
   const [pending, start] = useTransition()
   const back = useRef<string | null>(null)
 
@@ -74,6 +76,7 @@ export function LocalProjects() {
   const switchTo = (id: number, name: string) =>
     start(async () => {
       setMsg(null)
+      setJustCreated(false)
       const r = await selectProject(id)
       if (!r.ok) return setMsg({ text: r.error, bad: true })
       syncProject(id)
@@ -103,10 +106,12 @@ export function LocalProjects() {
     const problem = projectNameProblem(adding, names)
     if (problem) return setMsg({ text: problem, bad: true })
     start(async () => {
+      setJustCreated(false)
       const r = await createProject(adding)
       if (!r.ok) return setMsg({ text: r.error, bad: true })
       syncProject(r.id)
       setAdding('')
+      setJustCreated(true)
       setMsg({ text: `Created “${adding.trim()}” and switched to it.`, bad: false })
       await load()
       announceProjectsChange('settings')
@@ -322,11 +327,21 @@ export function LocalProjects() {
           <Button type="submit" size="compact-md" variant="default" loading={pending} data-testid="project-create">
             Create and switch
           </Button>
+          <Button component={Link} href="/setup?mode=new-project" size="compact-md" variant="subtle" data-testid="project-new-wizard">
+            New project wizard…
+          </Button>
         </Group>
       </form>
-      <Text size="sm" role={msg?.bad ? 'alert' : 'status'} c={msg?.bad ? 'red' : 'dimmed'} data-testid="project-message">
-        {msg?.text ?? ''}
-      </Text>
+      <Group gap="xs" align="center" wrap="wrap">
+        <Text size="sm" role={msg?.bad ? 'alert' : 'status'} c={msg?.bad ? 'red' : 'dimmed'} data-testid="project-message">
+          {msg?.text ?? ''}
+        </Text>
+        {justCreated ? (
+          <Link href="/setup?mode=project-setup" className="gg-link" style={{ fontSize: 13 }} data-testid="project-post-create-setup">
+            Set up folders &amp; GitHub issues
+          </Link>
+        ) : null}
+      </Group>
     </Stack>
   )
 }

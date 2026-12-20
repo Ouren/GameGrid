@@ -11,9 +11,13 @@ import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS, HDR_IMAGE_EXTS } from '../engin
 import { audioSource } from './audio'
 import { gamemakerPreviewSource } from './gamemaker'
 import { godotMaterialSource } from './godotMaterial'
+import { imagePreviewUrl } from './godotRefs'
 import { godotSceneSource } from './godotScene'
+import { godotScene2dSource } from './godotScene2d'
 import { godotShaderFileSource, godotShaderMaterialSource } from './godotShader'
+import { MODEL_PREVIEW_MAX_BYTES } from './posterPolicy'
 import { quakeMapSource, quakeWadSource, type QuakePreviewDeps } from './quake'
+import { textLanguageForExt } from './textDocument'
 import type { PreviewSource } from './types'
 import { unityMaterialSource, unitySceneSource } from './unityScene'
 
@@ -33,7 +37,7 @@ interface FileRow {
 }
 
 /** Model files (FBX, OBJ, STL, PLY, DAE) above this size are not loaded in the browser (contract: docs/contracts/fbx-support.md §3). */
-export const MODEL_PREVIEW_MAX_BYTES = 128 * 1024 * 1024
+export { MODEL_PREVIEW_MAX_BYTES }
 export const FBX_PREVIEW_MAX_BYTES = MODEL_PREVIEW_MAX_BYTES
 const TOO_LARGE = 'too large to preview (over 128 MB)'
 const SIMPLE_MODEL_EXTS = new Set(['obj', 'stl', 'ply', 'dae'])
@@ -55,9 +59,13 @@ const DEFAULT_GODOT_FPS = 5
 const MAX_FRAMES = 1024
 
 const rawUrl = (id: Id) => `/files/${id}/raw`
-const spriteTextureUrl = (f: FileRow) => (DECODED_IMAGE_EXTS.has(extOf(f)) ? `/files/${f.id}/image` : rawUrl(f.id))
+const spriteTextureUrl = (f: FileRow) => imagePreviewUrl(f)
 const none = (reason: string): PreviewSource => ({ kind: 'none', reason })
-const extOf = (f: FileRow) => (f.ext ?? f.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
+const extOf = (f: FileRow) => {
+  const rawExt = f.ext?.trim()
+  const fromName = !rawExt && f.name.includes('.') ? f.name.slice(f.name.lastIndexOf('.') + 1) : ''
+  return (rawExt || fromName).replace(/^\./, '').toLowerCase()
+}
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 function meshSource(f: FileRow): PreviewSource {
@@ -115,12 +123,52 @@ async function godot(payload: Payload, file: FileRow, deps: QuakePreviewDeps): P
     if (matSrc) return matSrc
   }
 
-  // 3D scene composition (instanced .glb/.tscn, primitives, lights and inline/external PBR materials).
-  if (extOf(file) === 'tscn') {
+  // Scene composition: 3D (instanced .glb/.tscn/.escn, primitives, sprites, lights, colliders) or 2D/UI/TileMap.
+  const fileExt = extOf(file)
+  if (fileExt === 'tscn' || fileExt === 'escn') {
     if (isObj(meta.scene3d)) {
       const sceneSrc = await godotSceneSource(payload, file, meta)
       if (sceneSrc) return sceneSrc
+    }
+    if (isObj(meta.scene2d)) {
+      const scene2dSrc = await godotScene2dSource(payload, file, meta)
+      if (scene2dSrc) return scene2dSrc
+    }
+    if (isObj(meta.scene3d)) {
       return none('Godot scene composition has no resolvable 3D meshes')
+    }
+    // FuncGodot wrapper scene: delegate to the referenced Quake .map when no 3D/2D scene geometry exists.
+    if (Array.isArray(meta.mapNodes) && meta.mapNodes.length > 0 && deps.access && typeof file.relPath === 'string') {
+      let mapFile: FileRow | null = null
+      const mapPathExt = ext.find((e) => typeof e.path === 'string' && /\.map$/i.test(e.path))
+      if (mapPathExt) {
+        mapFile = await usableRef(payload, mapPathExt.fileRecordId, new Set(['map']))
+      }
+      if (!mapFile) {
+        const firstNode = meta.mapNodes.find((m): m is Record<string, unknown> => isObj(m) && typeof m.localMapFile === 'string')
+        const rawMap = firstNode?.localMapFile as string | undefined
+        if (rawMap && rawMap.startsWith('res://') && !rawMap.includes('%') && !rawMap.includes('..')) {
+          const rest = rawMap.slice(6).replace(/^\/+/, '')
+          const folders = file.relPath.split('/').length - 1
+          for (let k = 0; k <= Math.min(folders, 32); k++) {
+            try {
+              const hasProj = await deps.access.resolveSibling(file.id, '../'.repeat(k) + 'project.godot')
+              if (!hasProj) continue
+              const resolved = await deps.access.resolveSibling(file.id, '../'.repeat(k) + rest)
+              if (resolved && extOf(resolved) === 'map') {
+                mapFile = await usableRef(payload, resolved.id, new Set(['map']))
+              }
+              break
+            } catch {
+              break
+            }
+          }
+        }
+      }
+      if (mapFile && typeof mapFile.relPath === 'string') {
+        const delegated = await quakeMapSource(payload, mapFile as FileRow & { relPath: string; sourceId: string }, deps)
+        if (delegated.kind === 'quake-map') return delegated
+      }
     }
     // Pre-v7 metadata fallback: the first resolved .glb/.gltf resource.
     for (const e of ext) {
@@ -199,7 +247,7 @@ async function godot(payload: Payload, file: FileRow, deps: QuakePreviewDeps): P
     if (urls.length >= 1) return { kind: 'image', url: urls[0]! }
     return none('no resolvable texture')
   }
-  if (extOf(file) === 'tscn') return none('Godot scene composition has no 3D meshes or instanced scenes')
+  if (extOf(file) === 'tscn' || extOf(file) === 'escn') return none('Godot scene composition has no 3D meshes or instanced scenes')
   return none('no preview for this Godot resource')
 }
 
@@ -331,7 +379,7 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
     if (ext === 'fbx') return await fbx(payload, file)
     if (SIMPLE_MODEL_EXTS.has(ext)) return simpleModel(file, ext as 'obj' | 'stl' | 'ply' | 'dae')
     if (ext === 'yy') return await gamemakerPreviewSource(payload, file, { inCompare: deps.inCompare })
-    if (ext === 'tscn' || ext === 'tres' || ext === 'material') return await godot(payload, file, deps)
+    if (ext === 'tscn' || ext === 'escn' || ext === 'tres' || ext === 'material') return await godot(payload, file, deps)
     if (ext === 'mat' || ext === 'unity' || ext === 'prefab') return await unity(payload, file, ext)
     if (ext === 'gdshader' || ext === 'gdshaderinc') return await godotShaderFileSource(payload, file)
     if (ext === 'uasset' || ext === 'umap') return await unreal(payload, file)
@@ -339,6 +387,17 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
     if (ext === 'wad') return await quakeWadSource(payload, file as FileRow & { relPath: string; sourceId: string }, deps)
   } catch {
     return none('preview unavailable')
+  }
+  const textLang = textLanguageForExt(ext)
+  if (textLang) {
+    return {
+      kind: 'text',
+      url: rawUrl(file.id),
+      fileName: file.name,
+      ext,
+      language: textLang,
+      ...(typeof file.size === 'number' && Number.isFinite(file.size) ? { size: file.size } : {}),
+    }
   }
   return none('no preview for this file type')
 }

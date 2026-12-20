@@ -7,7 +7,12 @@ import { isOpenable, isScriptCapable } from '../../electron/openable'
 // "Open with the default app" must never hand a file that can run code to the OS. The review found
 // the old denylist missed Windows script hosts; this is now an allowlist of asset/document types.
 describe('isOpenable (Open with default app allowlist)', () => {
-  it.each(['hero.glb', '/art/Hero.FBX', '/art/tex.png', 'scene.tscn', 'Mesh.uasset', 'notes.md', 'clip.mp4', 'maps/testmap1.map'])('allows %s', (p) => {
+  it.each([
+    'hero.glb', '/art/Hero.FBX', '/art/tex.png', 'scene.tscn', 'Mesh.uasset', 'notes.md', 'clip.mp4', 'maps/testmap1.map',
+    'config.json', 'settings.jsonc', 'pipeline.yml', 'build.yaml', 'cargo.toml', 'engine.ini',
+    'autoexec.cfg', 'server.conf', 'items.csv', 'strings.tsv', 'output.log', 'MyGame.uproject', 'level.tmx',
+    'world.ldtk', 'hero.png.meta',
+  ])('allows %s', (p) => {
     expect(isOpenable(p)).toBe(true)
   })
 
@@ -20,6 +25,7 @@ describe('isOpenable (Open with default app allowlist)', () => {
     'readme.hta', 'fix.reg', 'tool.cpl', 'console.msc', 'run.wsf', 'a.jse', 'a.vbe', 'a.pif', 'short.url', 'x.scf',
     'app.appref-ms', 'setup.exe', 'run.bat', 'run.cmd', 'x.ps1', 'x.psm1', 'x.js', 'x.vbs', 'x.msi', 'x.lnk', 'x.scr',
     'x.jar', 'x.svg', 'x.SVG', 'x.svgz', 'x.com', 'x.chm', 'x.inf', 'x.desktop', 'x.command', 'player.gd', 'obj_x.gml', 'tool.py', 'progs.qc', 'defs.qh',
+    'index.html', 'page.htm', 'app.tsx', 'script.ts', 'mod.jsx', 'manifest.xml', 'schema.xsd', 'style.xsl', 'transform.xslt',
   ])('refuses %s', (p) => {
     expect(isOpenable(p)).toBe(false)
   })
@@ -43,15 +49,22 @@ describe('isOpenable (Open with default app allowlist)', () => {
     expect(isOpenable('hero.glb.')).toBe(true)
   })
 
-  it('does not open SVG: a browser would run its script from file://', () => {
+  it('does not open SVG or XML: browsers and Office handlers can run scripts or macros from file://', () => {
     expect(isOpenable('logo.svg')).toBe(false)
     expect(isOpenable('C:\\art\\Logo.SVG')).toBe(false)
+    expect(isOpenable('manifest.xml')).toBe(false)
+    expect(isOpenable('style.xsl')).toBe(false)
+    expect(isOpenable('transform.xslt')).toBe(false)
   })
 
-  it('names the scene files that can carry scripts, and only those', () => {
-    for (const name of ['scene.blend', 'Rig.MA', 'rig.mb', 'level.max', 'scene.blend.']) expect(isScriptCapable(name), name).toBe(true)
+  it('names the DCC and engine project files that can carry scripts, and only those', () => {
+    for (const name of ['scene.blend', 'Rig.MA', 'rig.mb', 'level.max', 'scene.blend.', 'MyGame.uproject', 'MyPlugin.uplugin', 'project.godot']) {
+      expect(isScriptCapable(name), name).toBe(true)
+    }
     for (const name of ['hero.glb', 'tex.png', 'a.fbx', 'a.c4d', 'clip.wav', 'notes.md', 'blend', 'scene.blend.exe', '.blend']) expect(isScriptCapable(name), name).toBe(false)
     // Each one is still openable (after the question).
-    for (const name of ['scene.blend', 'rig.ma', 'rig.mb', 'level.max']) expect(isOpenable(name), name).toBe(true)
+    for (const name of ['scene.blend', 'rig.ma', 'rig.mb', 'level.max', 'MyGame.uproject', 'MyPlugin.uplugin', 'project.godot']) {
+      expect(isOpenable(name), name).toBe(true)
+    }
   })
 })

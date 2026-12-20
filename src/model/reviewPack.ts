@@ -15,7 +15,8 @@ import { annotationStrokeSchema, type AnnotationStroke } from './noteAnnotation'
 import { EMPTY_NOTE_DOC, NOTE_LIMITS, type NoteDoc } from './noteBody'
 import { getPlaylist, resolvePlaylistVersions } from './playlists'
 import { setReviewStatus } from './review'
-import { CHUNK } from './tx'
+import { CHUNK, chunked, inTransaction } from './tx'
+import { buildVersionsWhere } from './versionQuery'
 
 export const REVIEW_PACK_SCHEMA = 1
 export const MAX_PACK_VERSIONS = 100
@@ -179,39 +180,47 @@ export async function buildPortableReviewPack(
   }
 
   const notesByVersionId = new Map<number, ReviewPackNoteItem[]>()
-  if (includeNotes) {
-    const notesRes = await payload.find({
-      collection: 'notes',
-      where: { deleted: { not_equals: true } },
-      depth: 1,
-      sort: 'id',
-      limit: 1000,
-      pagination: false,
-    })
+  if (includeNotes && versionIds.length > 0) {
     const versionSet = new Set(versionIds)
-    for (const n of notesRes.docs) {
-      const t = n.target as { relationTo?: string; value?: unknown } | undefined
-      if (!t || t.relationTo !== 'versions') continue
-      const vid = idNum(t.value)
-      if (!versionSet.has(vid)) continue
-      const text = noteDocToPlainText(n.body)
-      const ann = n.annotation as { strokes?: unknown } | null | undefined
-      const parsedStrokes = Array.isArray(ann?.strokes)
-        ? ann.strokes.map((s) => annotationStrokeSchema.safeParse(s)).filter((r) => r.success).map((r) => r.data)
-        : undefined
-      if (!text && (!parsedStrokes || parsedStrokes.length === 0)) continue
-      const author =
-        n.profile && typeof n.profile === 'object' && 'name' in n.profile
-          ? String((n.profile as { name?: unknown }).name ?? 'Team')
-          : 'Team'
-      const list = notesByVersionId.get(vid) ?? []
-      list.push({
-        author,
-        createdAt: String(n.createdAt ?? ''),
-        text,
-        ...(parsedStrokes?.length ? { strokes: parsedStrokes } : {}),
+    for (let i = 0; i < versionIds.length; i += CHUNK) {
+      const notesRes = await payload.find({
+        collection: 'notes',
+        where: {
+          and: [
+            { deleted: { not_equals: true } },
+            { 'target.relationTo': { equals: 'versions' } },
+            { 'target.value': { in: versionIds.slice(i, i + CHUNK) } },
+          ],
+        },
+        depth: 1,
+        sort: 'id',
+        limit: 0,
+        pagination: false,
       })
-      notesByVersionId.set(vid, list)
+      for (const n of notesRes.docs) {
+        const t = n.target as { relationTo?: string; value?: unknown } | undefined
+        if (!t || t.relationTo !== 'versions') continue
+        const vid = idNum(t.value)
+        if (!versionSet.has(vid)) continue
+        const text = noteDocToPlainText(n.body)
+        const ann = n.annotation as { strokes?: unknown } | null | undefined
+        const parsedStrokes = Array.isArray(ann?.strokes)
+          ? ann.strokes.map((s) => annotationStrokeSchema.safeParse(s)).filter((r) => r.success).map((r) => r.data)
+          : undefined
+        if (!text && (!parsedStrokes || parsedStrokes.length === 0)) continue
+        const author =
+          n.profile && typeof n.profile === 'object' && 'name' in n.profile
+            ? String((n.profile as { name?: unknown }).name ?? 'Team')
+            : 'Team'
+        const list = notesByVersionId.get(vid) ?? []
+        list.push({
+          author,
+          createdAt: String(n.createdAt ?? ''),
+          text,
+          ...(parsedStrokes?.length ? { strokes: parsedStrokes } : {}),
+        })
+        notesByVersionId.set(vid, list)
+      }
     }
   }
 
@@ -318,6 +327,7 @@ function renderPortablePackHtml(data: ReviewPackDocument): string {
   .pill.needs-changes { background: rgba(245,158,11,.2); color: #fcd34d; }
   .pill.pending { background: rgba(100,116,139,.25); color: #cbd5e1; }
   .stage-wrap { position: relative; display: flex; align-items: center; justify-content: center; min-height: 360px; background: #0d1014; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .img-stage { position: relative; display: inline-block; max-width: 100%; line-height: 0; }
   .stage-wrap img { max-width: 100%; max-height: 62vh; display: block; user-select: none; -webkit-user-drag: none; }
   .stage-empty { padding: 48px 24px; color: var(--muted); text-align: center; }
   canvas.draw { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
@@ -362,6 +372,7 @@ function renderPortablePackHtml(data: ReviewPackDocument): string {
           <option value="freehand">Pen</option>
           <option value="arrow">Arrow</option>
           <option value="rect">Box</option>
+          <option value="ellipse">Ellipse</option>
         </select>
       </label>
       <input id="draw-color" type="color" value="#e03131" aria-label="Stroke color" style="padding:2px;height:30px;width:42px;">
@@ -370,8 +381,10 @@ function renderPortablePackHtml(data: ReviewPackDocument): string {
     </div>
     <div class="stage-wrap" id="stage-wrap">
       <div class="stage-empty" id="stage-empty">No embedded thumbnail preview for this version.</div>
-      <img id="stage-img" alt="Preview" style="display:none;">
-      <canvas class="draw" id="draw-canvas"></canvas>
+      <div class="img-stage">
+        <img id="stage-img" alt="Preview" style="display:none;">
+        <canvas class="draw" id="draw-canvas"></canvas>
+      </div>
     </div>
     <div class="specs" id="specs-list"></div>
   </main>
@@ -383,7 +396,7 @@ function renderPortablePackHtml(data: ReviewPackDocument): string {
       <button type="button" id="btn-pending">Pending</button>
     </div>
     <label for="comment-box" style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;">Feedback note</label>
-    <textarea id="comment-box" placeholder="Write feedback for this version..."></textarea>
+    <textarea id="comment-box" maxlength="4000" placeholder="Write feedback for this version..."></textarea>
     <div style="font-weight:600;font-size:13px;margin:14px 0 8px;">Existing notes</div>
     <div id="existing-notes"></div>
   </section>
@@ -442,6 +455,14 @@ function renderPortablePackHtml(data: ReviewPackDocument): string {
         var w = Math.abs(s.x2 - s.x1) * canvas.width;
         var h = Math.abs(s.y2 - s.y1) * canvas.height;
         ctx.strokeRect(x, y, w, h);
+      } else if (s.kind === 'ellipse') {
+        var cx = ((s.x1 + s.x2) / 2) * canvas.width;
+        var cy = ((s.y1 + s.y2) / 2) * canvas.height;
+        var rx = Math.max(1, (Math.abs(s.x2 - s.x1) / 2) * canvas.width);
+        var ry = Math.max(1, (Math.abs(s.y2 - s.y1) / 2) * canvas.height);
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
       } else if (s.kind === 'arrow') {
         var x1 = s.x1 * canvas.width, y1 = s.y1 * canvas.height;
         var x2 = s.x2 * canvas.width, y2 = s.y2 * canvas.height;
@@ -483,10 +504,12 @@ function renderPortablePackHtml(data: ReviewPackDocument): string {
     var st = state[it.versionId];
     itemTitle.textContent = it.assetName + ' v' + it.versionNumber + (it.primaryFileName ? ' (' + it.primaryFileName + ')' : '');
     if (it.thumbnailDataUri) {
+      img.onload = redrawCanvas;
       img.src = it.thumbnailDataUri;
       img.style.display = 'block';
       emptyEl.style.display = 'none';
     } else {
+      img.onload = null;
       img.removeAttribute('src');
       img.style.display = 'none';
       emptyEl.style.display = 'block';
@@ -522,11 +545,26 @@ function renderPortablePackHtml(data: ReviewPackDocument): string {
   }
 
   var activeStroke = null;
+  var activeVersionId = null;
   function normPoint(e) {
     var r = canvas.getBoundingClientRect();
     var x = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
     var y = Math.max(0, Math.min(1, (e.clientY - r.top) / Math.max(1, r.height)));
     return [Number(x.toFixed(4)), Number(y.toFixed(4))];
+  }
+  function strokeSpan(s) {
+    if (!s) return 0;
+    if (s.kind === 'freehand') {
+      var pts = s.points || [];
+      if (pts.length < 2) return 0;
+      var maxD = 0;
+      for (var i = 1; i < pts.length; i++) {
+        var d = Math.hypot(pts[i][0] - pts[0][0], pts[i][1] - pts[0][1]);
+        if (d > maxD) maxD = d;
+      }
+      return maxD;
+    }
+    return Math.hypot((s.x2 || 0) - (s.x1 || 0), (s.y2 || 0) - (s.y1 || 0));
   }
   canvas.addEventListener('pointerdown', function (e) {
     var it = pack.items[idx]; if (!it) return;
@@ -539,6 +577,7 @@ function renderPortablePackHtml(data: ReviewPackDocument): string {
     } else {
       activeStroke = { kind: kind, color: colorEl.value, size: 0.008, x1: p[0], y1: p[1], x2: p[0], y2: p[1] };
     }
+    activeVersionId = it.versionId;
     state[it.versionId].strokes.push(activeStroke);
     redrawCanvas();
   });
@@ -552,7 +591,24 @@ function renderPortablePackHtml(data: ReviewPackDocument): string {
     }
     redrawCanvas();
   });
-  window.addEventListener('pointerup', function () { activeStroke = null; });
+  function endStroke(cancelled) {
+    if (!activeStroke) return;
+    var s = activeStroke;
+    var vid = activeVersionId;
+    activeStroke = null;
+    activeVersionId = null;
+    if (vid !== null && (cancelled || strokeSpan(s) < 0.004)) {
+      var list = state[vid] && state[vid].strokes;
+      if (list) {
+        var i = list.indexOf(s);
+        if (i >= 0) list.splice(i, 1);
+      }
+      redrawCanvas();
+    }
+  }
+  window.addEventListener('pointerup', function () { endStroke(false); });
+  window.addEventListener('pointercancel', function () { endStroke(true); });
+  canvas.addEventListener('pointercancel', function () { endStroke(true); });
   window.addEventListener('resize', redrawCanvas);
 
   commentBox.addEventListener('input', function () {
@@ -656,6 +712,7 @@ export interface ReviewReplyPreviewItem {
   hasNote: boolean
   strokeCount: number
   missing: boolean
+  outOfQueue?: boolean
 }
 
 export interface ReviewReplyPreview {
@@ -665,6 +722,7 @@ export interface ReviewReplyPreview {
   notesToAdd: number
   strokesToAdd: number
   missingVersions: number[]
+  outOfQueueVersions: number[]
   items: ReviewReplyPreviewItem[]
 }
 
@@ -672,10 +730,52 @@ export interface ReviewReplyApplyResult {
   appliedStatuses: number
   notesCreated: number
   skippedMissing: number
+  skippedOutOfQueue?: number
+}
+
+async function resolveAllowedQueueVersions(
+  payload: Payload,
+  playlistId: number | undefined,
+  candidateIds: readonly number[],
+): Promise<Set<number> | null> {
+  if (playlistId === undefined) return null
+  const pl = await getPlaylist(payload, playlistId)
+  if (!pl) throw new Error('Review queue not found.')
+  if (pl.kind === 'manual') {
+    const memberIds = await resolvePlaylistVersions(payload, pl)
+    return new Set(memberIds.map(Number))
+  }
+  // For dynamic queues, enforce project + assetType + query scope without locking on
+  // the current review status or the 200-row display cap, so offline replies remain valid
+  // even when a version's review status changed locally after pack export.
+  const allowed = new Set<number>()
+  for (const part of chunked(candidateIds)) {
+    const built = await buildVersionsWhere(payload, {
+      projectId: pl.projectId,
+      q: pl.filter?.q,
+      assetType: pl.filter?.assetType,
+      versionIds: part,
+    })
+    if (built.empty || !built.where) continue
+    const res = await payload.find({
+      collection: 'versions',
+      where: built.where,
+      select: { number: true },
+      limit: part.length,
+      pagination: false,
+      depth: 0,
+    })
+    for (const d of res.docs) allowed.add(Number(d.id))
+  }
+  return allowed
 }
 
 /** Validates an offline review reply payload and previews its exact effect without mutating DB. */
-export async function previewReviewReply(payload: Payload, raw: unknown): Promise<ReviewReplyPreview> {
+export async function previewReviewReply(
+  payload: Payload,
+  raw: unknown,
+  opts: { playlistId?: number } = {},
+): Promise<ReviewReplyPreview> {
   const parsed = reviewReplySchema.safeParse(raw)
   if (!parsed.success) {
     const issue = parsed.error.issues[0]
@@ -683,6 +783,7 @@ export async function previewReviewReply(payload: Payload, raw: unknown): Promis
   }
   const reply = parsed.data
   const ids = [...new Set(reply.decisions.map((d) => d.versionId))]
+  const allowedQueue = await resolveAllowedQueueVersions(payload, opts.playlistId, ids)
   const versionMap = new Map<number, { reviewStatus: ReviewStatus; label: string }>()
 
   if (ids.length > 0) {
@@ -705,12 +806,15 @@ export async function previewReviewReply(payload: Payload, raw: unknown): Promis
   let notesToAdd = 0
   let strokesToAdd = 0
   const missingVersions: number[] = []
+  const outOfQueueVersions: number[] = []
   const items: ReviewReplyPreviewItem[] = []
+  const simulatedStatus = new Map<number, ReviewStatus>()
 
   for (const d of reply.decisions) {
     const hit = versionMap.get(d.versionId)
     const noteTrimmed = (d.note ?? '').trim()
     const strokeCount = d.strokes?.length ?? 0
+    const outOfQueue = allowedQueue !== null && !allowedQueue.has(d.versionId)
     if (!hit) {
       missingVersions.push(d.versionId)
       items.push({
@@ -722,17 +826,37 @@ export async function previewReviewReply(payload: Payload, raw: unknown): Promis
         hasNote: noteTrimmed.length > 0,
         strokeCount,
         missing: true,
+        ...(outOfQueue ? { outOfQueue: true } : {}),
       })
       continue
     }
-    const statusChanged = hit.reviewStatus !== d.status
-    if (statusChanged) statusChanges++
+    if (outOfQueue) {
+      outOfQueueVersions.push(d.versionId)
+      items.push({
+        versionId: d.versionId,
+        label: hit.label,
+        currentStatus: hit.reviewStatus,
+        incomingStatus: d.status,
+        statusChanged: false,
+        hasNote: noteTrimmed.length > 0,
+        strokeCount,
+        missing: false,
+        outOfQueue: true,
+      })
+      continue
+    }
+    const curStatus = simulatedStatus.get(d.versionId) ?? hit.reviewStatus
+    const statusChanged = curStatus !== d.status
+    if (statusChanged) {
+      statusChanges++
+      simulatedStatus.set(d.versionId, d.status)
+    }
     if (noteTrimmed.length > 0 || strokeCount > 0) notesToAdd++
     strokesToAdd += strokeCount
     items.push({
       versionId: d.versionId,
       label: hit.label,
-      currentStatus: hit.reviewStatus,
+      currentStatus: curStatus,
       incomingStatus: d.status,
       statusChanged,
       hasNote: noteTrimmed.length > 0,
@@ -748,15 +872,20 @@ export async function previewReviewReply(payload: Payload, raw: unknown): Promis
     notesToAdd,
     strokesToAdd,
     missingVersions,
+    outOfQueueVersions,
     items,
   }
 }
 
-/** Applies validated review statuses, notes, and normalized draw-over strokes into Payload. */
+/**
+ * Applies validated review statuses, notes, and normalized draw-over strokes atomically inside
+ * one transaction. Enforces Review Queue membership when `opts.playlistId` is supplied, and stores
+ * comment prose + strokes once in `notes` (without duplicating prose inside `version-reviews`).
+ */
 export async function applyReviewReply(
   payload: Payload,
   raw: unknown,
-  opts: { profileId?: number | null } = {},
+  opts: { playlistId?: number; profileId?: number | null } = {},
 ): Promise<ReviewReplyApplyResult> {
   const parsed = reviewReplySchema.safeParse(raw)
   if (!parsed.success) {
@@ -764,61 +893,90 @@ export async function applyReviewReply(
     throw new Error(`Invalid review reply file (${issue?.path?.join('.') || 'root'}: ${issue?.message ?? 'bad format'}).`)
   }
   const reply = parsed.data
-  const reviewerPrefix = reply.reviewer?.trim() ? `[${reply.reviewer.trim()}] ` : ''
   const ids = [...new Set(reply.decisions.map((d) => d.versionId))]
-  const existingSet = new Set<number>()
+  const allowedQueue = await resolveAllowedQueueVersions(payload, opts.playlistId, ids)
+  const reviewerPrefix = reply.reviewer?.trim() ? `[${reply.reviewer.trim()}] ` : ''
 
-  if (ids.length > 0) {
-    const res = await payload.find({
-      collection: 'versions',
-      where: { id: { in: ids } },
-      depth: 0,
-      limit: ids.length,
-      pagination: false,
-    })
-    for (const v of res.docs) existingSet.add(Number(v.id))
-  }
-
-  let appliedStatuses = 0
-  let notesCreated = 0
-  let skippedMissing = 0
-
-  for (const d of reply.decisions) {
-    if (!existingSet.has(d.versionId)) {
-      skippedMissing++
-      continue
-    }
-    const noteText = (d.note ?? '').trim()
-    const prefixedNote = noteText ? `${reviewerPrefix}${noteText}`.slice(0, MAX_NOTE_LENGTH) : ''
-    const sr = await setReviewStatus(payload, d.versionId, d.status, {
-      note: prefixedNote || undefined,
-      profileId: opts.profileId ?? undefined,
-    })
-    if (sr.changed) appliedStatuses++
-
-    const strokes = d.strokes?.length ? d.strokes : undefined
-    if (noteText || strokes) {
-      const fullText = prefixedNote || `${reviewerPrefix}Draw-over annotation`
-      const annotation = strokes
-        ? {
-            schema: 1 as const,
-            ...(d.fileId ? { fileId: d.fileId } : {}),
-            strokes,
-          }
-        : undefined
-      await payload.create({
-        collection: 'notes',
-        data: {
-          target: { relationTo: 'versions', value: d.versionId },
-          body: plainTextToNoteDoc(fullText),
-          ...(annotation ? { annotation } : {}),
-          ...(opts.profileId ? { profile: opts.profileId } : {}),
-        },
+  return inTransaction(payload, async (req) => {
+    const existingSet = new Set<number>()
+    const filesByVersion = new Map<number, Set<number>>()
+    if (ids.length > 0) {
+      const res = await payload.find({
+        collection: 'versions',
+        where: { id: { in: ids } },
         depth: 0,
+        limit: ids.length,
+        pagination: false,
+        req,
       })
-      notesCreated++
+      for (const v of res.docs) {
+        const vid = Number(v.id)
+        existingSet.add(vid)
+        const fset = new Set<number>()
+        for (const f of (v as unknown as { files?: unknown[] }).files ?? []) {
+          const fid = idNum(f)
+          if (Number.isSafeInteger(fid) && fid > 0) fset.add(fid)
+        }
+        filesByVersion.set(vid, fset)
+      }
     }
-  }
 
-  return { appliedStatuses, notesCreated, skippedMissing }
+    let appliedStatuses = 0
+    let notesCreated = 0
+    let skippedMissing = 0
+    let skippedOutOfQueue = 0
+
+    for (const d of reply.decisions) {
+      if (!existingSet.has(d.versionId)) {
+        skippedMissing++
+        continue
+      }
+      if (allowedQueue !== null && !allowedQueue.has(d.versionId)) {
+        skippedOutOfQueue++
+        continue
+      }
+      const noteText = (d.note ?? '').trim()
+      const strokes = d.strokes?.length ? d.strokes : undefined
+      const createsNote = Boolean(noteText || strokes)
+      const prefixedNote = noteText ? `${reviewerPrefix}${noteText}`.slice(0, MAX_NOTE_LENGTH) : ''
+
+      // Status history stays in version-reviews; comment text and strokes live once in notes.
+      const sr = await setReviewStatus(payload, d.versionId, d.status, {
+        profileId: opts.profileId ?? undefined,
+        req,
+      })
+      if (sr.changed) appliedStatuses++
+
+      if (createsNote) {
+        const fullText = prefixedNote || `${reviewerPrefix}Draw-over annotation`
+        const validFileId = d.fileId && filesByVersion.get(d.versionId)?.has(d.fileId) ? d.fileId : undefined
+        const annotation = strokes
+          ? {
+              schema: 1 as const,
+              ...(validFileId ? { fileId: validFileId } : {}),
+              strokes,
+            }
+          : undefined
+        await payload.create({
+          collection: 'notes',
+          data: {
+            target: { relationTo: 'versions', value: d.versionId },
+            body: plainTextToNoteDoc(fullText),
+            ...(annotation ? { annotation } : {}),
+            ...(opts.profileId ? { profile: opts.profileId } : {}),
+          },
+          depth: 0,
+          req,
+        })
+        notesCreated++
+      }
+    }
+
+    return {
+      appliedStatuses,
+      notesCreated,
+      skippedMissing,
+      ...(skippedOutOfQueue > 0 ? { skippedOutOfQueue } : {}),
+    }
+  })
 }

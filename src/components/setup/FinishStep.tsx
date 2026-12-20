@@ -2,6 +2,7 @@
 
 import React from 'react'
 
+import { AUTO_IMPORT_LABELS, type AutoImportMode } from '@/components/tasks/github/githubTasksView'
 import type { Prefs } from '@/prefs/schema'
 
 type ThemeChoice = Prefs['appearance']['theme']
@@ -20,6 +21,8 @@ export interface WizardSummary {
   githubSignedIn: boolean
   githubLogin?: string
   githubRepos: string[]
+  githubAutoImport?: AutoImportMode
+  githubImportedCount?: number
 }
 
 const THEME_LABELS: Record<ThemeChoice, string> = {
@@ -40,18 +43,35 @@ const DENSITY_LABELS: Record<DensityChoice, string> = {
   spacious: 'Spacious',
 }
 
-export function FinishStep({ summary, error }: { summary: WizardSummary; error: string | null }) {
+export function FinishStep({
+  summary,
+  error,
+  busy = false,
+  onOpenTasks,
+}: {
+  summary: WizardSummary
+  error: string | null
+  busy?: boolean
+  onOpenTasks?: () => void
+}) {
   const folderText =
     summary.folders.length === 0
       ? 'None added yet (add folders anytime from Sources)'
       : summary.folders.map((f) => f.name).join(', ')
+
+  const syncDetails: string[] = []
+  if (summary.githubAutoImport) syncDetails.push(AUTO_IMPORT_LABELS[summary.githubAutoImport].toLowerCase())
+  if ((summary.githubImportedCount ?? 0) > 0) {
+    syncDetails.push(`${summary.githubImportedCount} imported`)
+  }
+  const suffix = syncDetails.length ? ` (${syncDetails.join('; ')})` : ''
 
   const githubText = !summary.githubEnabled
     ? 'Not selected'
     : !summary.githubSignedIn
       ? 'Selected, not signed in yet (finish anytime in Settings)'
       : summary.githubRepos.length > 0
-        ? `Signed in as ${summary.githubLogin ?? 'GitHub'} — ${summary.githubRepos.join(', ')}`
+        ? `Signed in as ${summary.githubLogin ?? 'GitHub'} — ${summary.githubRepos.join(', ')}${suffix}`
         : `Signed in as ${summary.githubLogin ?? 'GitHub'} — no repositories linked yet`
 
   return (
@@ -92,9 +112,16 @@ export function FinishStep({ summary, error }: { summary: WizardSummary; error: 
         </p>
       ) : null}
 
-      <p style={{ margin: 0, color: 'var(--gg-wiz-muted)' }}>
-        Click Finish to close this wizard and open Overview.
-      </p>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <p style={{ margin: 0, color: 'var(--gg-wiz-muted)' }}>
+          Click Finish to close this wizard and open Overview.
+        </p>
+        {summary.githubRepos.length > 0 && onOpenTasks ? (
+          <button type="button" className="gg-wiz-btn" disabled={busy} onClick={onOpenTasks} data-testid="setup-open-tasks">
+            Finish and open Tasks
+          </button>
+        ) : null}
+      </div>
     </div>
   )
 }
