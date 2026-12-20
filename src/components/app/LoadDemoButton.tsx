@@ -24,8 +24,8 @@ export interface LoadDemoButtonProps {
   className?: string
   unstyled?: boolean
   testId?: string
-  /** Optional hook executed before loading (for example, marking first-run setup complete). Return false to abort. */
-  beforeLoad?: () => Promise<boolean>
+  /** When true, marks first-run setup complete atomically on the server after demo creation succeeds. */
+  completeSetup?: boolean
   onLoaded?: (result: DemoProjectResponse) => void | Promise<void>
   /** Path to navigate to after loading. Defaults to '/'. Pass null to stay on the current route and refresh. */
   redirectTo?: string | null
@@ -40,7 +40,7 @@ export function LoadDemoButton({
   className,
   unstyled = false,
   testId = 'load-demo-project',
-  beforeLoad,
+  completeSetup = false,
   onLoaded,
   redirectTo = '/',
   disabled = false,
@@ -57,13 +57,10 @@ export function LoadDemoButton({
     onBusyChange?.(true)
     setError(null)
     try {
-      if (beforeLoad) {
-        const proceed = await beforeLoad()
-        if (!proceed) return
-      }
       const res = await fetch('/runtime/demo-project', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(completeSetup ? { completeSetup: true } : {}),
       })
       const body = (await res.json().catch(() => null)) as (DemoProjectResponse & { error?: string }) | null
       if (!res.ok || !body || !body.ok) {

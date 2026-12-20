@@ -7,6 +7,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import { validateLoopbackOrigin } from '@/agent/loopback'
+
 import { resolveUserDataDir } from './setupState'
 
 export const AGENT_ACCESS_FILE = 'agent-access.json'
@@ -150,12 +152,15 @@ function parseEndpoint(file: string): AgentEndpointInfo | null {
     ) {
       return null
     }
-    const parsed = new URL(obj.url)
-    if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost' && parsed.hostname !== '[::1]') return null
-    if (parsed.protocol !== 'http:') return null
+    let origin: string
+    try {
+      origin = validateLoopbackOrigin(obj.url)
+    } catch {
+      return null
+    }
     return {
       version: 1,
-      url: parsed.origin,
+      url: origin,
       token: obj.token,
       pid: obj.pid,
       startedAt: obj.startedAt,

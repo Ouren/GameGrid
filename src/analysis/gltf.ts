@@ -8,10 +8,13 @@
 // an accessor has no min/max. Any failure throws a plain Error.
 
 import { glbImportClipNames, MAX_IMPORT_BYTES } from '@/engine/godot/glbImport'
+import { parseGlb, summarizeGltfJson } from '@/engine/mesh/gltfHeader'
 
 import { rigIndex } from './gltfRig'
 import { resolveRelativeTargetPath } from './relativePath'
 import type { ReferenceOut } from './types'
+
+export { parseGlb }
 
 // Structural stand-ins for the contract's FileDoc / FileAccess / Analyzer (src/analysis/types.ts and
 // src/storage/fileAccess.ts). They are written to be assignable to those types.
@@ -39,67 +42,13 @@ const MAX_NAMES = 100
 const MAX_NAME_LENGTH = 200
 export const HIGH_POLY_TRIANGLES = 100_000
 
-const GLB_MAGIC = 0x46546c67 // 'glTF'
-const CHUNK_JSON = 0x4e4f534a // 'JSON'
-const CHUNK_BIN = 0x004e4942 // 'BIN\0'
-
 type Json = Record<string, unknown>
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 const count = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0)
-const isIndex = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
-const num3 = (v: unknown): [number, number, number] | null =>
-  Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n))
-    ? [v[0] as number, v[1] as number, v[2] as number]
-    : null
 
 function fail(msg: string): never {
   throw new Error(`glTF: ${msg}`)
-}
-
-interface Parsed {
-  json: Json
-  /** The GLB BIN chunk, when there is one. */
-  bin: Uint8Array | null
-}
-
-export function parseGlb(bytes: Uint8Array): Parsed {
-  if (bytes.byteLength < 20) fail('GLB is truncated (shorter than header and first chunk header)')
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  if (dv.getUint32(0, true) !== GLB_MAGIC) fail('not a GLB (bad magic)')
-  if (dv.getUint32(4, true) !== 2) fail('unsupported GLB version (only 2)')
-  const total = dv.getUint32(8, true)
-  if (total > bytes.byteLength) fail('GLB is truncated (header length exceeds file size)')
-  if (total < 20) fail('GLB header length is invalid')
-  let offset = 12
-  let json: Json | null = null
-  let bin: Uint8Array | null = null
-  let chunks = 0
-  while (offset < total) {
-    if (offset + 8 > total) fail('GLB chunk header runs past the end of the file')
-    if (++chunks > 16) fail('GLB has too many chunks')
-    const len = dv.getUint32(offset, true)
-    const type = dv.getUint32(offset + 4, true)
-    const start = offset + 8
-    if (len > total - start) fail('GLB chunk length runs past the end of the file')
-    if (type === CHUNK_JSON && json === null) {
-      if (len > MAX_JSON_BYTES) fail('GLB JSON chunk is too large')
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(start, start + len)))
-      } catch {
-        fail('GLB JSON chunk is not valid JSON')
-      }
-      if (!isObj(parsed)) fail('GLB JSON chunk is not an object')
-      json = parsed
-    } else if (type === CHUNK_BIN && bin === null) {
-      bin = bytes.subarray(start, start + len)
-    }
-    // Chunks are 4-byte aligned; unknown chunk types are skipped, as the spec requires.
-    offset = start + len + ((4 - (len % 4)) % 4)
-  }
-  if (!json) fail('GLB has no JSON chunk')
-  return { json, bin }
 }
 
 function parseGltfJson(bytes: Uint8Array): Json {
@@ -243,12 +192,8 @@ export const gltfAnalyzer = {
       if (!doc && missingImages.length < MAX_NAMES) missingImages.push(img.uri.slice(0, MAX_NAME_LENGTH))
     }
 
-    const accessors = arr(json.accessors)
     const bufferViews = arr(json.bufferViews)
     let usesMeshopt = arr(json.extensionsUsed).includes('EXT_meshopt_compression')
-    let usesDraco =
-      arr(json.extensionsUsed).includes('KHR_draco_mesh_compression') ||
-      arr(json.extensionsRequired).includes('KHR_draco_mesh_compression')
     let meshoptDecodedBytes = 0
     for (let i = 0; i < bufferViews.length; i++) {
       const bv = bufferViews[i]
@@ -268,76 +213,8 @@ export const gltfAnalyzer = {
       meshoptDecodedBytes += decoded
     }
 
-    const accessorCount = (idx: unknown): number => {
-      if (!isIndex(idx)) return 0
-      const a = accessors[idx]
-      return isObj(a) ? count(a.count) : 0
-    }
-
-    /** Local-space bounds of one POSITION accessor: its min/max, else recomputed from float data. */
-    const accessorBounds = (idx: number): { min: number[]; max: number[] } | null => {
-      const a = accessors[idx]
-      if (!isObj(a)) return null
-      const min = num3(a.min)
-      const max = num3(a.max)
-      if (min && max) return { min, max }
-      if (a.type !== 'VEC3' || a.componentType !== 5126 || a.sparse !== undefined || !isIndex(a.bufferView)) return null
-      const view = bufferViews[a.bufferView]
-      if (!isObj(view) || !isIndex(view.buffer)) return null
-      const data = bufferData[view.buffer]
-      if (!data) return null
-      const n = count(a.count)
-      const stride = Math.max(count(view.byteStride), 12)
-      const base = count(view.byteOffset) + count(a.byteOffset)
-      if (n === 0 || base + (n - 1) * stride + 12 > data.byteLength) return null
-      const dv = new DataView(data.buffer, data.byteOffset, data.byteLength)
-      const lo = [Infinity, Infinity, Infinity]
-      const hi = [-Infinity, -Infinity, -Infinity]
-      for (let v = 0; v < n; v++) {
-        for (let c = 0; c < 3; c++) {
-          const x = dv.getFloat32(base + v * stride + c * 4, true)
-          if (!Number.isFinite(x)) continue // NaN / Infinity never poison the bounds
-          if (x < lo[c]) lo[c] = x
-          if (x > hi[c]) hi[c] = x
-        }
-      }
-      return lo.every(Number.isFinite) && hi.every(Number.isFinite) ? { min: lo, max: hi } : null
-    }
-
-    const meshes = arr(json.meshes)
-    let primitives = 0
-    let vertices = 0
-    let triangles = 0
-    let morphTargets = 0
-    let bMin: number[] | null = null
-    let bMax: number[] | null = null
-    for (const mesh of meshes) {
-      aborted()
-      if (!isObj(mesh)) continue
-      for (const prim of arr(mesh.primitives)) {
-        if (!isObj(prim)) continue
-        primitives++
-        if (isObj(prim.extensions) && isObj(prim.extensions.KHR_draco_mesh_compression)) usesDraco = true
-        const attrs = isObj(prim.attributes) ? prim.attributes : {}
-        const posIdx = attrs.POSITION
-        const vcount = accessorCount(posIdx)
-        vertices += vcount
-        const mode = prim.mode === undefined ? 4 : prim.mode
-        const n = prim.indices !== undefined ? accessorCount(prim.indices) : vcount
-        if (mode === 4) triangles += Math.floor(n / 3)
-        else if (mode === 5 || mode === 6) triangles += Math.max(n - 2, 0)
-        // modes 0-3 (points, lines) contribute no triangles
-        morphTargets = Math.max(morphTargets, arr(prim.targets).length)
-        if (isIndex(posIdx)) {
-          const b = accessorBounds(posIdx)
-          if (b) {
-            bMin = bMin ? bMin.map((v, i) => Math.min(v, b.min[i])) : [...b.min]
-            bMax = bMax ? bMax.map((v, i) => Math.max(v, b.max[i])) : [...b.max]
-          }
-        }
-      }
-    }
-
+    const summary = summarizeGltfJson(json, bufferData, { checkAbort: aborted })
+    const usesDraco = summary.usesDraco
     const animationList = arr(json.animations)
     const animationNames: string[] = []
     for (const a of animationList) {
@@ -345,25 +222,21 @@ export const gltfAnalyzer = {
       if (name && animationNames.length < MAX_NAMES) animationNames.push(name)
     }
 
-    const joints = new Set<number>()
-    const skinList = arr(json.skins)
-    for (const s of skinList) if (isObj(s)) for (const j of arr(s.joints)) if (isIndex(j)) joints.add(j)
-
     const metadata: Record<string, unknown> = {
-      animations: animationList.length,
+      animations: summary.animations,
       animationNames,
-      skins: skinList.length,
-      joints: joints.size,
-      morphTargets,
-      materials: arr(json.materials).length,
-      textures: arr(json.textures).length,
-      meshes: meshes.length,
-      primitives,
-      vertices,
-      triangles,
+      skins: summary.skins,
+      joints: summary.joints,
+      morphTargets: summary.morphTargets,
+      materials: summary.materials,
+      textures: summary.textures,
+      meshes: summary.meshes,
+      primitives: summary.primitives,
+      vertices: summary.vertices,
+      triangles: summary.triangles,
       // Union of POSITION accessor min/max: mesh-local space, node transforms, skinning and morph
       // displacement are not applied. null when no primitive has usable bounds.
-      bounds: bMin && bMax ? { min: bMin, max: bMax } : null,
+      bounds: summary.bounds,
     }
     if (missingImages.length) metadata.missingImages = missingImages
     if (usesMeshopt) metadata.meshopt = true
@@ -386,11 +259,11 @@ export const gltfAnalyzer = {
     }
 
     const tags = ['gltf']
-    if (animationList.length > 0) tags.push('animated')
-    if (skinList.length > 0) tags.push('skinned')
-    if (morphTargets > 0) tags.push('morph-targets')
-    if (arr(json.textures).length > 0) tags.push('textured')
-    if (triangles > HIGH_POLY_TRIANGLES) tags.push('high-poly')
+    if (summary.animations > 0) tags.push('animated')
+    if (summary.skins > 0) tags.push('skinned')
+    if (summary.morphTargets > 0) tags.push('morph-targets')
+    if (summary.textures > 0) tags.push('textured')
+    if (summary.triangles > HIGH_POLY_TRIANGLES) tags.push('high-poly')
     if (usesDraco) tags.push('draco')
     return { tags, metadata, references }
   },

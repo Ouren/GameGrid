@@ -2,20 +2,15 @@
 // M4A. No compressed audio is decoded; uncompressed PCM is read for the waveform. All bytes come through
 // FileAccess as bounded ranges; the input is untrusted, so anything unexpected throws AudioParseError.
 // The content decides the parser, not the extension.
-import { AUDIO_HEAD_BYTES, bytesAre as is, fail, makeSource, type AudioInfo, type Parsed } from './audioBytes'
-import { parseFlac } from './audioFlac'
-import { parseM4a } from './audioM4a'
-import { id3v2Length, parseMp3 } from './audioMp3'
-import { parseOgg } from './audioOgg'
+import { AUDIO_HEAD_BYTES, fail, makeSource, type AudioInfo } from './audioBytes'
+import { AUDIO_EXTS, parseAudioHeader } from './audioHeader'
 import { peaksOf, waveformThumbnail } from './audioPeaks'
-import { parseAiff, parseWav } from './audioRiff'
 import { readRange } from './readRange'
 import { UnjudgedFileError, type AnalysisResult, type Analyzer, type FileDoc } from './types'
 
 export { AUDIO_HEAD_BYTES, AUDIO_MAX_READ_BYTES, AudioParseError, PEAKS_STREAM_MAX_BYTES } from './audioBytes'
 export type { AudioInfo, AudioLoop } from './audioBytes'
-
-export const AUDIO_EXTS: ReadonlySet<string> = new Set(['wav', 'wave', 'ogg', 'opus', 'mp3', 'flac', 'aif', 'aiff', 'aifc', 'm4a'])
+export { AUDIO_EXTS }
 /** Tag thresholds, in seconds. */
 export const SHORT_S = 2
 export const LONG_S = 60
@@ -52,16 +47,7 @@ export const audioAnalyzer: Analyzer = {
     }
     const src = makeSource(access, file.id, head, size, signal)
 
-    let parsed: Parsed
-    if (is(head, 0, 'RIFF') || is(head, 0, 'RF64') || is(head, 0, 'BW64')) parsed = await parseWav(src)
-    else if (is(head, 0, 'FORM')) parsed = await parseAiff(src)
-    else if (is(head, 0, 'OggS')) parsed = await parseOgg(src)
-    else if (is(head, 0, 'fLaC')) parsed = await parseFlac(src, 0)
-    else if (is(head, 4, 'ftyp')) parsed = await parseM4a(src)
-    else {
-      const start = id3v2Length(head, size)
-      parsed = start > 0 && is(await src.read(start, Math.min(4, size - start)), 0, 'fLaC') ? await parseFlac(src, start) : await parseMp3(src, start)
-    }
+    const parsed = await parseAudioHeader(head, size, src)
     signal?.throwIfAborted()
 
     const metadata: Record<string, unknown> = {}

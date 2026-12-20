@@ -10,6 +10,7 @@ import type { Payload } from 'payload'
 import { analyzePending, defaultAnalyzers } from '@/analysis'
 import { createIndexer } from '@/indexer'
 import { toStorageSource } from '@/model/folderSources'
+import { DEMO_PATHS } from '@/model/demoManifest'
 import { createPlaylist } from '@/model/playlists'
 import { relinkUnresolved } from '@/model/references'
 import { setReviewStatus } from '@/model/review'
@@ -237,10 +238,10 @@ export async function loadOrCreateDemoProject(payload: Payload, opts?: DemoProje
   for (const f of filesRes.docs) fileByPath.set(String(f.relPath), Number(f.id))
 
   const idList = (paths: string[]) => paths.map((p) => fileByPath.get(p)).filter((n): n is number => n !== undefined)
-  const crateFiles = idList(['models/sci_fi_crate.glb', 'materials/crate_metal.tres', 'textures/crate_albedo.png', 'textures/crate_normal.png'])
-  const arenaFiles = idList(['scenes/arena_01.tscn', 'scenes/hud_panel.tscn', 'config/arena_rules.yaml'])
-  const crateThumb = fileByPath.get('textures/crate_albedo.png')
-  const arenaThumb = fileByPath.get('textures/hero_sheet.png')
+  const crateFiles = idList([DEMO_PATHS.crateModel, DEMO_PATHS.crateMaterial, DEMO_PATHS.crateAlbedo, DEMO_PATHS.crateNormal])
+  const arenaFiles = idList([DEMO_PATHS.arenaScene, DEMO_PATHS.hudScene, DEMO_PATHS.arenaRulesYaml])
+  const crateThumb = fileByPath.get(DEMO_PATHS.crateAlbedo)
+  const arenaThumb = fileByPath.get(DEMO_PATHS.heroSheet)
 
   // 4. Idempotently seed 2 Assets, 2 Versions, 1 Review Playlist, and 3 Tasks
   const crateAssetId = await ensureAsset(payload, projectId, 'Sci-Fi Crate', 'prop', 'review', crateFiles)
@@ -290,8 +291,8 @@ export async function loadOrCreateDemoProject(payload: Payload, opts?: DemoProje
     })
   }
 
-  const crateMatId = fileByPath.get('materials/crate_metal.tres')
-  const arenaSceneId = fileByPath.get('scenes/arena_01.tscn')
+  const crateMatId = fileByPath.get(DEMO_PATHS.crateMaterial)
+  const arenaSceneId = fileByPath.get(DEMO_PATHS.arenaScene)
 
   await ensureTask(payload, projectId, {
     title: 'Review crate metal material',
@@ -306,7 +307,7 @@ export async function loadOrCreateDemoProject(payload: Payload, opts?: DemoProje
     title: 'Fix missing arena decal reference',
     status: 'todo',
     priority: 'high',
-    description: 'scenes/arena_01.tscn references res://textures/missing_decal.png, which does not exist in the folder.',
+    description: `${DEMO_PATHS.arenaScene} references ${DEMO_PATHS.missingDecalRef}, which does not exist in the folder.`,
     assetId: arenaAssetId,
     versionId: arenaVersion.id,
     fileIds: arenaSceneId ? [arenaSceneId] : [],

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { parseGlb } from '@/analysis/gltf'
 import { POST as demoProjectPost } from '@/app/(frontend)/runtime/demo-project/route'
 import { isCodeFile } from '@/lib/codeFiles'
+import { DEMO_PATHS } from '@/model/demoManifest'
 import {
   DEMO_PLAYLIST_NAME,
   DEMO_PROJECT_NAME,
@@ -15,6 +16,7 @@ import {
 } from '@/model/demoProject'
 import { within } from '@/storage/appData'
 import { DEMO_FOLDER_NAME, materializeDemoProject, resolveDemoProjectDir } from '@/storage/demoProject'
+import { readSetupState, setupStatePath } from '@/storage/setupState'
 
 import { boot, tempDb } from '../helpers/reviewFixtures'
 
@@ -260,5 +262,39 @@ describe('loadOrCreateDemoProject', () => {
     })
     const res = await demoProjectPost(req)
     expect(res.status).toBe(403)
+  })
+
+  it('marks setup complete only after demo creation succeeds when completeSetup is true', async () => {
+    const stateFile = setupStatePath(userDataDir)
+    if (fs.existsSync(stateFile)) fs.rmSync(stateFile, { force: true })
+    expect(readSetupState(userDataDir)).toBeNull()
+
+    // Failure case: point GG_DEMO_DIR inside GG_USER_DATA_DIR so loadOrCreateDemoProject rejects.
+    const prevDemo = process.env.GG_DEMO_DIR
+    process.env.GG_DEMO_DIR = path.join(userDataDir, 'forbidden-demo')
+    try {
+      const failReq = new Request('http://127.0.0.1:3000/runtime/demo-project', {
+        method: 'POST',
+        headers: { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000', 'content-type': 'application/json' },
+        body: JSON.stringify({ completeSetup: true }),
+      })
+      const failRes = await demoProjectPost(failReq)
+      expect(failRes.status).toBe(500)
+      expect(readSetupState(userDataDir)).toBeNull()
+    } finally {
+      if (prevDemo === undefined) delete process.env.GG_DEMO_DIR
+      else process.env.GG_DEMO_DIR = prevDemo
+    }
+
+    // Success case: setup state is written after demo creation succeeds.
+    const okReq = new Request('http://127.0.0.1:3000/runtime/demo-project', {
+      method: 'POST',
+      headers: { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000', 'content-type': 'application/json' },
+      body: JSON.stringify({ completeSetup: true }),
+    })
+    const okRes = await demoProjectPost(okReq)
+    expect(okRes.status).toBe(200)
+    expect(readSetupState(userDataDir)?.completed).toBe(true)
+    expect(DEMO_PATHS.arenaScene).toBe('scenes/arena_01.tscn')
   })
 })

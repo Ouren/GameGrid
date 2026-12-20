@@ -7,8 +7,47 @@ import type { Payload } from 'payload'
 import { fileKind, type FileKind } from '@/lib/fileKind'
 import { incomingForMany, outgoingForMany, referenceKindLabels, SIDECAR_KINDS, type GraphEdge } from '@/model/references'
 import { chunked } from '@/model/tx'
+import { projectSources } from '@/naming/active'
 
 export type GraphDirection = 'both' | 'uses' | 'usedBy'
+
+export const VALID_GRAPH_DIRECTIONS: ReadonlySet<GraphDirection> = new Set(['both', 'uses', 'usedBy'])
+
+/** Shared query-param parser for `/files/:id/graph` and `/agent/v1/files/:id/graph`. */
+export function parseGraphQuery(
+  params: URLSearchParams,
+): { ok: true; direction: GraphDirection; maxDepth: number } | { ok: false; error: string } {
+  const dirRaw = params.get('dir')
+  const direction: GraphDirection = dirRaw === null ? 'both' : (dirRaw as GraphDirection)
+  if (!VALID_GRAPH_DIRECTIONS.has(direction)) {
+    return { ok: false, error: 'invalid direction' }
+  }
+  const depthRaw = params.get('depth')
+  let maxDepth = DEFAULT_MAX_DEPTH
+  if (depthRaw !== null) {
+    if (depthRaw !== '1' && depthRaw !== '2' && depthRaw !== '3') {
+      return { ok: false, error: 'invalid depth' }
+    }
+    maxDepth = Number(depthRaw)
+  }
+  return { ok: true, direction, maxDepth }
+}
+
+export interface WorkspaceGraphFileItem {
+  id: string
+  name: string
+  relPath: string
+  assetType: string
+  incomingCount: number
+  outgoingCount: number
+  totalRefs: number
+}
+
+export interface WorkspaceGraphIndex {
+  hasFolders: boolean
+  files: WorkspaceGraphFileItem[]
+  initialFileId: string | null
+}
 
 export interface DependencyGraphNode {
   id: string
@@ -269,4 +308,216 @@ export async function loadDependencyGraph(
     missingCount: nodes.filter((n) => n.missing).length,
     truncated,
   }
+}
+
+type DbExecClient = {
+  execute?: (q: { sql: string; args: unknown[] } | string) => Promise<{ rows?: Record<string, unknown>[] }>
+}
+
+const DEFAULT_WORKSPACE_GRAPH_FILES = 500
+
+/**
+ * Loads the project-scoped file index for `/graph`, counting non-sidecar incoming & outgoing
+ * `file-references` strictly among present non-code files belonging to `projectId` so one large
+ * project can never starve another project's workspace graph picker.
+ */
+export async function loadWorkspaceGraphIndex(
+  payload: Payload,
+  projectId: string | number,
+  opts?: { requestedFileId?: string | null; maxFiles?: number },
+): Promise<WorkspaceGraphIndex> {
+  const maxFiles = Math.max(1, Math.min(2000, Math.trunc(opts?.maxFiles ?? DEFAULT_WORKSPACE_GRAPH_FILES)))
+  const requestedFileId =
+    opts?.requestedFileId && /^\d{1,15}$/.test(opts.requestedFileId)
+      ? String(Number(opts.requestedFileId))
+      : null
+
+  const sources = await projectSources(payload, projectId)
+  if (sources.length === 0) {
+    return { hasFolders: false, files: [], initialFileId: null }
+  }
+  const sourceIds = sources.map((s) => String(s.id))
+  const sidecarList = [...SIDECAR_KINDS]
+
+  const incomingCounts = new Map<string, number>()
+  const outgoingCounts = new Map<string, number>()
+
+  const client = (payload.db as unknown as { client?: DbExecClient }).client
+  if (client?.execute) {
+    const srcPlaceholders = sourceIds.map(() => '?').join(', ')
+    const kindPlaceholders = sidecarList.map(() => '?').join(', ')
+    const baseArgs = [...sourceIds, ...sidecarList]
+    const [outRes, inRes] = await Promise.all([
+      client.execute({
+        sql: `SELECT r.source_file_id AS fid, COUNT(*) AS n
+              FROM file_references r
+              JOIN files f ON f.id = CAST(r.source_file_id AS INTEGER)
+                AND r.source_file_id NOT GLOB '*[^0-9]*' AND r.source_file_id != ''
+              WHERE f.source_id IN (${srcPlaceholders})
+                AND f.status = 'present'
+                AND f.class != 'code'
+                AND r.kind NOT IN (${kindPlaceholders})
+              GROUP BY r.source_file_id`,
+        args: baseArgs,
+      }),
+      client.execute({
+        sql: `SELECT r.target_file_id AS fid, COUNT(*) AS n
+              FROM file_references r
+              JOIN files f ON f.id = CAST(r.target_file_id AS INTEGER)
+                AND r.target_file_id NOT GLOB '*[^0-9]*' AND r.target_file_id != ''
+              WHERE f.source_id IN (${srcPlaceholders})
+                AND f.status = 'present'
+                AND f.class != 'code'
+                AND r.kind NOT IN (${kindPlaceholders})
+              GROUP BY r.target_file_id`,
+        args: baseArgs,
+      }),
+    ])
+    for (const row of outRes.rows ?? []) {
+      if (row.fid != null) outgoingCounts.set(String(row.fid), Number(row.n ?? 0))
+    }
+    for (const row of inRes.rows ?? []) {
+      if (row.fid != null) incomingCounts.set(String(row.fid), Number(row.n ?? 0))
+    }
+  } else {
+    // Fallback when raw SQL client is unavailable: scope strictly to this project's file IDs.
+    const projectFiles = await payload.find({
+      collection: 'files',
+      where: {
+        and: [
+          { sourceId: { in: sourceIds } },
+          { status: { equals: 'present' } },
+          { class: { not_equals: 'code' } },
+        ],
+      },
+      select: { name: true },
+      limit: 5000,
+      pagination: false,
+      depth: 0,
+      overrideAccess: true,
+    })
+    const ids = projectFiles.docs.map((d) => String(d.id))
+    for (const part of chunked(ids)) {
+      const [outRes, inRes] = await Promise.all([
+        payload.find({
+          collection: 'file-references',
+          where: { and: [{ sourceFileId: { in: part } }, { kind: { not_in: sidecarList } }] },
+          select: { sourceFileId: true },
+          limit: 0,
+          pagination: false,
+          depth: 0,
+          overrideAccess: true,
+        }),
+        payload.find({
+          collection: 'file-references',
+          where: { and: [{ targetFileId: { in: part } }, { kind: { not_in: sidecarList } }] },
+          select: { targetFileId: true },
+          limit: 0,
+          pagination: false,
+          depth: 0,
+          overrideAccess: true,
+        }),
+      ])
+      for (const r of outRes.docs as { sourceFileId?: unknown }[]) {
+        if (r.sourceFileId) {
+          const id = String(r.sourceFileId)
+          outgoingCounts.set(id, (outgoingCounts.get(id) ?? 0) + 1)
+        }
+      }
+      for (const r of inRes.docs as { targetFileId?: unknown }[]) {
+        if (r.targetFileId) {
+          const id = String(r.targetFileId)
+          incomingCounts.set(id, (incomingCounts.get(id) ?? 0) + 1)
+        }
+      }
+    }
+  }
+
+  const refFileIds = [...new Set([...incomingCounts.keys(), ...outgoingCounts.keys()])].sort(
+    (a, b) =>
+      (incomingCounts.get(b) ?? 0) + (outgoingCounts.get(b) ?? 0) -
+      ((incomingCounts.get(a) ?? 0) + (outgoingCounts.get(a) ?? 0)),
+  )
+  if (requestedFileId) {
+    const existingIdx = refFileIds.indexOf(requestedFileId)
+    if (existingIdx > 0) refFileIds.splice(existingIdx, 1)
+    if (existingIdx !== 0) refFileIds.unshift(requestedFileId)
+  }
+
+  const fileMap = new Map<string, FileRecord>()
+  for (const part of chunked(refFileIds.slice(0, maxFiles))) {
+    const res = await payload.find({
+      collection: 'files',
+      where: {
+        and: [
+          { sourceId: { in: sourceIds } },
+          { status: { equals: 'present' } },
+          { class: { not_equals: 'code' } },
+          { id: { in: part.map(toQueryId) } },
+        ],
+      },
+      select: { name: true, relPath: true, assetType: true },
+      limit: part.length,
+      pagination: false,
+      depth: 0,
+      overrideAccess: true,
+    })
+    for (const doc of res.docs as FileRecord[]) {
+      fileMap.set(String(doc.id), doc)
+    }
+  }
+
+  if (fileMap.size < maxFiles) {
+    const extraRes = await payload.find({
+      collection: 'files',
+      where: {
+        and: [
+          { sourceId: { in: sourceIds } },
+          { status: { equals: 'present' } },
+          { class: { not_equals: 'code' } },
+        ],
+      },
+      sort: 'relPath',
+      select: { name: true, relPath: true, assetType: true },
+      limit: maxFiles - fileMap.size,
+      pagination: false,
+      depth: 0,
+      overrideAccess: true,
+    })
+    for (const doc of extraRes.docs as FileRecord[]) {
+      const id = String(doc.id)
+      if (!fileMap.has(id) && fileMap.size < maxFiles) {
+        fileMap.set(id, doc)
+      }
+    }
+  }
+
+  const files: WorkspaceGraphFileItem[] = [...fileMap.entries()].map(([id, doc]) => {
+    const incomingCount = incomingCounts.get(id) ?? 0
+    const outgoingCount = outgoingCounts.get(id) ?? 0
+    const relPath = String(doc.relPath ?? '')
+    return {
+      id,
+      name: String(doc.name || relPath || id),
+      relPath,
+      assetType: String(doc.assetType ?? 'other'),
+      incomingCount,
+      outgoingCount,
+      totalRefs: incomingCount + outgoingCount,
+    }
+  })
+
+  files.sort(
+    (a, b) =>
+      b.totalRefs - a.totalRefs ||
+      a.relPath.localeCompare(b.relPath) ||
+      a.name.localeCompare(b.name),
+  )
+
+  const initialFileId =
+    requestedFileId && files.some((item) => item.id === requestedFileId)
+      ? requestedFileId
+      : (files[0]?.id ?? null)
+
+  return { hasFolders: true, files, initialFileId }
 }

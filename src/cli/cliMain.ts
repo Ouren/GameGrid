@@ -2,14 +2,18 @@
  * `gamegrid-cli` entrypoint supporting headless CI checks (`check <folder>`) and live read-only
  * queries (`status`, `readiness`, `audits`, `review`) against GameGrid's loopback `/agent/v1/*` API.
  */
-import { readAgentEndpoint } from '@/storage/agentEndpoint'
+import {
+  buildAgentQuery,
+  CLI_VERSION,
+  createHttpAgentClient,
+  parsePositiveIntParam,
+  type AgentClient,
+} from '@/agent/client'
 
 import { checkFolder, type FailOnMode } from './checkFolder'
 import { formatReport, type OutputFormat } from './formatters'
 
-declare const __GG_CLI_VERSION__: string | undefined
-
-const CLI_VERSION = typeof __GG_CLI_VERSION__ === 'string' ? __GG_CLI_VERSION__ : '1.4.3'
+declare const __GG_CLI_MAIN__: boolean | undefined
 
 const HELP_TEXT = `Usage: gamegrid-cli <command> [options]
 
@@ -106,76 +110,13 @@ function validateFailOn(raw: string | undefined): FailOnMode {
   throw new Error(`Invalid --fail-on "${raw}". Expected error, warn, or none.`)
 }
 
-function parsePositiveIntArg(raw: string | undefined, name: string): number | undefined {
+function parsePositiveIntFlag(raw: string | undefined, name: string): number | undefined {
   if (raw === undefined) return undefined
-  if (!/^\d{1,15}$/.test(raw) || Number(raw) < 1) {
+  try {
+    return parsePositiveIntParam(raw, `--${name}`)
+  } catch {
     throw new Error(`Invalid --${name} "${raw}". Expected a positive integer.`)
   }
-  return Number(raw)
-}
-
-function resolveLoopbackEndpoint(flags: Map<string, string | true>): { url: string; token: string } {
-  const flagUrl = flagString(flags, 'url')
-  const flagToken = flagString(flags, 'token')
-  const envUrl = (process.env.GG_AGENT_URL ?? '').trim()
-  const envToken = (process.env.GG_AGENT_TOKEN ?? '').trim()
-
-  const explicitUrl = flagUrl ?? (envUrl || undefined)
-  const explicitToken = flagToken ?? (envToken || undefined)
-
-  if (explicitUrl) {
-    let parsed: URL
-    try {
-      parsed = new URL(explicitUrl)
-    } catch {
-      throw new Error(`Invalid --url "${explicitUrl}".`)
-    }
-    if (parsed.protocol !== 'http:') {
-      throw new Error('Agent endpoint URL must use http: on loopback.')
-    }
-    if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost' && parsed.hostname !== '[::1]') {
-      throw new Error('Refusing non-loopback URL. Only 127.0.0.1, localhost, and [::1] are permitted.')
-    }
-    if (!explicitToken) {
-      throw new Error('Missing bearer token for --url. Pass --token <token> or set GG_AGENT_TOKEN.')
-    }
-    return { url: parsed.origin, token: explicitToken }
-  }
-
-  const endpoint = readAgentEndpoint()
-  if (!endpoint) {
-    throw new Error(
-      'GameGrid local agent endpoint not found. Start GameGrid and enable Settings > Connections > Local agents (MCP), or pass --url and --token.',
-    )
-  }
-  return { url: endpoint.url, token: explicitToken ?? endpoint.token }
-}
-
-async function fetchAgentJson(url: string, token: string, pathAndQuery: string): Promise<unknown> {
-  const res = await fetch(`${url}${pathAndQuery}`, {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/json',
-    },
-    signal: AbortSignal.timeout(15_000),
-  })
-  if (res.status === 404) {
-    throw new Error('GameGrid refused the request (endpoint disabled, not found, or token expired).')
-  }
-  if (!res.ok) {
-    throw new Error(`GameGrid returned HTTP ${res.status}.`)
-  }
-  return res.json()
-}
-
-function buildQuery(pairs: Array<[string, string | number | undefined]>): string {
-  const p = new URLSearchParams()
-  for (const [k, v] of pairs) {
-    if (v !== undefined && v !== '') p.set(k, String(v))
-  }
-  const s = p.toString()
-  return s ? `?${s}` : ''
 }
 
 function formatLiveText(cmd: string, data: unknown): string {
@@ -201,14 +142,26 @@ function formatLiveText(cmd: string, data: unknown): string {
   return `${JSON.stringify(data, null, 2)}\n`
 }
 
-async function main(argv: string[]): Promise<number> {
+export interface RunCliDeps {
+  client?: AgentClient
+  checkFolderFn?: typeof checkFolder
+  stdout?: (text: string) => void
+  stderr?: (text: string) => void
+}
+
+/** Runs `gamegrid-cli` with injectable adapters so live commands can be tested in-process. */
+export async function runCli(argv: string[], deps: RunCliDeps = {}): Promise<number> {
+  const out = deps.stdout ?? ((s) => process.stdout.write(s))
+  const errOut = deps.stderr ?? ((s) => process.stderr.write(s))
+  const runCheck = deps.checkFolderFn ?? checkFolder
+
   const { positionals, flags } = parseArgs(argv)
   if (flags.has('version')) {
-    process.stdout.write(`gamegrid-cli ${CLI_VERSION}\n`)
+    out(`gamegrid-cli ${CLI_VERSION}\n`)
     return 0
   }
   if (flags.has('help') || positionals.length === 0) {
-    process.stdout.write(HELP_TEXT)
+    out(HELP_TEXT)
     return 0
   }
 
@@ -217,7 +170,7 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === 'check') {
     const folder = positionals[1]
     if (!folder) {
-      process.stderr.write('Error: missing folder argument. Usage: gamegrid-cli check <folder> [options]\n')
+      errOut('Error: missing folder argument. Usage: gamegrid-cli check <folder> [options]\n')
       return 2
     }
     try {
@@ -229,11 +182,11 @@ async function main(argv: string[]): Promise<number> {
       if (maxFileRaw !== undefined && (!Number.isFinite(maxFileMb) || (maxFileMb as number) <= 0)) {
         throw new Error(`Invalid --max-file-mb "${maxFileRaw}". Expected a positive number.`)
       }
-      const report = await checkFolder(folder, { budgetsFile, maxFileMb, failOn })
-      process.stdout.write(formatReport(report, format))
+      const report = await runCheck(folder, { budgetsFile, maxFileMb, failOn })
+      out(formatReport(report, format))
       return report.failed ? 1 : 0
     } catch (err) {
-      process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`)
+      errOut(`Error: ${err instanceof Error ? err.message : String(err)}\n`)
       return 2
     }
   }
@@ -241,40 +194,47 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === 'status' || cmd === 'readiness' || cmd === 'audits' || cmd === 'review') {
     try {
       const format = validateFormat(flagString(flags, 'format'))
-      const { url, token } = resolveLoopbackEndpoint(flags)
+      const client =
+        deps.client ??
+        createHttpAgentClient({
+          url: flagString(flags, 'url'),
+          token: flagString(flags, 'token'),
+        })
       let pathAndQuery = '/agent/v1/status'
       if (cmd === 'readiness') {
-        pathAndQuery = `/agent/v1/readiness${buildQuery([
-          ['projectId', parsePositiveIntArg(flagString(flags, 'project'), 'project')],
-          ['levelFileId', parsePositiveIntArg(flagString(flags, 'level'), 'level')],
+        pathAndQuery = `/agent/v1/readiness${buildAgentQuery([
+          ['projectId', parsePositiveIntFlag(flagString(flags, 'project'), 'project')],
+          ['levelFileId', parsePositiveIntFlag(flagString(flags, 'level'), 'level')],
         ])}`
       } else if (cmd === 'audits') {
-        pathAndQuery = `/agent/v1/audits${buildQuery([
-          ['projectId', parsePositiveIntArg(flagString(flags, 'project'), 'project')],
+        pathAndQuery = `/agent/v1/audits${buildAgentQuery([
+          ['projectId', parsePositiveIntFlag(flagString(flags, 'project'), 'project')],
           ['auditId', flagString(flags, 'audit')],
         ])}`
       } else if (cmd === 'review') {
-        pathAndQuery = `/agent/v1/review-summary${buildQuery([
-          ['projectId', parsePositiveIntArg(flagString(flags, 'project'), 'project')],
+        pathAndQuery = `/agent/v1/review-summary${buildAgentQuery([
+          ['projectId', parsePositiveIntFlag(flagString(flags, 'project'), 'project')],
         ])}`
       }
-      const data = await fetchAgentJson(url, token, pathAndQuery)
+      const data = await client.getJson(pathAndQuery)
       if (format === 'json') {
-        process.stdout.write(`${JSON.stringify(data, null, 2)}\n`)
+        out(`${JSON.stringify(data, null, 2)}\n`)
       } else {
-        process.stdout.write(formatLiveText(cmd, data))
+        out(formatLiveText(cmd, data))
       }
       return 0
     } catch (err) {
-      process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`)
+      errOut(`Error: ${err instanceof Error ? err.message : String(err)}\n`)
       return 2
     }
   }
 
-  process.stderr.write(`Error: unknown command "${cmd}". Run "gamegrid-cli --help" for usage.\n`)
+  errOut(`Error: unknown command "${cmd}". Run "gamegrid-cli --help" for usage.\n`)
   return 2
 }
 
-void main(process.argv.slice(2)).then((code) => {
-  process.exitCode = code
-})
+if (typeof __GG_CLI_MAIN__ === 'boolean' && __GG_CLI_MAIN__) {
+  void runCli(process.argv.slice(2)).then((code) => {
+    process.exitCode = code
+  })
+}

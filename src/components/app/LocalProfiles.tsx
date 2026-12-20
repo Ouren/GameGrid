@@ -145,7 +145,7 @@ export function LocalProfiles() {
         {profiles.map((p) => {
           const inUse = String(p.id) === String(current?.id)
           return (
-            <li key={p.id} data-testid="profile-row" data-current={inUse ? 'true' : 'false'} className="gg-note-card" style={{ padding: '6px 10px' }}>
+            <li key={p.id} data-testid="profile-row" data-current={inUse ? 'true' : 'false'} className="gg-note-card">
               {renaming === String(p.id) ? (
                 <form
                   onSubmit={(e) => {

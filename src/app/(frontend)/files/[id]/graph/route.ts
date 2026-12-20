@@ -1,11 +1,7 @@
-import { getPayload } from 'payload'
-
-import config from '@/payload.config'
-import { loadDependencyGraph, type GraphDirection } from '@/model/dependencyGraph'
+import { getAppPayload } from '@/lib/getAppPayload'
+import { loadDependencyGraph, parseGraphQuery } from '@/model/dependencyGraph'
 
 export const dynamic = 'force-dynamic'
-
-const VALID_DIRS = new Set<GraphDirection>(['both', 'uses', 'usedBy'])
 
 const answer = (body: unknown, status = 200) =>
   Response.json(body, {
@@ -22,21 +18,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const { id } = await ctx.params
   if (!/^\d{1,15}$/.test(id)) return answer({ error: 'not found' }, 404)
 
-  const params = new URL(req.url).searchParams
-  const dirRaw = params.get('dir')
-  const direction: GraphDirection = dirRaw === null ? 'both' : (dirRaw as GraphDirection)
-  if (!VALID_DIRS.has(direction)) return answer({ error: 'bad request' }, 400)
-
-  const depthRaw = params.get('depth')
-  let maxDepth = 2
-  if (depthRaw !== null) {
-    if (depthRaw !== '1' && depthRaw !== '2' && depthRaw !== '3') return answer({ error: 'bad request' }, 400)
-    maxDepth = Number(depthRaw)
-  }
+  const parsed = parseGraphQuery(new URL(req.url).searchParams)
+  if (!parsed.ok) return answer({ error: 'bad request' }, 400)
 
   try {
-    const payload = await getPayload({ config: await config })
-    const graph = await loadDependencyGraph(payload, String(Number(id)), { direction, maxDepth })
+    const payload = await getAppPayload()
+    const graph = await loadDependencyGraph(payload, String(Number(id)), {
+      direction: parsed.direction,
+      maxDepth: parsed.maxDepth,
+    })
     if (!graph) return answer({ error: 'not found' }, 404)
     return answer(graph, 200)
   } catch (e) {

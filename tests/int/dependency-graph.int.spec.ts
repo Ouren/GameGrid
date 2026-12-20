@@ -2,7 +2,7 @@ import type { Payload } from 'payload'
 import { describe, expect, it } from 'vitest'
 
 import { layoutDependencyGraph } from '@/components/app/dependencyGraphLayout'
-import { loadDependencyGraph } from '@/model/dependencyGraph'
+import { loadDependencyGraph, loadWorkspaceGraphIndex, parseGraphQuery } from '@/model/dependencyGraph'
 
 interface FakeFile {
   id: number
@@ -132,5 +132,50 @@ describe('loadDependencyGraph & layoutDependencyGraph', () => {
     expect(gone?.missing).toBe(true)
     expect(gone?.fileId).toBeNull()
     expect(graph?.edges.map((e) => `${e.from}->${e.to}`)).toEqual(['2->3'])
+  })
+
+  it('validates shared graph query params cleanly', () => {
+    expect(parseGraphQuery(new URLSearchParams())).toEqual({ ok: true, direction: 'both', maxDepth: 2 })
+    expect(parseGraphQuery(new URLSearchParams('dir=usedBy&depth=3'))).toEqual({ ok: true, direction: 'usedBy', maxDepth: 3 })
+    expect(parseGraphQuery(new URLSearchParams('dir=sideways')).ok).toBe(false)
+    expect(parseGraphQuery(new URLSearchParams('depth=9')).ok).toBe(false)
+  })
+
+  it('scopes loadWorkspaceGraphIndex strictly to the active project via SQL counts', async () => {
+    const queries: { sql: string; args: unknown[] }[] = []
+    const projFiles: FakeFile[] = [
+      { id: 10, name: 'Scene.tscn', relPath: 'scenes/Scene.tscn', assetType: 'scene', status: 'present' },
+      { id: 11, name: 'Crate.glb', relPath: 'models/Crate.glb', assetType: 'model', status: 'present' },
+    ]
+    const fakePayload = {
+      db: {
+        client: {
+          async execute(q: { sql: string; args: unknown[] }) {
+            queries.push(q)
+            if (q.sql.includes('r.source_file_id')) return { rows: [{ fid: 10, n: 2 }] }
+            return { rows: [{ fid: 11, n: 1 }] }
+          },
+        },
+      },
+      async find(args: { collection: string }) {
+        if (args.collection === 'projects') return { docs: [{ id: 1, name: 'Demo' }], totalDocs: 1, hasNextPage: false }
+        if (args.collection === 'folder-sources') return { docs: [{ id: 42, project: 1, name: 'Main' }], totalDocs: 1, hasNextPage: false }
+        if (args.collection === 'files') return { docs: projFiles, totalDocs: projFiles.length, hasNextPage: false }
+        return { docs: [], totalDocs: 0, hasNextPage: false }
+      },
+    } as unknown as Payload
+
+    const index = await loadWorkspaceGraphIndex(fakePayload, 1, { requestedFileId: '11' })
+    expect(index.hasFolders).toBe(true)
+    expect(index.initialFileId).toBe('11')
+    expect(index.files.map((f) => [f.id, f.outgoingCount, f.incomingCount])).toEqual([
+      ['10', 2, 0],
+      ['11', 0, 1],
+    ])
+    expect(queries.length).toBe(2)
+    for (const q of queries) {
+      expect(q.sql).toContain('f.source_id IN (?)')
+      expect(q.args[0]).toBe('42')
+    }
   })
 })

@@ -4,6 +4,10 @@
  * `resources/list`, and `resources/read`.
  */
 
+import { buildAgentQuery, CLI_VERSION, parsePositiveIntParam, type AgentClient } from './client'
+
+export type { AgentClient }
+
 export interface JsonRpcRequest {
   jsonrpc: '2.0'
   id?: string | number | null
@@ -18,10 +22,6 @@ export interface JsonRpcResponse {
   error?: { code: number; message: string; data?: unknown }
 }
 
-export interface AgentClient {
-  getJson(pathAndQuery: string): Promise<unknown>
-}
-
 interface ToolDef {
   name: string
   description: string
@@ -29,21 +29,8 @@ interface ToolDef {
   buildPath(args: Record<string, unknown>): string
 }
 
-const positiveIntParam = (v: unknown, name: string): number | undefined => {
-  if (v === undefined || v === null || v === '') return undefined
-  const n = Number(v)
-  if (!Number.isSafeInteger(n) || n < 1) throw new Error(`${name} must be a positive integer`)
-  return n
-}
-
-const qs = (pairs: [string, string | number | undefined][]): string => {
-  const p = new URLSearchParams()
-  for (const [k, v] of pairs) {
-    if (v !== undefined && v !== '') p.set(k, String(v))
-  }
-  const s = p.toString()
-  return s ? `?${s}` : ''
-}
+const qs = buildAgentQuery
+const positiveIntParam = parsePositiveIntParam
 
 export const MCP_TOOLS: readonly ToolDef[] = [
   {
@@ -250,7 +237,7 @@ const MCP_RESOURCES = [
   },
 ] as const
 
-export function createMcpHandler(client: AgentClient, serverVersion = '1.5.0') {
+export function createMcpHandler(client: AgentClient, serverVersion = CLI_VERSION) {
   const toolByName = new Map(MCP_TOOLS.map((t) => [t.name, t]))
 
   return async function handle(req: JsonRpcRequest): Promise<JsonRpcResponse | null> {

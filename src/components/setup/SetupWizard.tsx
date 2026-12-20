@@ -323,23 +323,6 @@ export function SetupWizard(props: SetupWizardProps) {
     router.refresh()
   }
 
-  const markSetupDoneForDemo = async (): Promise<boolean> => {
-    setFinishError(null)
-    if (!isProjectFlow) {
-      try {
-        const res = await fetch('/runtime/setup', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ skipped: false }),
-        })
-        if (!res.ok) return false
-      } catch {
-        return false
-      }
-    }
-    return true
-  }
-
   const finishAfterDemo = async () => {
     await flushPendingPrefs()
     announceProfileChange()
@@ -428,7 +411,7 @@ export function SetupWizard(props: SetupWizardProps) {
         <WelcomeStep
           rerun={props.rerun}
           busy={busy}
-          onBeforeLoadDemo={markSetupDoneForDemo}
+          completeSetup={!isProjectFlow}
           onDemoLoaded={finishAfterDemo}
           onDemoBusyChange={setBusy}
         />

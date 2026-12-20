@@ -25,6 +25,7 @@ const { metafile } = await build({
   banner: { js: '#!/usr/bin/env node' },
   define: {
     __GG_CLI_VERSION__: JSON.stringify(version),
+    __GG_CLI_MAIN__: 'true',
   },
   logLevel: 'info',
 })

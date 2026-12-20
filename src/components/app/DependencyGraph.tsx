@@ -192,27 +192,32 @@ export function DependencyGraph({
     [graph, selectedId],
   )
 
-  const selectedImpact = useMemo(
-    () => (graph && selectedNode ? computeImpactChain(graph, selectedNode.id) : null),
-    [graph, selectedNode],
-  )
+  const selectedImpact = selectedNode ? impact : null
+
+  const computeZoomedView = (
+    prev: { zoom: number; x: number; y: number },
+    el: HTMLDivElement | null,
+    nextZoomRaw: number,
+    clientX?: number,
+    clientY?: number,
+  ) => {
+    const nextZoom = clampZoom(nextZoomRaw)
+    if (nextZoom === prev.zoom) return prev
+    if (!el) return { ...prev, zoom: nextZoom }
+    const rect = el.getBoundingClientRect()
+    const cx = clientX !== undefined ? clientX - rect.left : rect.width / 2
+    const cy = clientY !== undefined ? clientY - rect.top : rect.height / 2
+    const ratio = nextZoom / prev.zoom
+    return {
+      zoom: nextZoom,
+      x: cx - (cx - prev.x) * ratio,
+      y: cy - (cy - prev.y) * ratio,
+    }
+  }
 
   const zoomAtPoint = useCallback((nextZoomRaw: number, clientX?: number, clientY?: number) => {
     const el = viewportRef.current
-    setView((prev) => {
-      const nextZoom = clampZoom(nextZoomRaw)
-      if (nextZoom === prev.zoom) return prev
-      if (!el) return { ...prev, zoom: nextZoom }
-      const rect = el.getBoundingClientRect()
-      const cx = clientX !== undefined ? clientX - rect.left : rect.width / 2
-      const cy = clientY !== undefined ? clientY - rect.top : rect.height / 2
-      const ratio = nextZoom / prev.zoom
-      return {
-        zoom: nextZoom,
-        x: cx - (cx - prev.x) * ratio,
-        y: cy - (cy - prev.y) * ratio,
-      }
-    })
+    setView((prev) => computeZoomedView(prev, el, nextZoomRaw, clientX, clientY))
   }, [])
 
   const handleFit = useCallback(() => {
@@ -243,19 +248,7 @@ export function DependencyGraph({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
       const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12
-      setView((prev) => {
-        const nextZoom = clampZoom(prev.zoom * factor)
-        if (nextZoom === prev.zoom) return prev
-        const rect = el.getBoundingClientRect()
-        const cx = e.clientX - rect.left
-        const cy = e.clientY - rect.top
-        const ratio = nextZoom / prev.zoom
-        return {
-          zoom: nextZoom,
-          x: cx - (cx - prev.x) * ratio,
-          y: cy - (cy - prev.y) * ratio,
-        }
-      })
+      setView((prev) => computeZoomedView(prev, el, prev.zoom * factor, e.clientX, e.clientY))
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)

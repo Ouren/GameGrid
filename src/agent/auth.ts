@@ -7,6 +7,7 @@
  * - Opt-in: if "Allow local agents" is off or GG_AGENT_TOKEN is unset, returns plain 404.
  * - Constant-time Bearer token check: missing or invalid token returns plain 404 (never 401).
  */
+import { isCrossOrigin } from '@/lib/requestGuard'
 import { tokensMatch } from '@/runtime/osPath'
 import { isAgentAccessEnabled } from '@/storage/agentEndpoint'
 
@@ -40,16 +41,8 @@ export function guardAgentRequest(req: Request): Response | null {
     return agentJson({ error: 'method not allowed' }, 405)
   }
 
-  const origin = req.headers.get('origin')
-  if (origin) {
-    const host = req.headers.get('host') ?? ''
-    let same = false
-    try {
-      same = new URL(origin).host === host
-    } catch {
-      same = false
-    }
-    if (!same) return agentJson({ error: 'cross-origin request refused' }, 403)
+  if (isCrossOrigin(req.headers.get('origin'), req.headers.get('host') ?? '')) {
+    return agentJson({ error: 'cross-origin request refused' }, 403)
   }
 
   if (!isAgentAccessEnabled()) return agentNotFound()

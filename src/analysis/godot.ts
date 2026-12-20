@@ -8,6 +8,7 @@ import { extractGodotMaterial, materialExternalTextures, type GodotMaterialData 
 import { parseGodotText, type GodotDoc, type GodotExtResource, type GodotMapString, type GodotNode } from '@/engine/godot/parse'
 import { extractGodotScene2d, extractGodotTileSet } from '@/engine/godot/scene2d'
 import { extractGodotEnvironment, extractGodotPrimitiveMesh, extractGodotScene3d } from '@/engine/godot/scene3d'
+import { resRemainder } from '@/engine/godot/resPath'
 import { extractGodotSpriteFrames } from '@/engine/godot/spriteFrames'
 import { capText, LIMITS } from '@/engine/limits'
 import { isGodotUid, isMapFileRef, isResPath, literalRef, MAX_MAP_NODES, resSegments } from '@/engine/quake/funcgodot'
@@ -38,17 +39,6 @@ export async function projectDepth(access: FileAccess, file: FileDoc): Promise<n
 }
 
 /** `res://a/b.glb` -> `a/b.glb`; null when it is not res://, leaves the project, or looks encoded. */
-function resRemainder(path: string): string | null {
-  if (!path.startsWith('res://') || path.includes('%')) return null
-  const out: string[] = []
-  for (const seg of path.slice(6).split('/')) {
-    if (seg === '' || seg === '.') continue
-    if (seg === '..') {
-      if (out.pop() === undefined) return null
-    } else out.push(seg)
-  }
-  return out.length ? out.join('/') : null
-}
 
 /**
  * Bounded relative path helper for `./...` and `../...` ext_resource paths (still resolved strictly

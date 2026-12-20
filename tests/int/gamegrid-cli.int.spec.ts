@@ -5,7 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { resolveAgentEndpoint } from '@/agent/client'
 import { checkFolder } from '@/cli/checkFolder'
+import { runCli as runCliInProcess } from '@/cli/cliMain'
 import { formatJson, formatMarkdown, formatText } from '@/cli/formatters'
 
 const CLI_BUNDLE = path.resolve(process.cwd(), 'dist-cli', 'gamegrid-cli.cjs')
@@ -131,6 +133,7 @@ describe('gamegrid-cli headless checks & live commands', () => {
     // Dirty project
     writeFile(dirtyDir, 'project.godot', 'config_version=5\n')
     writeFile(dirtyDir, 'textures/nonpot.png', fakePng(600, 400))
+    writeFile(dirtyDir, 'ui/banner.png', fakePng(300, 120))
     writeFile(dirtyDir, 'textures/oversized.png', fakePng(5000, 5000))
     writeFile(
       dirtyDir,
@@ -194,11 +197,13 @@ describe('gamegrid-cli headless checks & live commands', () => {
   it('flags non-PoT, oversized texture, missing Godot ref, duplicate/orphan Unity meta, and skips code/ignored dirs', async () => {
     const report = await checkFolder(dirtyDir, { failOn: 'error' })
     const codes = new Set(report.findings.map((f) => f.code))
-    expect(codes.has('texture-non-pot')).toBe(true)
+    expect(codes.has('npot-texture')).toBe(true)
     expect(codes.has('budget-texture-dimensions')).toBe(true)
     expect(codes.has('missing-godot-ref')).toBe(true)
     expect(codes.has('duplicate-unity-guid')).toBe(true)
     expect(codes.has('orphan-unity-meta')).toBe(true)
+    // UI-path textures are downgraded to info by evaluateTextureHygiene and must not emit CLI warnings.
+    expect(report.findings.some((f) => f.relPath === 'ui/banner.png' && f.code === 'npot-texture')).toBe(false)
     expect(report.codeFilesSkipped).toBe(1)
     expect(report.findings.some((f) => f.relPath.includes('node_modules') || f.relPath.includes('.godot'))).toBe(false)
     expect(report.failed).toBe(true)
@@ -266,5 +271,30 @@ describe('gamegrid-cli headless checks & live commands', () => {
     const nonLoopback = await runCliAsync(['status', '--url', 'http://example.com:4321', '--token', liveToken])
     expect(nonLoopback.status).toBe(2)
     expect(nonLoopback.stderr).toContain('loopback')
+
+    // Shared loopback seam rejects non-http protocols (e.g. https:// or file://) for both CLI and MCP.
+    expect(() => resolveAgentEndpoint({ url: 'https://127.0.0.1:4321', token: liveToken })).toThrow(/http:/i)
+    expect(() => resolveAgentEndpoint({ url: 'file://127.0.0.1/tmp', token: liveToken })).toThrow(/http:/i)
+    expect(() => resolveAgentEndpoint({ env: { GG_AGENT_URL: 'https://localhost:4321', GG_AGENT_TOKEN: liveToken } })).toThrow(/http:/i)
+  })
+
+  it('runs live CLI commands in-process via an in-memory AgentClient adapter', async () => {
+    const requested: string[] = []
+    let stdout = ''
+    let stderr = ''
+    const code = await runCliInProcess(['review', '--project', '7', '--format', 'json'], {
+      client: {
+        async getJson(pathAndQuery) {
+          requested.push(pathAndQuery)
+          return { projectId: 7, counts: { approved: 3, pending: 2, 'needs-changes': 1 }, queue: [] }
+        },
+      },
+      stdout: (s) => { stdout += s },
+      stderr: (s) => { stderr += s },
+    })
+    expect(code).toBe(0)
+    expect(stderr).toBe('')
+    expect(requested).toEqual(['/agent/v1/review-summary?projectId=7'])
+    expect(JSON.parse(stdout)).toMatchObject({ projectId: 7, counts: { approved: 3 } })
   })
 })

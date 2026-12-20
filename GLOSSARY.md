@@ -47,3 +47,11 @@ _Avoid_: poster list, Godot poster filter
 **Review Pack**:
 A self-contained offline HTML5 screening bundle exported from a Review Queue and its matching queue-scoped feedback reply payload of review decisions, notes, and draw-over annotations.
 _Avoid_: html export, reply json
+
+**Local Agent Interface**:
+The opt-in, read-only loopback channel through which local assistants and command-line tools inspect project status, files, dependencies, readiness, and audits without accessing folder mappings, local disk paths, code contents, or tracker credentials.
+_Avoid_: agent API, MCP endpoint
+
+**Dependency Graph**:
+The multi-hop upstream impact and downstream usage map connecting indexed non-code files in a Project, highlighting missing and ambiguous references.
+_Avoid_: ref tree, link map

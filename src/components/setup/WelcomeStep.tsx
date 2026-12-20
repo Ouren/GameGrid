@@ -6,13 +6,13 @@ import { LoadDemoButton } from '@/components/app/LoadDemoButton'
 
 export function WelcomeStep({
   rerun,
-  onBeforeLoadDemo,
+  completeSetup = false,
   onDemoLoaded,
   onDemoBusyChange,
   busy = false,
 }: {
   rerun: boolean
-  onBeforeLoadDemo?: () => Promise<boolean>
+  completeSetup?: boolean
   onDemoLoaded?: () => Promise<void>
   onDemoBusyChange?: (busy: boolean) => void
   busy?: boolean
@@ -40,7 +40,7 @@ export function WelcomeStep({
           unstyled
           className="gg-wiz-btn"
           disabled={busy}
-          beforeLoad={onBeforeLoadDemo}
+          completeSetup={completeSetup}
           onLoaded={onDemoLoaded ? () => onDemoLoaded() : undefined}
           onBusyChange={onDemoBusyChange}
           testId="setup-load-demo"

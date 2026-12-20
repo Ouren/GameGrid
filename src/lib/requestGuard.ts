@@ -11,6 +11,15 @@ export function extractHostname(hostHeader: string): string {
   return hostHeader.split(':')[0].toLowerCase()
 }
 
+export function isCrossOrigin(originHeader: string | null, hostHeader: string): boolean {
+  if (!originHeader) return false
+  try {
+    return new URL(originHeader).host !== hostHeader
+  } catch {
+    return true
+  }
+}
+
 export function checkRequestGuard(
   method: string,
   pathname: string,
@@ -21,26 +30,14 @@ export function checkRequestGuard(
     return { status: 403, error: 'host not allowed' }
   }
 
-  if (originHeader && pathname.startsWith('/agent/')) {
-    let ok = false
-    try {
-      ok = new URL(originHeader).host === hostHeader
-    } catch {
-      ok = false
-    }
-    if (!ok) return { status: 403, error: 'cross-origin request refused' }
+  if (originHeader && pathname.startsWith('/agent/') && isCrossOrigin(originHeader, hostHeader)) {
+    return { status: 403, error: 'cross-origin request refused' }
   }
 
   if (!SAFE_METHODS.has(method.toUpperCase()) && pathname.startsWith('/api')) {
-    let ok = false
-    if (originHeader) {
-      try {
-        ok = new URL(originHeader).host === hostHeader
-      } catch {
-        ok = false
-      }
+    if (!originHeader || isCrossOrigin(originHeader, hostHeader)) {
+      return { status: 403, error: 'cross-origin request refused' }
     }
-    if (!ok) return { status: 403, error: 'cross-origin request refused' }
   }
 
   return null
