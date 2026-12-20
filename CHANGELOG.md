@@ -2,6 +2,14 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
+## 1.5.0 (2026-12-20)
+
+- **Read-only Agent API & stdio MCP server:** Added opt-in loopback `/agent/v1/*` endpoints behind a Settings toggle with bearer token auth, origin/method guards, OS-path/code-content stripping, and untrusted-text sanitization, plus a zero-dependency stdio MCP server (`gamegrid-mcp`) and agent skill guide (`docs/agents/SKILL.md`).
+- **Headless & live `gamegrid-cli`:** Added standalone `dist-cli/gamegrid-cli.cjs` for CI folder checks (`check` with budget evaluation, texture hygiene, missing Godot/Unity refs, filename portability, `--max-file-mb`, `--fail-on`, and text/JSON/Markdown output) plus live loopback queries (`status`, `readiness`, `audits`, `review`).
+- **Interactive visual dependency graph:** Upgraded the file dependency graph with pan/zoom viewport controls, search and status/edge-kind filtering, cycle-safe transitive upstream impact and downstream dependency highlighting, an inline node inspector with in-place re-centering and focus breadcrumbs, and a dedicated `/graph` explorer linked from `/files`.
+- **1-click built-in demo project:** Added **Load demo project** (Overview empty state, Setup Wizard, and project picker) generating a synthetic, zero-code `Starforge Arena (Demo)` Godot 4 project outside `GG_USER_DATA_DIR` with valid textures, glTF unit cube, WAV tone, materials/scenes (including an intentional missing reference), and idempotently seeded assets, versions, review queue, and tasks.
+- **macOS & Linux local self-build scripts & docs:** Added `package:installer:mac` and `package:installer:linux` targets, generalized `scripts/installer.mjs` and non-Windows self-build libvips notices in `scripts/third-party-notices.mjs`, and documented building from source in `README.md` (official GitHub Releases remain Windows-only).
+
 ## 1.4.3 (2026-12-20)
 
 - **Structured text preview & syntax settings:** Added an in-app viewer for JSON, YAML, XML, TOML, INI/CFG, CSV/TSV, Markdown, and engine config files with configurable syntax highlighting themes, font size, line numbers, and word wrap, plus an expanded safe OS Open allowlist (keeping `.xml`/`.xsd`/`.xsl`/`.xslt` preview-only and gating `.uproject`/`.uplugin`/`.godot` as script-capable).
