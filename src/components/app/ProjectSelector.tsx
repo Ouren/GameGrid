@@ -9,7 +9,7 @@ import { usePrefs } from '@/prefs/PrefsProvider'
 
 import { onProfileChange } from './profileApi'
 import { listProjects, selectProject } from './projectSelectActions'
-import { announceProjectsChange, onProjectsChange } from './projectView'
+import { announceProjectsChange, onProjectsChange, syncProjectSelection } from './projectView'
 
 /** An entity page (`/files/12`, `/versions/3/...`) belongs to one project: after a switch it would be another project's record. */
 const DETAIL_ROUTE = /^\/(files|assets|versions|tasks|milestones|review)\/\d+(?:[/?#]|$)/
@@ -34,7 +34,7 @@ export function ProjectSelector() {
   const reqRef = React.useRef(0)
   const syncProjectRef = React.useRef<(id: number) => void>(() => {})
   useEffect(() => {
-    syncProjectRef.current = (id: number) => (syncCurrentProject ? syncCurrentProject(id) : set('currentProject', id as never))
+    syncProjectRef.current = (id: number) => syncProjectSelection(id, { syncCurrentProject, set })
   }, [syncCurrentProject, set])
 
   useEffect(() => {

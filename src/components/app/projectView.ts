@@ -106,6 +106,15 @@ export function onProjectsChange(handler: (source?: ProjectsChangeSource) => voi
   return () => window.removeEventListener(PROJECTS_CHANGED, listener)
 }
 
+/** Syncs the selected project id into client preferences across sidebar, Settings, and Setup Wizard. */
+export function syncProjectSelection(
+  id: number,
+  prefs: { syncCurrentProject?: (projectId: number) => void; set: (key: 'currentProject', value: never) => void },
+): void {
+  if (prefs.syncCurrentProject) prefs.syncCurrentProject(id)
+  else prefs.set('currentProject', id as never)
+}
+
 /** The name rules shared by creating and renaming. null: the name is fine. */
 export function projectNameProblem(raw: string, others: readonly string[]): string | null {
   const n = raw.trim()

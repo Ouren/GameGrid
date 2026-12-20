@@ -6,26 +6,22 @@ import React from 'react'
 import { TrackerMark } from '@/components/app/TrackerMark'
 
 import { GithubServicePanel, type GithubSetupSummary } from './GithubServicePanel'
-import { availableServices, type SetupServiceId } from './serviceRegistry'
 
 export function ServicesStep({
-  selected,
-  onToggle,
+  githubEnabled,
+  onToggleGithub,
   projectId,
   projectName,
   onGithubSummaryChange,
   githubCommitRef,
 }: {
-  selected: readonly SetupServiceId[]
-  onToggle: (id: SetupServiceId, checked: boolean) => void
+  githubEnabled: boolean
+  onToggleGithub: (checked: boolean) => void
   projectId: number
   projectName: string
   onGithubSummaryChange: (summary: GithubSetupSummary) => void
   githubCommitRef?: React.MutableRefObject<(() => Promise<boolean>) | null>
 }) {
-  const services = availableServices()
-  const githubChecked = selected.includes('github')
-
   return (
     <div data-testid="setup-step-services" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <Text size="sm" style={{ color: 'var(--gg-wiz-ink)' }}>
@@ -34,25 +30,19 @@ export function ServicesStep({
 
       <div className="gg-wiz-sunken">
         <Stack gap="xs">
-          {services.map((svc) => {
-            const checked = selected.includes(svc.id)
-            return (
-              <Checkbox
-                key={svc.id}
-                checked={checked}
-                onChange={(e) => onToggle(svc.id, e.currentTarget.checked)}
-                data-testid={`setup-service-${svc.id}`}
-                label={
-                  <Group gap={6} wrap="nowrap">
-                    <TrackerMark tracker={svc.tracker} size={15} />
-                    <span>
-                      <strong>{svc.name}</strong> — {svc.tagline}
-                    </span>
-                  </Group>
-                }
-              />
-            )
-          })}
+          <Checkbox
+            checked={githubEnabled}
+            onChange={(e) => onToggleGithub(e.currentTarget.checked)}
+            data-testid="setup-service-github"
+            label={
+              <Group gap={6} wrap="nowrap">
+                <TrackerMark tracker="github" size={15} />
+                <span>
+                  <strong>GitHub</strong> — Sync issues, pull requests, and commits with your project.
+                </span>
+              </Group>
+            }
+          />
         </Stack>
       </div>
 
@@ -60,7 +50,7 @@ export function ServicesStep({
         Currently only GitHub is supported; additional services may be added in future versions.
       </Text>
 
-      {githubChecked ? (
+      {githubEnabled ? (
         <GithubServicePanel
           projectId={projectId}
           projectName={projectName}

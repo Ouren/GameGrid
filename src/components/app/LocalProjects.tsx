@@ -8,7 +8,7 @@ import React, { useCallback, useEffect, useRef, useState, useTransition } from '
 import { usePrefs } from '@/prefs/PrefsProvider'
 
 import { createProject, deleteProject, projectOverview, renameProject, selectProject } from './projectActions'
-import { announceProjectsChange, contentsText, deleteImpactSummary, isEmptyProject, onProjectsChange, projectNameProblem } from './projectView'
+import { announceProjectsChange, contentsText, deleteImpactSummary, isEmptyProject, onProjectsChange, projectNameProblem, syncProjectSelection } from './projectView'
 import type { ProjectCounts } from './projectView'
 
 type Overview = { projects: { id: number; name: string; counts: ProjectCounts }[]; current: number }
@@ -21,7 +21,7 @@ type Overview = { projects: { id: number; name: string; counts: ProjectCounts }[
 export function LocalProjects() {
   const router = useRouter()
   const { syncCurrentProject, set } = usePrefs()
-  const syncProject = (id: number) => (syncCurrentProject ? syncCurrentProject(id) : set('currentProject', id as never))
+  const syncProject = (id: number) => syncProjectSelection(id, { syncCurrentProject, set })
   const [data, setData] = useState<Overview | null | 'failed'>(null)
   const [renaming, setRenaming] = useState<number | null>(null)
   const [draft, setDraft] = useState('')

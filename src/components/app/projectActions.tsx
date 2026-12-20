@@ -9,13 +9,18 @@ import { revalidatePath } from 'next/cache'
 
 import { getAppPayload } from '@/lib/getAppPayload'
 import { projectOverviewData, reallyDeleteProject, type ReallyDeleteProjectResult } from '@/model/entityLifecycle'
+import {
+  onboardProjectModel,
+  type OnboardProjectInput,
+  type OnboardProjectResult,
+} from '@/model/projectOnboarding'
 
 import { listProjects as selectListProjects, selectProject as selectSelectProject, type ProjectResult } from './projectSelectActions'
 import type { ProjectCounts } from './projectView'
 import { currentProjectId } from './serverHelpers'
 import { rememberProject } from './workspaceContext'
 
-export type { ProjectResult }
+export type { OnboardProjectInput, OnboardProjectResult, ProjectResult }
 export type DeleteProjectResult = ReallyDeleteProjectResult
 
 export async function listProjects(): Promise<{ projects: { id: number; name: string }[]; current: number }> {
@@ -26,21 +31,39 @@ export async function selectProject(id: number): Promise<ProjectResult> {
   return selectSelectProject(id)
 }
 
-export async function createProject(name: string): Promise<ProjectResult> {
+export async function createProject(name: string, description?: string): Promise<ProjectResult> {
   const n = String(name ?? '').trim()
+  const d = description !== undefined ? String(description).trim() : ''
   if (!n) return { ok: false, error: 'Give the project a name.' }
   if (n.length > 100) return { ok: false, error: 'Use at most 100 characters for the name.' }
+  if (d.length > 500) return { ok: false, error: 'Use at most 500 characters for the description.' }
   try {
     const payload = await getAppPayload()
     const dup = await payload.count({ collection: 'projects', where: { name: { equals: n } } })
     if (dup.totalDocs > 0) return { ok: false, error: 'A project with that name already exists.' }
-    const created = await payload.create({ collection: 'projects', data: { name: n }, depth: 0 })
+    const created = await payload.create({
+      collection: 'projects',
+      data: { name: n, ...(d ? { description: d } : {}) },
+      depth: 0,
+    })
     await rememberProject(payload, Number(created.id))
     revalidatePath('/', 'layout')
     return { ok: true, id: Number(created.id) }
   } catch {
     return { ok: false, error: 'Could not create the project.' }
   }
+}
+
+/** Single-write create/update for the Setup Wizard, optionally attaching staged folder sources. */
+export async function onboardProject(input: OnboardProjectInput): Promise<OnboardProjectResult> {
+  const payload = await getAppPayload()
+  const res = await onboardProjectModel(payload, input)
+  if (!res.ok) return res
+  if (input.mode === 'create') {
+    await rememberProject(payload, res.id)
+  }
+  revalidatePath('/', 'layout')
+  return res
 }
 
 /** Every project with what belongs to it, for Settings > Local projects. */

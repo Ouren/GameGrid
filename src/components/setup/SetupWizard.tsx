@@ -5,8 +5,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 import { connectState } from '@/components/app/githubView'
 import { createProfile, flushPendingPrefs, markPicked, renameProfile, switchProfile, announceProfileChange } from '@/components/app/profileApi'
-import { createProject, updateProjectDetails } from '@/components/app/projectActions'
-import { announceProjectsChange, projectNameProblem } from '@/components/app/projectView'
+import { deleteProject, onboardProject, selectProject } from '@/components/app/projectActions'
+import { announceProjectsChange, projectNameProblem, syncProjectSelection } from '@/components/app/projectView'
 import { useGithubStatus } from '@/components/app/useGithubStatus'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import type { Prefs } from '@/prefs/schema'
@@ -18,7 +18,6 @@ import { ProfileStep } from './ProfileStep'
 import { ProjectStep, type WizardFolderRow } from './ProjectStep'
 import { ServicesStep } from './ServicesStep'
 import { SetupWizardShell, type WizardStepIndex } from './SetupWizardShell'
-import { defaultSelectedServices, type SetupServiceId } from './serviceRegistry'
 import { welcomeMeta } from './wizardCopy'
 import { WelcomeStep } from './WelcomeStep'
 
@@ -59,11 +58,13 @@ export function SetupWizard(props: SetupWizardProps) {
   const [projectDraft, setProjectDraft] = useState(isNewProject || freshDefaultProject ? '' : props.initialProject.name)
   const [projectDesc, setProjectDesc] = useState(isNewProject ? '' : props.initialProject.description)
   const [folders, setFolders] = useState<WizardFolderRow[]>(isNewProject ? [] : props.initialFolders)
+  const [stagedFolders, setStagedFolders] = useState<{ id: string; name: string; path: string }[]>([])
+  const createdInFlowRef = useRef<{ id: number; name: string } | null>(null)
   const [projectError, setProjectError] = useState<string | null>(null)
   const [projectActionableRerun, setProjectActionableRerun] = useState(isNewProject ? false : !freshDefaultProject)
 
   // Step 4 — Services state
-  const [selectedServices, setSelectedServices] = useState<SetupServiceId[]>(() => defaultSelectedServices([]))
+  const [githubEnabled, setGithubEnabled] = useState(false)
   const [githubTouched, setGithubTouched] = useState(false)
   const [githubSummary, setGithubSummary] = useState<GithubSetupSummary>({ signedIn: false, repos: [] })
   const githubCommitRef = useRef<(() => Promise<boolean>) | null>(null)
@@ -71,7 +72,7 @@ export function SetupWizard(props: SetupWizardProps) {
   useEffect(() => {
     if (step !== 3 || githubTouched || !githubSignedInNow) return
     const t = setTimeout(() => {
-      setSelectedServices((prev) => (prev.includes('github') ? prev : [...prev, 'github']))
+      setGithubEnabled(true)
     }, 0)
     return () => clearTimeout(t)
   }, [step, githubTouched, githubSignedInNow])
@@ -100,6 +101,7 @@ export function SetupWizard(props: SetupWizardProps) {
       setProjectDraft('')
       setProjectDesc('')
       setFolders([])
+      setStagedFolders([])
     } else if (!projectDraft.trim()) {
       setProjectDraft(activeProject.name)
     }
@@ -168,26 +170,34 @@ export function SetupWizard(props: SetupWizardProps) {
         setProjectError(problem)
         return { ok: false }
       }
-      const created = await createProject(trimmedName)
-      if (!created.ok) {
-        setProjectError(created.error)
+      const res = await onboardProject({
+        mode: 'create',
+        name: trimmedName,
+        description: trimmedDesc,
+        os: props.os,
+        folders: stagedFolders.map((f) => ({ name: f.name, path: f.path })),
+      })
+      if (!res.ok) {
+        setProjectError(res.error)
         return { ok: false }
       }
-      if (trimmedDesc) {
-        const descRes = await updateProjectDetails(created.id, { description: trimmedDesc })
-        if (!descRes.ok) {
-          setProjectError(descRes.error)
-          return { ok: false }
-        }
-      }
-      syncCurrentProject(created.id)
-      setActiveProject({ id: created.id, name: trimmedName })
-      setProjectNames((prev) => [...prev, trimmedName])
+      if (isNewProject) createdInFlowRef.current = { id: res.id, name: res.name }
+      syncProjectSelection(res.id, { syncCurrentProject, set })
+      setActiveProject({ id: res.id, name: res.name })
+      setProjectNames((prev) => [...prev, res.name])
       setProjectMode('update')
-      setProjectDraft(trimmedName)
+      setProjectDraft(res.name)
+      setStagedFolders([])
+      if (res.folders.length > 0) {
+        setFolders((prev) => [...prev, ...res.folders])
+      }
       setProjectActionableRerun(true)
       announceProjectsChange('settings')
-      return { ok: true, projectId: created.id }
+      if (res.folderErrors.length > 0) {
+        setProjectError(res.folderErrors[0]!)
+        return { ok: false }
+      }
+      return { ok: true, projectId: res.id }
     }
 
     const effectiveName = trimmedName || activeProject.name
@@ -199,24 +209,45 @@ export function SetupWizard(props: SetupWizardProps) {
         return { ok: false }
       }
     }
-    if (effectiveName !== activeProject.name || trimmedDesc !== props.initialProject.description) {
-      const updated = await updateProjectDetails(activeProject.id, {
-        ...(effectiveName !== activeProject.name ? { name: effectiveName } : {}),
+    const needsUpdate = effectiveName !== activeProject.name || trimmedDesc !== props.initialProject.description
+    if (needsUpdate || stagedFolders.length > 0) {
+      const res = await onboardProject({
+        mode: 'update',
+        projectId: activeProject.id,
+        name: effectiveName,
         description: trimmedDesc,
+        os: props.os,
+        folders: stagedFolders.map((f) => ({ name: f.name, path: f.path })),
       })
-      if (!updated.ok) {
-        setProjectError(updated.error)
+      if (!res.ok) {
+        setProjectError(res.error)
         return { ok: false }
       }
-      setProjectNames((prev) => [...prev.filter((n) => n !== activeProject.name), effectiveName])
-      setActiveProject({ id: activeProject.id, name: effectiveName })
+      if (createdInFlowRef.current && createdInFlowRef.current.id === res.id) {
+        createdInFlowRef.current = { id: res.id, name: res.name }
+      }
+      setProjectNames((prev) => [...prev.filter((n) => n !== activeProject.name), res.name])
+      setActiveProject({ id: res.id, name: res.name })
+      setStagedFolders([])
+      if (res.folders.length > 0) {
+        setFolders((prev) => [...prev, ...res.folders])
+      }
       setProjectActionableRerun(true)
       announceProjectsChange('settings')
+      if (res.folderErrors.length > 0) {
+        setProjectError(res.folderErrors[0]!)
+        return { ok: false }
+      }
     }
     return { ok: true, projectId: activeProject.id }
   }
 
   const handleAddFolder = async (folderName: string, folderPath: string): Promise<string | null> => {
+    if (projectMode === 'create') {
+      const stagedId = `staged-${Date.now()}-${stagedFolders.length}`
+      setStagedFolders((prev) => [...prev, { id: stagedId, name: folderName, path: folderPath }])
+      return null
+    }
     const ensured = await commitProjectStep()
     if (!ensured.ok) {
       return 'Fix the project details above before adding a folder.'
@@ -240,8 +271,15 @@ export function SetupWizard(props: SetupWizardProps) {
 
   const cancelProjectFlow = async () => {
     setBusy(true)
-    if (selectedServices.includes('github') && !githubSummary.signedIn) {
+    if (githubEnabled && !githubSummary.signedIn) {
       await fetch('/git/github/sign-in-cancel', { method: 'POST', cache: 'no-store' }).catch(() => undefined)
+    }
+    const created = createdInFlowRef.current
+    if (created) {
+      createdInFlowRef.current = null
+      await deleteProject(created.id, created.name).catch(() => undefined)
+      await selectProject(props.initialProject.id).catch(() => undefined)
+      syncProjectSelection(props.initialProject.id, { syncCurrentProject, set })
     }
     await flushPendingPrefs()
     announceProjectsChange('settings')
@@ -256,7 +294,7 @@ export function SetupWizard(props: SetupWizardProps) {
     }
     setBusy(true)
     setFinishError(null)
-    if (skipped && selectedServices.includes('github') && !githubSummary.signedIn) {
+    if (skipped && githubEnabled && !githubSummary.signedIn) {
       await fetch('/git/github/sign-in-cancel', { method: 'POST', cache: 'no-store' }).catch(() => undefined)
     }
     if (!isProjectFlow) {
@@ -305,7 +343,7 @@ export function SetupWizard(props: SetupWizardProps) {
       return
     }
     if (step === 3) {
-      if (selectedServices.includes('github')) {
+      if (githubEnabled) {
         if (githubCommitRef.current) {
           setBusy(true)
           const saved = await githubCommitRef.current()
@@ -337,8 +375,8 @@ export function SetupWizard(props: SetupWizardProps) {
     density: prefs.density,
     projectName: projectDraft.trim() || activeProject.name,
     projectDescription: projectDesc.trim(),
-    folders,
-    githubEnabled: selectedServices.includes('github'),
+    folders: [...folders, ...stagedFolders.map((f) => ({ id: f.id, name: f.name }))],
+    githubEnabled,
     githubSignedIn: githubSummary.signedIn,
     githubLogin: githubSummary.login,
     githubRepos: githubSummary.repos,
@@ -396,17 +434,17 @@ export function SetupWizard(props: SetupWizardProps) {
           onProjectNameChange={setProjectDraft}
           projectDescription={projectDesc}
           onProjectDescriptionChange={setProjectDesc}
-          folders={folders}
+          folders={[...folders, ...stagedFolders.map((f) => ({ id: f.id, name: f.name }))]}
           onAddFolder={handleAddFolder}
           error={projectError}
         />
       ) : null}
       {step === 3 ? (
         <ServicesStep
-          selected={selectedServices}
-          onToggle={(id, checked) => {
-            if (id === 'github') setGithubTouched(true)
-            setSelectedServices((prev) => (checked ? [...new Set([...prev, id])] : prev.filter((x) => x !== id)))
+          githubEnabled={githubEnabled}
+          onToggleGithub={(checked) => {
+            setGithubTouched(true)
+            setGithubEnabled(checked)
           }}
           projectId={activeProject.id}
           projectName={activeProject.name}

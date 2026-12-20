@@ -3,9 +3,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import type { Payload } from 'payload'
+
 import { resolveInitialRoute } from '../../electron/setupTrigger'
 import { toBmp24 } from '../../scripts/build-installer-art.mjs'
-import { availableServices, defaultSelectedServices } from '../../src/components/setup/serviceRegistry'
+import { onboardProjectModel } from '../../src/model/projectOnboarding'
 import { welcomeMeta } from '../../src/components/setup/wizardCopy'
 import { GET as setupGet, POST as setupPost } from '../../src/app/(frontend)/runtime/setup/route'
 import {
@@ -155,10 +157,55 @@ describe('/runtime/setup route handler', () => {
   })
 })
 
-describe('setup service registry, copy, and BMP encoder', () => {
-  it('exposes GitHub service and filters unknown ids', () => {
-    expect(availableServices().map((s) => s.id)).toEqual(['github'])
-    expect(defaultSelectedServices(['github', 'unknown' as never, 'github'])).toEqual(['github'])
+describe('consolidated project onboarding, copy, and BMP encoder', () => {
+  it('creates projects with description and folders in a single project write, rejects duplicates, and updates cleanly', async () => {
+    const calls: Array<{ op: string; collection: string; data?: Record<string, unknown> }> = []
+    let existing = 0
+    const mockPayload = {
+      count: async () => ({ totalDocs: existing }),
+      create: async (args: { collection: string; data: Record<string, unknown> }) => {
+        calls.push({ op: 'create', collection: args.collection, data: args.data })
+        return args.collection === 'projects' ? { id: 42, ...args.data } : { id: 99, ...args.data }
+      },
+      update: async (args: { collection: string; data: Record<string, unknown> }) => {
+        calls.push({ op: 'update', collection: args.collection, data: args.data })
+        return { id: 42, ...args.data }
+      },
+    } as unknown as Payload
+
+    const created = await onboardProjectModel(mockPayload, {
+      mode: 'create',
+      name: 'Starforge',
+      description: 'Co-op sci-fi prototype',
+      os: 'win32',
+      folders: [{ name: 'Assets', path: 'C:\\Games\\Starforge\\Assets' }],
+    })
+    expect(created).toEqual({
+      ok: true,
+      id: 42,
+      name: 'Starforge',
+      description: 'Co-op sci-fi prototype',
+      folders: [{ id: 99, name: 'Assets' }],
+      folderErrors: [],
+    })
+    expect(calls.filter((c) => c.collection === 'projects')).toHaveLength(1)
+    expect(calls[0]!.data).toEqual({ name: 'Starforge', description: 'Co-op sci-fi prototype' })
+    expect(calls[1]!).toMatchObject({ op: 'create', collection: 'folder-sources' })
+
+    existing = 1
+    const dup = await onboardProjectModel(mockPayload, { mode: 'create', name: 'Starforge' })
+    expect(dup).toEqual({ ok: false, error: 'A project with that name already exists.' })
+
+    existing = 0
+    const updated = await onboardProjectModel(mockPayload, {
+      mode: 'update',
+      projectId: 42,
+      name: 'Starforge 2',
+      description: 'Updated',
+    })
+    expect(updated).toMatchObject({ ok: true, id: 42, name: 'Starforge 2', description: 'Updated' })
+    expect(calls[calls.length - 1]).toMatchObject({ op: 'update', collection: 'projects' })
+
     expect(welcomeMeta(0, false).title).toBe('Welcome to the GameGrid Setup Wizard')
     expect(welcomeMeta(2, true).title).toBe('Manage your project')
     expect(welcomeMeta(4, false).title).toBe('Completing the GameGrid Setup Wizard')
