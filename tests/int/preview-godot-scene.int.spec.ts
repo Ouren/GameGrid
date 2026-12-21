@@ -979,5 +979,121 @@ shader_parameter/intensity = 2.0
         vi.restoreAllMocks()
       }
     })
+
+    it('wires transmission, sheen, anisotropy, and detail maps (with secondary UV tiling) in buildPbrMaterial and buildMaterialScene', async () => {
+      const closeSpy = vi.fn()
+      vi.stubGlobal(
+        'createImageBitmap',
+        vi.fn(async () => ({ width: 4, height: 4, close: closeSpy })),
+      )
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 })),
+      )
+
+      const pbr = {
+        materialType: 'StandardMaterial3D' as const,
+        previewSupport: 'full' as const,
+        albedoColor: [0.8, 0.8, 0.9, 1] as [number, number, number, number],
+        metallic: 0.2,
+        metallicSpecular: 0.5,
+        metallicTextureChannel: 2,
+        roughness: 0.3,
+        roughnessTextureChannel: 1,
+        normalEnabled: false,
+        normalScale: 1,
+        emissionEnabled: false,
+        emissionColor: [0, 0, 0] as [number, number, number],
+        emissionEnergy: 1,
+        emissionOperator: 'add' as const,
+        aoEnabled: false,
+        aoTextureChannel: 0,
+        aoLightAffect: 0,
+        clearcoatEnabled: false,
+        clearcoat: 0,
+        clearcoatRoughness: 0.5,
+        rimEnabled: true,
+        rim: 0.9,
+        rimTint: 0.5,
+        transmissionEnabled: true,
+        transmission: 0.9,
+        ior: 1.52,
+        thickness: 0.8,
+        sheenEnabled: true,
+        sheen: 0.75,
+        sheenRoughness: 0.6,
+        sheenColor: [0.9, 0.5, 0.4] as [number, number, number],
+        anisotropyEnabled: true,
+        anisotropy: -0.65,
+        anisotropyRotation: 0.5,
+        detailEnabled: true,
+        detailBlendMode: 'mul' as const,
+        detailUvScale: [3, 5] as [number, number],
+        detailUvOffset: [0.1, 0.2] as [number, number],
+        detailNormalScale: 0.8,
+        transparency: 'disabled' as const,
+        alphaScissorThreshold: 0.5,
+        cullMode: 'back' as const,
+        shadingMode: 'per-pixel' as const,
+        blendMode: 'mix' as const,
+        uv1Scale: [1, 1, 1] as [number, number, number],
+        uv1Offset: [0, 0, 0] as [number, number, number],
+        uv1Triplanar: false,
+        textureFilter: 'linear-mipmap' as const,
+        vertexColorUseAsAlbedo: false,
+        unsupportedFeatures: [],
+      }
+      const textures = {
+        transmission: { url: '/files/tr/raw' },
+        sheen: { url: '/files/sh/raw' },
+        anisotropy: { url: '/files/an/raw' },
+        detailAlbedo: { url: '/files/da/raw' },
+        detailMask: { url: '/files/dm/raw' },
+        detailNormal: { url: '/files/dn/raw' },
+      }
+
+      try {
+        const built = await buildMaterialScene(
+          { kind: 'material', engine: 'godot', fileRecordId: 2, material: pbr, textures, missingSlots: [] },
+          new AbortController().signal,
+          'sphere',
+        )
+        const mat = built.material as THREE.MeshPhysicalMaterial
+        expect(mat.transmission).toBeCloseTo(0.9)
+        expect(mat.ior).toBeCloseTo(1.52)
+        expect(mat.thickness).toBeCloseTo(0.8)
+        expect(mat.transmissionMap).toBeTruthy()
+        expect(mat.sheen).toBeCloseTo(0.75) // overrides rimEnabled fallback
+        expect(mat.sheenRoughness).toBeCloseTo(0.6)
+        expect(mat.sheenColorMap).toBeTruthy()
+        expect(mat.anisotropy).toBeCloseTo(0.65)
+        expect(mat.anisotropyRotation).toBeCloseTo(0.5)
+        expect(mat.anisotropyMap).toBeTruthy()
+        const du = mat.userData.detailUniforms as {
+          uHasDetailAlbedo: { value: number }
+          uHasDetailMask: { value: number }
+          uHasDetailNormal: { value: number }
+          uDetailBlendMode: { value: number }
+          uDetailUvScale: { value: THREE.Vector2 }
+          uDetailUvOffset: { value: THREE.Vector2 }
+          uDetailNormalScale: { value: number }
+        }
+        expect(du).toBeDefined()
+        expect(du.uHasDetailAlbedo.value).toBe(1)
+        expect(du.uHasDetailMask.value).toBe(1)
+        expect(du.uHasDetailNormal.value).toBe(1)
+        expect(du.uDetailBlendMode.value).toBe(3)
+        expect(du.uDetailUvScale.value.toArray()).toEqual([3, 5])
+        expect(du.uDetailUvOffset.value.toArray()).toEqual([0.1, 0.2])
+        expect(du.uDetailNormalScale.value).toBeCloseTo(0.8)
+
+        built.setTiling(2)
+        expect(du.uDetailUvScale.value.toArray()).toEqual([6, 10])
+        built.dispose()
+      } finally {
+        vi.unstubAllGlobals()
+        vi.restoreAllMocks()
+      }
+    })
   })
 })

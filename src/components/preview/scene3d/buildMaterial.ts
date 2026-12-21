@@ -243,6 +243,119 @@ function disposeTexture(t: THREE.Texture): void {
   t.dispose()
 }
 
+const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, Number.isFinite(n) ? n : min))
+
+export interface DetailUniforms {
+  [uniform: string]: THREE.IUniform
+  uDetailAlbedo: { value: THREE.Texture }
+  uDetailMask: { value: THREE.Texture }
+  uDetailNormal: { value: THREE.Texture }
+  uHasDetailAlbedo: { value: number }
+  uHasDetailMask: { value: number }
+  uHasDetailNormal: { value: number }
+  uDetailUvScale: { value: THREE.Vector2 }
+  uDetailUvOffset: { value: THREE.Vector2 }
+  uDetailBlendMode: { value: number }
+  uDetailNormalScale: { value: number }
+}
+
+const DETAIL_BLEND_INDEX: Readonly<Record<'mix' | 'add' | 'sub' | 'mul', number>> = {
+  mix: 0,
+  add: 1,
+  sub: 2,
+  mul: 3,
+}
+
+function makeWhiteFallbackTexture(): THREE.DataTexture {
+  const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat)
+  tex.colorSpace = THREE.NoColorSpace
+  tex.needsUpdate = true
+  return tex
+}
+
+function attachDetailMapShader(mat: THREE.MeshPhysicalMaterial, uniforms: DetailUniforms): void {
+  mat.userData.detailUniforms = uniforms
+  mat.customProgramCacheKey = () => 'gg-pbr-detail-v1'
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms)
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform vec2 uDetailUvScale;
+uniform vec2 uDetailUvOffset;
+varying vec2 vDetailUv;
+varying vec2 vDetailBaseUv;`,
+      )
+      .replace(
+        '#include <uv_vertex>',
+        `#include <uv_vertex>
+#ifdef USE_UV
+  vDetailBaseUv = uv;
+  vDetailUv = uv * uDetailUvScale + uDetailUvOffset;
+#else
+  vDetailBaseUv = vec2(0.0);
+  vDetailUv = vec2(0.0);
+#endif`,
+      )
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform sampler2D uDetailAlbedo;
+uniform sampler2D uDetailMask;
+uniform sampler2D uDetailNormal;
+uniform int uHasDetailAlbedo;
+uniform int uHasDetailMask;
+uniform int uHasDetailNormal;
+uniform int uDetailBlendMode;
+uniform float uDetailNormalScale;
+varying vec2 vDetailUv;
+varying vec2 vDetailBaseUv;`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+if (uHasDetailAlbedo == 1) {
+  float ggMask = uHasDetailMask == 1 ? texture2D(uDetailMask, vDetailBaseUv).r : 1.0;
+  vec3 ggDet = texture2D(uDetailAlbedo, vDetailUv).rgb;
+  if (uDetailBlendMode == 1) {
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb + ggDet, ggMask);
+  } else if (uDetailBlendMode == 2) {
+    diffuseColor.rgb = mix(diffuseColor.rgb, max(diffuseColor.rgb - ggDet, vec3(0.0)), ggMask);
+  } else if (uDetailBlendMode == 3) {
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * ggDet, ggMask);
+  } else {
+    diffuseColor.rgb = mix(diffuseColor.rgb, ggDet, ggMask);
+  }
+}`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+if (uHasDetailNormal == 1) {
+  float ggNMask = uHasDetailMask == 1 ? texture2D(uDetailMask, vDetailBaseUv).r : 1.0;
+  vec3 ggDN = texture2D(uDetailNormal, vDetailUv).xyz * 2.0 - 1.0;
+  ggDN.xy *= uDetailNormalScale * ggNMask;
+  vec3 ggPosDx = dFdx(vViewPosition);
+  vec3 ggPosDy = dFdy(vViewPosition);
+  vec2 ggUvDx = dFdx(vDetailUv);
+  vec2 ggUvDy = dFdy(vDetailUv);
+  vec3 ggT = ggUvDy.y * ggPosDx - ggUvDx.y * ggPosDy;
+  vec3 ggB = -ggUvDy.x * ggPosDx + ggUvDx.x * ggPosDy;
+  float ggDetInv = dot(ggT, ggT);
+  if (ggDetInv > 1e-10) {
+    vec3 ggN = normalize(normal);
+    ggT = normalize(ggT - ggN * dot(ggN, ggT));
+    ggB = normalize(cross(ggN, ggT));
+    normal = normalize(mat3(ggT, ggB, ggN) * normalize(vec3(ggDN.xy, max(ggDN.z, 0.001))));
+  }
+}`,
+      )
+  }
+}
+
 /** Builds a Three.js PBR material (StandardMaterial3D / ORMMaterial3D) from resolved textures. */
 export async function buildPbrMaterial(
   pbr: PbrMaterialData,
@@ -255,6 +368,7 @@ export async function buildPbrMaterial(
   uvScaledTextures: THREE.Texture[]
   hasNormalMap: boolean
   hasHeightMap: boolean
+  detailUniforms?: DetailUniforms
 }> {
   const flipY = options?.flipY ?? true
   const ownedTextures: THREE.Texture[] = []
@@ -276,6 +390,7 @@ export async function buildPbrMaterial(
     filter?: TextureFilter,
     uvScale?: [number, number, number],
     uvOffset?: [number, number, number],
+    scaleUv = true,
   ): Promise<THREE.Texture | null> => {
     const entry = textures[slot]
     if (!entry) return null
@@ -291,7 +406,7 @@ export async function buildPbrMaterial(
       if (filter) applyFilter(tex, filter)
       if (uvScale) tex.repeat.set(uvScale[0], uvScale[1])
       if (uvOffset) tex.offset.set(uvOffset[0], uvOffset[1])
-      return track(tex)
+      return track(tex, scaleUv)
     } catch (err) {
       ac.abort()
       throw err
@@ -310,15 +425,36 @@ export async function buildPbrMaterial(
       pbr.clearcoatEnabled ? loadSlot('clearcoat', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
       pbr.heightEnabled ? loadSlot('height', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
       pbr.opacityMapEnabled ? loadSlot('opacity', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+      pbr.transmissionEnabled ? loadSlot('transmission', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+      pbr.sheenEnabled ? loadSlot('sheen', true, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+      pbr.anisotropyEnabled ? loadSlot('anisotropy', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+      pbr.detailEnabled ? loadSlot('detailAlbedo', true, pbr.textureFilter, undefined, undefined, false) : Promise.resolve(null),
+      pbr.detailEnabled ? loadSlot('detailMask', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+      pbr.detailEnabled ? loadSlot('detailNormal', false, pbr.textureFilter, undefined, undefined, false) : Promise.resolve(null),
     ])
 
     const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
     if (rejected) throw rejected.reason
     if (ac.signal.aborted) throw new DOMException('Aborted', 'AbortError')
 
-    const [albedoTex, ormTex, metalRaw, roughRaw, normalTex, emissionTex, aoRaw, clearcoatTex, heightTex, opacityTex] = settled.map(
-      (r) => (r as PromiseFulfilledResult<THREE.Texture | null>).value,
-    )
+    const [
+      albedoTex,
+      ormTex,
+      metalRaw,
+      roughRaw,
+      normalTex,
+      emissionTex,
+      aoRaw,
+      clearcoatTex,
+      heightTex,
+      opacityTex,
+      transmissionTex,
+      sheenTex,
+      anisotropyTex,
+      detailAlbedoTex,
+      detailMaskTex,
+      detailNormalTex,
+    ] = settled.map((r) => (r as PromiseFulfilledResult<THREE.Texture | null>).value)
 
     const missingAlbedo = !albedoTex && Boolean(pbr.hasAlbedoTexture)
     const mapTex = albedoTex ?? (missingAlbedo ? track(makeMissingTexture()) : null)
@@ -332,6 +468,7 @@ export async function buildPbrMaterial(
     const alphaHash = pbr.transparency === 'alpha-hash'
 
     let material: THREE.Material
+    let detailUniforms: DetailUniforms | undefined
     if (pbr.shadingMode === 'unshaded') {
       material = new THREE.MeshBasicMaterial({
         color,
@@ -362,7 +499,7 @@ export async function buildPbrMaterial(
 
       const normalY = pbr.normalFormat === 'dx' ? -pbr.normalScale : pbr.normalScale
       const dispScale = pbr.heightScale ?? 0.08
-      material = new THREE.MeshPhysicalMaterial({
+      const physMat = new THREE.MeshPhysicalMaterial({
         color,
         opacity: aa,
         transparent,
@@ -388,8 +525,53 @@ export async function buildPbrMaterial(
               ...(clearcoatTex ? { clearcoatMap: clearcoatTex } : {}),
             }
           : {}),
-        ...(pbr.rimEnabled ? { sheen: Math.min(1, pbr.rim), sheenRoughness: 0.4, sheenColor: color.clone().lerp(new THREE.Color(1, 1, 1), 1 - pbr.rimTint) } : {}),
+        ...(pbr.transmissionEnabled
+          ? {
+              transmission: clamp(pbr.transmission ?? 0.85, 0, 1),
+              ior: clamp(pbr.ior ?? 1.5, 1, 2.333),
+              thickness: clamp(pbr.thickness ?? 0.5, 0, 5),
+              ...(transmissionTex ? { transmissionMap: transmissionTex } : {}),
+            }
+          : {}),
+        ...(pbr.sheenEnabled
+          ? {
+              sheen: clamp(pbr.sheen ?? 1, 0, 1),
+              sheenRoughness: clamp(pbr.sheenRoughness ?? 0.5, 0, 1),
+              sheenColor: pbr.sheenColor
+                ? new THREE.Color().setRGB(pbr.sheenColor[0], pbr.sheenColor[1], pbr.sheenColor[2], THREE.SRGBColorSpace)
+                : new THREE.Color(1, 1, 1),
+              ...(sheenTex ? { sheenColorMap: sheenTex } : {}),
+            }
+          : pbr.rimEnabled
+            ? { sheen: Math.min(1, pbr.rim), sheenRoughness: 0.4, sheenColor: color.clone().lerp(new THREE.Color(1, 1, 1), 1 - pbr.rimTint) }
+            : {}),
+        ...(pbr.anisotropyEnabled
+          ? {
+              anisotropy: clamp(Math.abs(pbr.anisotropy ?? 0.5), 0, 1),
+              anisotropyRotation: pbr.anisotropyRotation ?? 0,
+              ...(anisotropyTex ? { anisotropyMap: anisotropyTex } : {}),
+            }
+          : {}),
       })
+
+      if (pbr.detailEnabled && (detailAlbedoTex || detailNormalTex)) {
+        const fallbackTex = track(makeWhiteFallbackTexture(), false)
+        detailUniforms = {
+          uDetailAlbedo: { value: detailAlbedoTex ?? fallbackTex },
+          uDetailMask: { value: detailMaskTex ?? fallbackTex },
+          uDetailNormal: { value: detailNormalTex ?? fallbackTex },
+          uHasDetailAlbedo: { value: detailAlbedoTex ? 1 : 0 },
+          uHasDetailMask: { value: detailMaskTex ? 1 : 0 },
+          uHasDetailNormal: { value: detailNormalTex ? 1 : 0 },
+          uDetailUvScale: { value: new THREE.Vector2(pbr.detailUvScale?.[0] ?? 4, pbr.detailUvScale?.[1] ?? 4) },
+          uDetailUvOffset: { value: new THREE.Vector2(pbr.detailUvOffset?.[0] ?? 0, pbr.detailUvOffset?.[1] ?? 0) },
+          uDetailBlendMode: { value: DETAIL_BLEND_INDEX[pbr.detailBlendMode ?? 'mix'] },
+          uDetailNormalScale: { value: pbr.detailNormalScale ?? 1 },
+        }
+        attachDetailMapShader(physMat, detailUniforms)
+      }
+
+      material = physMat
     }
 
     return {
@@ -398,6 +580,7 @@ export async function buildPbrMaterial(
       uvScaledTextures,
       hasNormalMap: Boolean(normalTex),
       hasHeightMap: Boolean(heightTex),
+      ...(detailUniforms ? { detailUniforms } : {}),
     }
   } catch (err) {
     ac.abort()
@@ -519,6 +702,11 @@ export async function buildMaterialScene(
   threeMat = builtPbr.material
   ownedTextures.push(...builtPbr.ownedTextures)
   uvScaledTextures.push(...builtPbr.uvScaledTextures)
+  const detailUniforms = builtPbr.detailUniforms
+  const baseDetailScale: [number, number] = [
+    pbr.detailUvScale?.[0] ?? 4,
+    pbr.detailUvScale?.[1] ?? 4,
+  ]
 
   let currentGeo = makeGeometry(initialShape, builtPbr.hasHeightMap)
   const mesh = new THREE.Mesh(currentGeo, threeMat)
@@ -545,6 +733,9 @@ export async function buildMaterialScene(
       for (const t of uvScaledTextures) {
         t.repeat.set(baseUvScale[0] * mult, baseUvScale[1] * mult)
         t.needsUpdate = true
+      }
+      if (detailUniforms) {
+        detailUniforms.uDetailUvScale.value.set(baseDetailScale[0] * mult, baseDetailScale[1] * mult)
       }
     },
     setNormalFormat: (format: 'gl' | 'dx') => {

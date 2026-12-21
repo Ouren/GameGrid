@@ -204,4 +204,56 @@ describe('godotAnalyzer material integration & facts card', () => {
     expect(facts?.subList?.heading).toBe('Texture slots')
     expect(facts?.subList?.items.map((i) => i.label)).toEqual(['Albedo', 'Roughness', 'Normal'])
   })
+
+  it('extracts refraction, anisotropy, heightmap, and detail map lobes without flagging them unsupported', () => {
+    const ADV_MAT = `[gd_resource type="StandardMaterial3D" load_steps=6 format=3]
+
+[ext_resource type="Texture2D" path="res://tex/height.png" id="1_h"]
+[ext_resource type="Texture2D" path="res://tex/refract.png" id="2_r"]
+[ext_resource type="Texture2D" path="res://tex/aniso.png" id="3_a"]
+[ext_resource type="Texture2D" path="res://tex/detail_albedo.png" id="4_da"]
+[ext_resource type="Texture2D" path="res://tex/detail_normal.png" id="5_dn"]
+
+[resource]
+albedo_color = Color(1, 1, 1, 0.3)
+refraction_enabled = true
+refraction_scale = 0.05
+refraction_texture = ExtResource("2_r")
+anisotropy_enabled = true
+anisotropy = -0.7
+anisotropy_flowmap = ExtResource("3_a")
+heightmap_enabled = true
+heightmap_scale = 4.0
+heightmap_texture = ExtResource("1_h")
+detail_enabled = true
+detail_blend_mode = 3
+detail_albedo = ExtResource("4_da")
+detail_normal = ExtResource("5_dn")
+uv2_scale = Vector3(6, 6, 1)
+uv2_offset = Vector3(0.2, 0.1, 0)
+`
+    const mat = extractGodotMaterial(parseGodotText(ADV_MAT))
+    expect(mat?.materialType).toBe('StandardMaterial3D')
+    if (mat?.materialType !== 'StandardMaterial3D') return
+    expect(mat.unsupportedFeatures).toEqual([])
+    expect(mat.previewSupport).toBe('full')
+    expect(mat.transmissionEnabled).toBe(true)
+    expect(mat.transmission).toBeCloseTo(0.7, 4)
+    expect(mat.ior).toBeCloseTo(1.5, 4)
+    expect(mat.anisotropyEnabled).toBe(true)
+    expect(mat.anisotropy).toBeCloseTo(0.7, 4)
+    expect(mat.heightEnabled).toBe(true)
+    expect(mat.heightScale).toBeCloseTo(0.06, 4)
+    expect(mat.detailEnabled).toBe(true)
+    expect(mat.detailBlendMode).toBe('mul')
+    expect(mat.detailUvScale).toEqual([6, 6])
+    expect(mat.detailUvOffset).toEqual([0.2, 0.1])
+    expect(materialExternalTextures(mat).map((t) => t.slot)).toEqual([
+      'height',
+      'transmission',
+      'anisotropy',
+      'detailAlbedo',
+      'detailNormal',
+    ])
+  })
 })

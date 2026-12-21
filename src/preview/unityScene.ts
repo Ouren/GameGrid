@@ -62,6 +62,36 @@ function toNeutralPbr(m: UnityPbrMaterialData): PbrMaterialData {
     rimEnabled: false,
     rim: 1,
     rimTint: 0.5,
+    ...(m.heightGuid
+      ? { heightEnabled: true, heightScale: m.heightScale ?? 0.04 }
+      : {}),
+    ...(m.transmission !== undefined && m.transmission > 0
+      ? { transmissionEnabled: true, transmission: m.transmission, ior: m.ior ?? 1.5, thickness: 0.5 }
+      : {}),
+    ...(m.sheenGuid || m.sheenColor
+      ? {
+          sheenEnabled: true,
+          sheen: 1,
+          sheenRoughness: m.sheenRoughness ?? 0.5,
+          ...(m.sheenColor ? { sheenColor: m.sheenColor } : {}),
+        }
+      : {}),
+    ...(m.anisotropyGuid || (m.anisotropy !== undefined && m.anisotropy > 0)
+      ? {
+          anisotropyEnabled: true,
+          anisotropy: m.anisotropy ?? 0.5,
+          anisotropyRotation: 0,
+        }
+      : {}),
+    ...(m.detailAlbedoGuid || m.detailNormalGuid
+      ? {
+          detailEnabled: true,
+          detailBlendMode: 'mul' as const,
+          detailUvScale: m.detailUvScale ?? [4, 4],
+          detailUvOffset: m.detailUvOffset ?? [0, 0],
+          detailNormalScale: m.detailNormalScale ?? 1,
+        }
+      : {}),
     transparency: m.transparent ? 'alpha' : m.alphaCutoff !== undefined ? 'alpha-scissor' : 'disabled',
     alphaScissorThreshold: m.alphaCutoff ?? 0.5,
     cullMode: 'back',
@@ -123,6 +153,12 @@ export async function unityMaterialSource(
   resolveTex('metallic', uMat.metallicGuid)
   resolveTex('ao', uMat.aoGuid)
   resolveTex('emission', uMat.emissionGuid)
+  resolveTex('height', uMat.heightGuid)
+  resolveTex('detailAlbedo', uMat.detailAlbedoGuid)
+  resolveTex('detailNormal', uMat.detailNormalGuid)
+  resolveTex('detailMask', uMat.detailMaskGuid)
+  resolveTex('anisotropy', uMat.anisotropyGuid)
+  resolveTex('sheen', uMat.sheenGuid)
 
   return {
     kind: 'material',

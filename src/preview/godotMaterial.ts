@@ -26,6 +26,26 @@ interface FileRow {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
+/** Returns all resolvable PBR texture slots for a Godot StandardMaterial3D / ORMMaterial3D. */
+export function godotPbrTextureSlots(pbr: GodotPbrMaterialData): { slot: string; ref: MaterialTexRef | undefined }[] {
+  return [
+    { slot: 'albedo', ref: pbr.albedoTexture },
+    { slot: 'orm', ref: pbr.ormTexture },
+    { slot: 'metallic', ref: pbr.metallicTexture },
+    { slot: 'roughness', ref: pbr.roughnessTexture },
+    { slot: 'normal', ref: pbr.normalTexture },
+    { slot: 'emission', ref: pbr.emissionTexture },
+    { slot: 'ao', ref: pbr.aoTexture },
+    { slot: 'clearcoat', ref: pbr.clearcoatTexture },
+    { slot: 'height', ref: pbr.heightTexture },
+    { slot: 'transmission', ref: pbr.refractionTexture },
+    { slot: 'anisotropy', ref: pbr.anisotropyTexture },
+    { slot: 'detailAlbedo', ref: pbr.detailAlbedoTexture },
+    { slot: 'detailMask', ref: pbr.detailMaskTexture },
+    { slot: 'detailNormal', ref: pbr.detailNormalTexture },
+  ]
+}
+
 /** Resolves Godot ext_resource texture refs to app /files/:id/raw URLs via path and uid:// references. */
 export async function resolveGodotTextureMap(
   payload: Payload,
@@ -89,16 +109,7 @@ export async function godotMaterialSource(
   if (mat.materialType === 'StandardMaterial3D' || mat.materialType === 'ORMMaterial3D') {
     const pbr = mat as GodotPbrMaterialData
     resolvedMaterial = withNeutralPbrFlags(pbr)
-    slots.push(
-      { slot: 'albedo', ref: pbr.albedoTexture },
-      { slot: 'orm', ref: pbr.ormTexture },
-      { slot: 'metallic', ref: pbr.metallicTexture },
-      { slot: 'roughness', ref: pbr.roughnessTexture },
-      { slot: 'normal', ref: pbr.normalTexture },
-      { slot: 'emission', ref: pbr.emissionTexture },
-      { slot: 'ao', ref: pbr.aoTexture },
-      { slot: 'clearcoat', ref: pbr.clearcoatTexture },
-    )
+    slots.push(...godotPbrTextureSlots(pbr))
   } else if (mat.materialType === 'PanoramaSkyMaterial') {
     slots.push({ slot: 'panorama', ref: (mat as GodotSkyMaterialData).panoramaTexture })
   }

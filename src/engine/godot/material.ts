@@ -40,6 +40,12 @@ export interface GodotPbrMaterialData extends PbrMaterialData {
   emissionTexture?: MaterialTexRef
   aoTexture?: MaterialTexRef
   clearcoatTexture?: MaterialTexRef
+  heightTexture?: MaterialTexRef
+  refractionTexture?: MaterialTexRef
+  anisotropyTexture?: MaterialTexRef
+  detailAlbedoTexture?: MaterialTexRef
+  detailMaskTexture?: MaterialTexRef
+  detailNormalTexture?: MaterialTexRef
 }
 
 export type GodotCanvasMaterialData = CanvasMaterialData
@@ -184,6 +190,7 @@ const TRANSPARENCY: Record<number, GodotTransparency> = {
 const CULL: Record<number, GodotCullMode> = { 0: 'back', 1: 'front', 2: 'disabled' }
 const SHADING: Record<number, GodotShadingMode> = { 0: 'unshaded', 1: 'per-pixel', 2: 'per-vertex' }
 const BLEND_3D: Record<number, GodotBlendMode> = { 0: 'mix', 1: 'add', 2: 'sub', 3: 'mul' }
+const DETAIL_BLEND_3D: Record<number, 'mix' | 'add' | 'sub' | 'mul'> = { 0: 'mix', 1: 'add', 2: 'sub', 3: 'mul' }
 const BLEND_2D: Record<number, GodotBlendMode> = { 0: 'mix', 1: 'add', 2: 'sub', 3: 'mul', 4: 'premult-alpha' }
 const LIGHT_2D: Record<number, 'normal' | 'unshaded' | 'light-only'> = { 0: 'normal', 1: 'unshaded', 2: 'light-only' }
 const FILTER: Record<number, GodotTextureFilter> = {
@@ -198,13 +205,11 @@ const FILTER: Record<number, GodotTextureFilter> = {
 const UNSUPPORTED_PBR_FLAGS: readonly [string, string][] = [
   ['uv1_triplanar', 'triplanar UV projection'],
   ['subsurf_scatter_enabled', 'subsurface scattering'],
-  ['refraction_enabled', 'refraction'],
-  ['heightmap_enabled', 'parallax heightmap'],
-  ['detail_enabled', 'detail texture layer'],
   ['backlight_enabled', 'backlight transmission'],
-  ['anisotropy_enabled', 'anisotropy'],
   ['grow', 'vertex grow'],
 ]
+
+const clamp01 = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, n))
 
 /** Extracts normalized PBR material data from a StandardMaterial3D or ORMMaterial3D property map. */
 export function extractGodotPbrProps(
@@ -228,11 +233,25 @@ export function extractGodotPbrProps(
   const emissionTexture = resolveTexRef(props.emission_texture, extById, subById)
   const aoTexture = resolveTexRef(props.ao_texture, extById, subById)
   const clearcoatTexture = resolveTexRef(props.clearcoat_texture, extById, subById)
+  const heightTexture = resolveTexRef(props.heightmap_texture, extById, subById)
+  const refractionTexture = resolveTexRef(props.refraction_texture, extById, subById)
+  const anisotropyTexture = resolveTexRef(props.anisotropy_flowmap, extById, subById)
+  const detailAlbedoTexture = resolveTexRef(props.detail_albedo, extById, subById)
+  const detailMaskTexture = resolveTexRef(props.detail_mask, extById, subById)
+  const detailNormalTexture = resolveTexRef(props.detail_normal, extById, subById)
+
+  const albedoColor = color4(props.albedo_color, [1, 1, 1, 1])
+  const refractionEnabled = bool(props.refraction_enabled, false)
+  const anisotropyEnabled = bool(props.anisotropy_enabled, false)
+  const heightmapEnabled = bool(props.heightmap_enabled, false)
+  const detailEnabled = bool(props.detail_enabled, false)
+  const uv2Scale = vec3(props.uv2_scale, [4, 4, 1])
+  const uv2Offset = vec3(props.uv2_offset, [0, 0, 0])
 
   return {
     materialType: rt,
     previewSupport: unsupportedFeatures.length ? 'partial' : 'full',
-    albedoColor: color4(props.albedo_color, [1, 1, 1, 1]),
+    albedoColor,
     ...(albedoTexture ? { albedoTexture } : {}),
     metallic: num(props.metallic, rt === 'ORMMaterial3D' ? 1 : 0, 0, 1),
     metallicSpecular: num(props.metallic_specular, 0.5, 0, 1),
@@ -258,6 +277,42 @@ export function extractGodotPbrProps(
     clearcoat: num(props.clearcoat, 1, 0, 1),
     clearcoatRoughness: num(props.clearcoat_roughness, 0.5, 0, 1),
     ...(clearcoatTexture ? { clearcoatTexture } : {}),
+    ...(heightTexture ? { heightTexture } : {}),
+    ...(refractionTexture ? { refractionTexture } : {}),
+    ...(anisotropyTexture ? { anisotropyTexture } : {}),
+    ...(detailAlbedoTexture ? { detailAlbedoTexture } : {}),
+    ...(detailMaskTexture ? { detailMaskTexture } : {}),
+    ...(detailNormalTexture ? { detailNormalTexture } : {}),
+    ...(heightmapEnabled
+      ? {
+          heightEnabled: true,
+          heightScale: clamp01(num(props.heightmap_scale, 5, 0, 16) * 0.015, 0, 0.25),
+        }
+      : {}),
+    ...(refractionEnabled
+      ? {
+          transmissionEnabled: true,
+          transmission: albedoColor[3] < 0.99 ? clamp01(1 - albedoColor[3], 0.2, 0.98) : 0.85,
+          ior: clamp01(1 + Math.abs(num(props.refraction_scale, 0.05, -1, 1)) * 10, 1.05, 2.333),
+          thickness: 0.5,
+        }
+      : {}),
+    ...(anisotropyEnabled
+      ? {
+          anisotropyEnabled: true,
+          anisotropy: Math.abs(num(props.anisotropy, 0, -1, 1)),
+          anisotropyRotation: 0,
+        }
+      : {}),
+    ...(detailEnabled
+      ? {
+          detailEnabled: true,
+          detailBlendMode: DETAIL_BLEND_3D[int(props.detail_blend_mode, 0, 0, 3)] ?? 'mix',
+          detailUvScale: [uv2Scale[0], uv2Scale[1]],
+          detailUvOffset: [uv2Offset[0], uv2Offset[1]],
+          detailNormalScale: 1,
+        }
+      : {}),
     rimEnabled: bool(props.rim_enabled, false),
     rim: num(props.rim, 1, 0, 1),
     rimTint: num(props.rim_tint, 0.5, 0, 1),
@@ -542,6 +597,12 @@ export function materialExternalTextures(mat: GodotMaterialData): { slot: string
     add('emission', mat.emissionTexture)
     add('ao', mat.aoTexture)
     add('clearcoat', mat.clearcoatTexture)
+    add('height', mat.heightTexture)
+    add('transmission', mat.refractionTexture)
+    add('anisotropy', mat.anisotropyTexture)
+    add('detailAlbedo', mat.detailAlbedoTexture)
+    add('detailMask', mat.detailMaskTexture)
+    add('detailNormal', mat.detailNormalTexture)
   } else if (mat.materialType === 'PanoramaSkyMaterial') {
     add('panorama', mat.panoramaTexture)
   } else if (mat.materialType === 'ShaderMaterial') {

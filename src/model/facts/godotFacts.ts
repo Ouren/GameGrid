@@ -112,6 +112,11 @@ function materialRows(mat: RawRecord, rows: FactsRow[], warnings: string[]): God
       ['Emission', 'emissionTexture'],
       ['AO', 'aoTexture'],
       ['Clearcoat', 'clearcoatTexture'],
+      ['Height', 'heightTexture'],
+      ['Refraction', 'refractionTexture'],
+      ['Anisotropy', 'anisotropyTexture'],
+      ['Detail albedo', 'detailAlbedoTexture'],
+      ['Detail normal', 'detailNormalTexture'],
     ]
     const items: FactsRow[] = []
     for (const [label, key] of slotDefs) {

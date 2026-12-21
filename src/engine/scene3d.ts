@@ -88,6 +88,22 @@ export interface PbrMaterialData {
   rimEnabled: boolean
   rim: number
   rimTint: number
+  transmissionEnabled?: boolean
+  transmission?: number
+  ior?: number
+  thickness?: number
+  sheenEnabled?: boolean
+  sheen?: number
+  sheenRoughness?: number
+  sheenColor?: [number, number, number]
+  anisotropyEnabled?: boolean
+  anisotropy?: number
+  anisotropyRotation?: number
+  detailEnabled?: boolean
+  detailBlendMode?: 'mix' | 'add' | 'sub' | 'mul'
+  detailUvScale?: [number, number]
+  detailUvOffset?: [number, number]
+  detailNormalScale?: number
   transparency: AlphaMode
   alphaScissorThreshold: number
   cullMode: CullMode

@@ -6,7 +6,7 @@
  */
 import type { Payload } from 'payload'
 
-import { shaderMaterialToPbrPreview, type GodotPbrMaterialData, type GodotShaderMaterialData, type MaterialTexRef } from '@/engine/godot/material'
+import { shaderMaterialToPbrPreview, type GodotPbrMaterialData, type GodotShaderMaterialData } from '@/engine/godot/material'
 import {
   MAX_SCENE_NESTING_DEPTH,
   MAX_SCENE_TOTAL_NODES,
@@ -18,7 +18,7 @@ import {
 } from '@/engine/godot/scene3d'
 import type { SceneEnvironment, ScenePrimitiveMesh, SceneSprite3d } from '@/engine/scene3d'
 
-import { resolveGodotTextureMap, withNeutralPbrFlags } from './godotMaterial'
+import { godotPbrTextureSlots, resolveGodotTextureMap, withNeutralPbrFlags } from './godotMaterial'
 import { createGodotRefResolver } from './godotRefs'
 import {
   createMissingTracker,
@@ -38,19 +38,6 @@ import type {
 } from './types'
 
 const MATERIAL_EXTS = new Set(['tres', 'material'])
-
-function pbrSlotsOf(pbr: GodotPbrMaterialData): { slot: string; ref: MaterialTexRef | undefined }[] {
-  return [
-    { slot: 'albedo', ref: pbr.albedoTexture },
-    { slot: 'orm', ref: pbr.ormTexture },
-    { slot: 'metallic', ref: pbr.metallicTexture },
-    { slot: 'roughness', ref: pbr.roughnessTexture },
-    { slot: 'normal', ref: pbr.normalTexture },
-    { slot: 'emission', ref: pbr.emissionTexture },
-    { slot: 'ao', ref: pbr.aoTexture },
-    { slot: 'clearcoat', ref: pbr.clearcoatTexture },
-  ]
-}
 
 /**
  * Builds an engine-neutral `scene-3d` PreviewSource (`engine: 'godot'`) for a `.tscn` file with
@@ -91,7 +78,7 @@ export async function godotSceneSource(
     }
     const pbr = subMaterials && isObj(subMaterials[subId]) ? (subMaterials[subId] as GodotPbrMaterialData) : null
     if (!pbr || (pbr.materialType !== 'StandardMaterial3D' && pbr.materialType !== 'ORMMaterial3D')) return undefined
-    const { textures, missingSlots } = await resolveGodotTextureMap(payload, ownerFileId, extResources, pbrSlotsOf(pbr), resolver)
+    const { textures, missingSlots } = await resolveGodotTextureMap(payload, ownerFileId, extResources, godotPbrTextureSlots(pbr), resolver)
     materials[matKey] = { material: withNeutralPbrFlags(pbr), textures, missingSlots }
     return matKey
   }
@@ -125,7 +112,7 @@ export async function godotSceneSource(
       return undefined
     }
     const targetExt = Array.isArray(targetMeta?.extResources) ? targetMeta.extResources.filter(isObj) : []
-    const { textures, missingSlots } = await resolveGodotTextureMap(payload, target.id, targetExt, pbrSlotsOf(pbr), resolver)
+    const { textures, missingSlots } = await resolveGodotTextureMap(payload, target.id, targetExt, godotPbrTextureSlots(pbr), resolver)
     const matKey = `extfile:${tid}`
     materials[matKey] = { material: withNeutralPbrFlags(pbr), textures, missingSlots }
     extMatKeyByFile.set(tid, matKey)

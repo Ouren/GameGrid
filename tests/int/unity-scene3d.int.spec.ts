@@ -118,6 +118,46 @@ describe('Unity 3D prefab/scene & material composition preview', () => {
     expect(body.materialGuids).toEqual(['cccccccccccccccccccccccccccccccc'])
     const light = scene!.nodes.find((n) => n.name === 'KeyLight')!
     expect(light.light).toMatchObject({ kind: 'omni', energy: 2.5, range: 12 })
+
+    const advMat = parseUnityMaterialYaml(`%YAML 1.1
+--- !u!21 &2100000
+Material:
+  m_Name: AdvFabricGlass
+  m_SavedProperties:
+    m_TexEnvs:
+    - _DetailAlbedoMap:
+        m_Texture: {fileID: 2800000, guid: 11111111111111111111111111111111, type: 3}
+        m_Scale: {x: 6, y: 8}
+        m_Offset: {x: 0.25, y: 0.5}
+    - _DetailNormalMap:
+        m_Texture: {fileID: 2800000, guid: 22222222222222222222222222222222, type: 3}
+    - _AnisotropyMap:
+        m_Texture: {fileID: 2800000, guid: 33333333333333333333333333333333, type: 3}
+    - _SheenColorMap:
+        m_Texture: {fileID: 2800000, guid: 44444444444444444444444444444444, type: 3}
+    m_Floats:
+    - _Anisotropy: 0.7
+    - _DetailNormalMapScale: 1.4
+    - _SheenRoughness: 0.55
+    - _Transmission: 0.8
+    - _Ior: 1.45
+    m_Colors:
+    - _SheenColor: {r: 0.9, g: 0.8, b: 0.7, a: 1}
+`)
+    expect(advMat).toMatchObject({
+      detailAlbedoGuid: '11111111111111111111111111111111',
+      detailNormalGuid: '22222222222222222222222222222222',
+      detailUvScale: [6, 8],
+      detailUvOffset: [0.25, 0.5],
+      detailNormalScale: 1.4,
+      anisotropyGuid: '33333333333333333333333333333333',
+      anisotropy: 0.7,
+      sheenGuid: '44444444444444444444444444444444',
+      sheenColor: [0.9, 0.8, 0.7],
+      sheenRoughness: 0.55,
+      transmission: 0.8,
+      ior: 1.45,
+    })
   })
 
   it('resolves Unity .mat Material Ball and .prefab SceneViewer sources via Payload file-references', async () => {

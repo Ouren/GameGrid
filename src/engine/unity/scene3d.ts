@@ -58,9 +58,25 @@ export interface UnityPbrMaterialData {
   metallicGuid?: string
   aoGuid?: string
   emissionGuid?: string
+  heightGuid?: string
+  heightScale?: number
+  detailAlbedoGuid?: string
+  detailNormalGuid?: string
+  detailMaskGuid?: string
+  detailUvScale?: [number, number]
+  detailUvOffset?: [number, number]
+  detailNormalScale?: number
+  anisotropyGuid?: string
+  anisotropy?: number
+  sheenGuid?: string
+  sheenColor?: [number, number, number]
+  sheenRoughness?: number
+  transmission?: number
+  ior?: number
 }
 
 const HEADER_RE = /^--- !u!(\d+)\s+&(-?\d+)/
+const INLINE_XY_RE = /\{x:\s*(-?[\d.eE+-]+),\s*y:\s*(-?[\d.eE+-]+)\}/
 const INLINE_XYZ_RE = /\{x:\s*(-?[\d.eE+-]+),\s*y:\s*(-?[\d.eE+-]+),\s*z:\s*(-?[\d.eE+-]+)\}/
 const INLINE_XYZW_RE = /\{x:\s*(-?[\d.eE+-]+),\s*y:\s*(-?[\d.eE+-]+),\s*z:\s*(-?[\d.eE+-]+),\s*w:\s*(-?[\d.eE+-]+)\}/
 const INLINE_RGBA_RE = /\{r:\s*(-?[\d.eE+-]+),\s*g:\s*(-?[\d.eE+-]+),\s*b:\s*(-?[\d.eE+-]+)(?:,\s*a:\s*(-?[\d.eE+-]+))?\}/
@@ -370,6 +386,21 @@ export function parseUnityMaterialYaml(text: string): UnityPbrMaterialData | nul
   let metallicGuid: string | undefined
   let aoGuid: string | undefined
   let emissionGuid: string | undefined
+  let heightGuid: string | undefined
+  let heightScale: number | undefined
+  let detailAlbedoGuid: string | undefined
+  let detailNormalGuid: string | undefined
+  let detailMaskGuid: string | undefined
+  let detailUvScale: [number, number] | undefined
+  let detailUvOffset: [number, number] | undefined
+  let detailNormalScale: number | undefined
+  let anisotropyGuid: string | undefined
+  let anisotropy: number | undefined
+  let sheenGuid: string | undefined
+  let sheenColor: [number, number, number] | undefined
+  let sheenRoughness: number | undefined
+  let transmission: number | undefined
+  let ior: number | undefined
 
   let currentSlot = ''
 
@@ -377,6 +408,11 @@ export function parseUnityMaterialYaml(text: string): UnityPbrMaterialData | nul
     const trimmed = lines[i]!.trim()
     if (!name && trimmed.startsWith('m_Name:')) {
       name = trimmed.slice(7).trim().slice(0, 120) || undefined
+      continue
+    }
+
+    if (trimmed === 'm_Floats:' || trimmed === 'm_Colors:' || trimmed === 'm_Ints:' || trimmed === 'm_TexEnvs:') {
+      currentSlot = ''
       continue
     }
 
@@ -395,9 +431,31 @@ export function parseUnityMaterialYaml(text: string): UnityPbrMaterialData | nul
         else if (currentSlot === '_EmissionMap') {
           emissionGuid ??= g
           emissionEnabled = true
-        }
+        } else if (currentSlot === '_ParallaxMap') heightGuid ??= g
+        else if (currentSlot === '_DetailAlbedoMap') detailAlbedoGuid ??= g
+        else if (currentSlot === '_DetailNormalMap') detailNormalGuid ??= g
+        else if (currentSlot === '_DetailMask') detailMaskGuid ??= g
+        else if (currentSlot === '_AnisotropyMap') anisotropyGuid ??= g
+        else if (currentSlot === '_SheenColorMap') sheenGuid ??= g
       }
-      currentSlot = ''
+      continue
+    }
+    if (currentSlot === '_DetailAlbedoMap' && trimmed.startsWith('m_Scale:')) {
+      const xy = INLINE_XY_RE.exec(trimmed)
+      if (xy) {
+        const sx = Number(xy[1])
+        const sy = Number(xy[2])
+        if (Number.isFinite(sx) && Number.isFinite(sy)) detailUvScale = [clamp(sx, 0.01, 100), clamp(sy, 0.01, 100)]
+      }
+      continue
+    }
+    if (currentSlot === '_DetailAlbedoMap' && trimmed.startsWith('m_Offset:')) {
+      const xy = INLINE_XY_RE.exec(trimmed)
+      if (xy) {
+        const ox = Number(xy[1])
+        const oy = Number(xy[2])
+        if (Number.isFinite(ox) && Number.isFinite(oy)) detailUvOffset = [ox, oy]
+      }
       continue
     }
 
@@ -411,6 +469,12 @@ export function parseUnityMaterialYaml(text: string): UnityPbrMaterialData | nul
         else if (key === '_BumpScale') normalScale = clamp(val, 0, 8)
         else if (key === '_Surface') transparent = val >= 0.5
         else if (key === '_Cutoff') alphaCutoff = clamp(val, 0, 1)
+        else if (key === '_Parallax') heightScale = clamp(val, 0, 0.25)
+        else if (key === '_DetailNormalMapScale') detailNormalScale = clamp(val, 0, 4)
+        else if (key === '_Anisotropy') anisotropy = clamp(Math.abs(val), 0, 1)
+        else if (key === '_SheenRoughness') sheenRoughness = clamp(val, 0, 1)
+        else if (key === '_Transmission') transmission = clamp(val, 0, 1)
+        else if (key === '_Ior' || key === '_IndexOfRefraction') ior = clamp(val, 1, 2.333)
       }
       continue
     }
@@ -428,6 +492,8 @@ export function parseUnityMaterialYaml(text: string): UnityPbrMaterialData | nul
         else if (key === '_EmissionColor') {
           emissionColor = [r, g, b]
           if (r > 0 || g > 0 || b > 0) emissionEnabled = true
+        } else if (key === '_SheenColor') {
+          sheenColor = [r, g, b]
         }
       }
     }
@@ -448,5 +514,20 @@ export function parseUnityMaterialYaml(text: string): UnityPbrMaterialData | nul
     ...(metallicGuid ? { metallicGuid } : {}),
     ...(aoGuid ? { aoGuid } : {}),
     ...(emissionGuid ? { emissionGuid } : {}),
+    ...(heightGuid ? { heightGuid } : {}),
+    ...(heightScale !== undefined ? { heightScale } : {}),
+    ...(detailAlbedoGuid ? { detailAlbedoGuid } : {}),
+    ...(detailNormalGuid ? { detailNormalGuid } : {}),
+    ...(detailMaskGuid ? { detailMaskGuid } : {}),
+    ...(detailUvScale ? { detailUvScale } : {}),
+    ...(detailUvOffset ? { detailUvOffset } : {}),
+    ...(detailNormalScale !== undefined ? { detailNormalScale } : {}),
+    ...(anisotropyGuid ? { anisotropyGuid } : {}),
+    ...(anisotropy !== undefined ? { anisotropy } : {}),
+    ...(sheenGuid ? { sheenGuid } : {}),
+    ...(sheenColor ? { sheenColor } : {}),
+    ...(sheenRoughness !== undefined ? { sheenRoughness } : {}),
+    ...(transmission !== undefined ? { transmission } : {}),
+    ...(ior !== undefined ? { ior } : {}),
   }
 }
