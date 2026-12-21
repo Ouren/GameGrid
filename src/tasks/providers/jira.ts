@@ -95,7 +95,12 @@ export function createJiraProvider(client: TrackerHttpClient, baseUrl = ''): Tas
 
     async changes(accountId: string, repo: string, cursor: RepoCursor): Promise<RepoPage> {
       const safeProj = repo.replace(/[^A-Za-z0-9_]/g, '')
-      const jql = `project = "${safeProj}" ORDER BY updated ASC`
+      const sinceDate = cursor.since ? new Date(cursor.since) : null
+      const sinceClause =
+        sinceDate && Number.isFinite(sinceDate.getTime())
+          ? ` AND updated >= "${sinceDate.toISOString().slice(0, 16).replace('T', ' ')}"`
+          : ''
+      const jql = `project = "${safeProj}"${sinceClause} ORDER BY updated ASC`
       const params = new URLSearchParams({
         jql,
         maxResults: '50',

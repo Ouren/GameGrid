@@ -6,19 +6,16 @@ import { createGitlabProvider } from './gitlab'
 import type { TrackerHttpClient } from './httpClient'
 import { createJiraProvider } from './jira'
 import { createLinearProvider } from './linear'
+import { BUILT_IN_DESCRIPTORS } from './tracker'
 import type { TaskProvider, TrackerKind } from './types'
 
 export const SUPPORTED_MULTI_TRACKERS = ['gitlab', 'gitea', 'forgejo', 'linear', 'jira'] as const
 export type MultiTrackerKind = (typeof SUPPORTED_MULTI_TRACKERS)[number]
 
-/** All multi-tracker adapters are currently untested against live servers (mock-HTTP unit tests only). */
-export const MULTI_TRACKER_STATUS: Readonly<Record<MultiTrackerKind, 'untested'>> = {
-  gitlab: 'untested',
-  gitea: 'untested',
-  forgejo: 'untested',
-  linear: 'untested',
-  jira: 'untested',
-}
+/** Derived directly from `BUILT_IN_DESCRIPTORS` so live-server verification status has one source of truth. */
+export const MULTI_TRACKER_STATUS: Readonly<Record<MultiTrackerKind, 'untested' | 'tested'>> = Object.fromEntries(
+  SUPPORTED_MULTI_TRACKERS.map((k) => [k, BUILT_IN_DESCRIPTORS[k]?.untested ? 'untested' : 'tested']),
+) as Record<MultiTrackerKind, 'untested' | 'tested'>
 
 export function createTrackerProvider(
   kind: MultiTrackerKind | TrackerKind,

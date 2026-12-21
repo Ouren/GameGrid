@@ -1,22 +1,20 @@
 /**
  * Shared guard for routes that change data. The server only listens on this machine, but any web
  * page the user visits can still make their browser POST to http://localhost. Browsers always send
- * an Origin header on a POST, so: the Origin must be present and must be this server's own host.
+ * an Origin header on a POST, so: the Origin must be present and must match this server's own host
+ * (normalized via `isCrossOrigin` in `src/lib/requestGuard.ts`).
  * A request without one (curl, another local program, a hand-built fetch) is refused too.
  */
+import { isCrossOrigin } from '@/lib/requestGuard'
 
-const headers = { 'Cache-Control': 'no-store' }
+const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
 
 /** Returns a 403 Response to send back, or null when the request is same-origin. */
 export function assertSameOrigin(req: Request): Response | null {
   const origin = req.headers.get('origin')
-  let ok = false
-  if (origin) {
-    try {
-      ok = new URL(origin).host === (req.headers.get('host') ?? new URL(req.url).host)
-    } catch {
-      ok = false
-    }
+  const host = req.headers.get('host') ?? new URL(req.url).host
+  if (!origin || isCrossOrigin(origin, host)) {
+    return Response.json({ error: 'cross-origin request refused' }, { status: 403, headers })
   }
-  return ok ? null : Response.json({ error: 'cross-origin request refused' }, { status: 403, headers })
+  return null
 }

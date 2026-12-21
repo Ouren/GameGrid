@@ -13,7 +13,8 @@ import { audioSource } from './audio'
 import { blenderMaterialSource, mtlMaterialSource, usdMaterialSource } from './extraMaterials'
 import { gamemakerPreviewSource } from './gamemaker'
 import { godotMaterialSource } from './godotMaterial'
-import { imagePreviewUrl } from './scene3d'
+import { createGodotRefResolver } from './godotRefs'
+import { imagePreviewUrl, isPreviewableImageExt, isSceneObj as isObj, sceneExtOf as extOf, sceneRawUrl as rawUrl } from './scene3d'
 import { godotSceneSource } from './godotScene'
 import { godotScene2dSource } from './godotScene2d'
 import { godotShaderFileSource, godotShaderMaterialSource } from './godotShader'
@@ -47,7 +48,7 @@ const TOO_LARGE = 'too large to preview (over 128 MB)'
 const SIMPLE_MODEL_EXTS = new Set(['obj', 'stl', 'ply', 'dae'])
 
 const IMAGE_EXTS = BROWSER_IMAGE_EXTS
-const GODOT_SPRITE_EXTS = new Set([...IMAGE_EXTS, ...DECODED_IMAGE_EXTS])
+const GODOT_SPRITE_EXTS = { has: (ext: string) => isPreviewableImageExt(ext) }
 /** Largest TGA, DDS, PCX, BMP or TIFF decoded for the preview (the /files/:id/image cap). */
 const DECODED_IMAGE_MAX_BYTES = 256 * 1024 * 1024
 /** Tighter cap for SVG rasterization via /files/:id/image. */
@@ -62,15 +63,8 @@ const AUDIO_EXTS = new Set(['wav', 'wave', 'ogg', 'opus', 'mp3', 'flac', 'aif', 
 const DEFAULT_GODOT_FPS = 5
 const MAX_FRAMES = 1024
 
-const rawUrl = (id: Id) => `/files/${id}/raw`
 const spriteTextureUrl = (f: FileRow) => imagePreviewUrl(f)
 const none = (reason: string): PreviewSource => ({ kind: 'none', reason })
-const extOf = (f: FileRow) => {
-  const rawExt = f.ext?.trim()
-  const fromName = !rawExt && f.name.includes('.') ? f.name.slice(f.name.lastIndexOf('.') + 1) : ''
-  return (rawExt || fromName).replace(/^\./, '').toLowerCase()
-}
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 function meshSource(f: FileRow): PreviewSource {
   return { kind: 'mesh', glbUrl: rawUrl(f.id), resolveBase: extOf(f) === 'gltf' ? `/files/${f.id}/sibling?ref=` : '', fileRecordId: f.id }
@@ -114,14 +108,21 @@ async function usableRef(payload: Payload, id: unknown, exts: ReadonlySet<string
 }
 
 async function godot(payload: Payload, file: FileRow, deps: QuakePreviewDeps): Promise<PreviewSource> {
-  const meta = await getMetadata(payload, file.id, 'godot')
+  const refs = createGodotRefResolver(payload)
+  const meta = await refs.getMeta(file.id, 'godot')
   if (!meta) return none('not analyzed yet')
   const ext = Array.isArray(meta.extResources) ? meta.extResources.filter(isObj) : []
+
+  const usableRefCached = async (id: unknown, exts: { has: (e: string) => boolean }): Promise<FileRow | null> => {
+    if (typeof id !== 'string' && typeof id !== 'number') return null
+    const f = await refs.getFile(id)
+    return usable(f) && exts.has(extOf(f)) ? f : null
+  }
 
   // Godot material resource (.tres / .material): StandardMaterial3D, ORMMaterial3D, CanvasItemMaterial, Sky, or ShaderMaterial.
   if (isObj(meta.material)) {
     if (meta.material.materialType === 'ShaderMaterial') {
-      return await godotShaderMaterialSource(payload, file, meta, deps.access)
+      return await godotShaderMaterialSource(payload, file, meta, deps.access, refs)
     }
     const matSrc = await godotMaterialSource(payload, file, meta)
     if (matSrc) return matSrc
@@ -204,7 +205,16 @@ async function godot(payload: Payload, file: FileRow, deps: QuakePreviewDeps): P
       const regions: ({ x: number; y: number; w: number; h: number } | null)[] = []
       for (const rawFrame of rawAnim.frames.slice(0, MAX_FRAMES)) {
         if (!isObj(rawFrame)) continue
-        const f = await usableRef(payload, rawFrame.fileRecordId, GODOT_SPRITE_EXTS)
+        let f = await usableRefCached(rawFrame.fileRecordId, GODOT_SPRITE_EXTS)
+        if (!f && typeof rawFrame.path === 'string') {
+          const hit = await refs.resolveRefFile(
+            file.id,
+            ext,
+            rawFrame.path,
+            typeof rawFrame.uid === 'string' ? rawFrame.uid : undefined,
+          )
+          if (hit && GODOT_SPRITE_EXTS.has(extOf(hit))) f = hit
+        }
         if (!f) continue
         urls.push(spriteTextureUrl(f))
         const dur = typeof rawFrame.duration === 'number' && Number.isFinite(rawFrame.duration) && rawFrame.duration > 0 ? rawFrame.duration : 1
@@ -244,7 +254,7 @@ async function godot(payload: Payload, file: FileRow, deps: QuakePreviewDeps): P
     const urls: string[] = []
     for (const e of ext) {
       if (e.type !== 'Texture2D' || urls.length >= MAX_FRAMES) continue
-      const f = await usableRef(payload, e.fileRecordId, GODOT_SPRITE_EXTS)
+      const f = await usableRefCached(e.fileRecordId, GODOT_SPRITE_EXTS)
       if (f) urls.push(spriteTextureUrl(f))
     }
     if (urls.length > 1 && (isSpriteFrames || nodeTypes.some((t) => t.startsWith('AnimatedSprite')))) return { kind: 'sprite', frames: urls, fps: DEFAULT_GODOT_FPS }

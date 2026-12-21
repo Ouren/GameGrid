@@ -141,6 +141,7 @@ const makeInspectorPayload = (overrides: Partial<FileInspectorData> = {}): FileI
     violations: [],
   },
   facts: [],
+  vcsLock: null,
   ...overrides,
 })
 

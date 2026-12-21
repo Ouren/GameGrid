@@ -1,7 +1,9 @@
 import { Badge } from '@mantine/core'
 import React from 'react'
 
-export type ReviewStatusUi = 'pending' | 'needs-changes' | 'approved'
+import type { ReviewStatusUi } from '@/model/fileInspectionTypes'
+
+export type { ReviewStatusUi }
 
 /**
  * Review and publish state are always shown as glyph + word + colour, so colour is never the only

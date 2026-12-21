@@ -9,11 +9,11 @@ import type { GodotShaderMaterialData, MaterialTexRef } from '@/engine/godot/mat
 import { parseGodotText } from '@/engine/godot/parse'
 import { parseGodotShader, SHADER_LIMITS } from '@/engine/godot/shaderParse'
 import { LIMITS } from '@/engine/limits'
-import { usedBy, usesOf } from '@/model/references'
+import { usedBy } from '@/model/references'
 import type { FileAccess } from '@/storage/fileAccess'
 
 import { resolveGodotTextureMap } from './godotMaterial'
-import { createPreviewLoader } from './scene3d'
+import { createGodotRefResolver, type GodotRefResolver } from './godotRefs'
 import type { GodotShaderSource, PreviewSource } from './types'
 
 type Id = string | number
@@ -32,10 +32,9 @@ const MAX_INCLUDES_RESOLVED = 32
 
 /** Collects resolved `#include` URLs (direct and transitive up to depth/count caps) for a `.gdshader` file. */
 async function collectShaderIncludes(
-  payload: Payload,
   shaderFileId: Id,
   declaredIncludes: string[],
-  getMeta: ReturnType<typeof createPreviewLoader>['getMeta'],
+  refs: GodotRefResolver,
 ): Promise<{ includes: Record<string, string>; missingIncludes: string[] }> {
   const includes: Record<string, string> = {}
   const missingIncludes: string[] = []
@@ -52,45 +51,22 @@ async function collectShaderIncludes(
     const cur = queue.shift()!
     if (cur.declared.length === 0 || cur.depth >= SHADER_LIMITS.maxIncludeDepth) continue
 
-    const uses = await usesOf(payload, String(cur.fileId), { limit: 64 }).catch(() => [])
-    const resolvedByPath: { path: string; id: Id }[] = []
-    for (const u of uses) {
-      if (u.kind !== 'include' || !u.target || u.target.status !== 'present') continue
-      if (u.targetPath) resolvedByPath.push({ path: u.targetPath, id: u.target.id })
-    }
-
     for (const raw of cur.declared.slice(0, MAX_INCLUDES_RESOLVED)) {
       if (raw in includes) continue
       if (resolvedCount >= MAX_INCLUDES_RESOLVED) break
-      const clean = raw.replace(/^res:\/\//, '').replace(/^\.?\//, '')
-      const tail = clean.replace(/^(?:\.\.\/)+/, '')
-      let matchedId: Id | undefined
-      for (const entry of resolvedByPath) {
-        if (entry.path === clean || entry.path.endsWith(`/${clean}`)) {
-          matchedId = entry.id
-          break
-        }
-      }
-      if (matchedId === undefined && tail && tail !== clean) {
-        for (const entry of resolvedByPath) {
-          if (entry.path === tail || entry.path.endsWith(`/${tail}`)) {
-            matchedId = entry.id
-            break
-          }
-        }
-      }
-      if (matchedId !== undefined) {
-        includes[raw] = rawUrl(matchedId)
+      const matched = await refs.resolveRefFile(cur.fileId, [], raw, undefined, { kinds: ['include'] })
+      if (matched) {
+        includes[raw] = rawUrl(matched.id)
         resolvedCount++
-        const childKey = String(matchedId)
+        const childKey = String(matched.id)
         if (!visitedFiles.has(childKey) && cur.depth + 1 < SHADER_LIMITS.maxIncludeDepth) {
           visitedFiles.add(childKey)
-          const childMeta = await getMeta(matchedId, 'godot-shader')
+          const childMeta = await refs.getMeta(matched.id, 'godot-shader')
           const childDeclared = Array.isArray(childMeta?.includes)
             ? childMeta.includes.filter((x): x is string => typeof x === 'string')
             : []
           if (childDeclared.length > 0) {
-            queue.push({ fileId: matchedId, declared: childDeclared, depth: cur.depth + 1 })
+            queue.push({ fileId: matched.id, declared: childDeclared, depth: cur.depth + 1 })
           }
         }
       } else if (!missingSeen.has(raw)) {
@@ -107,13 +83,14 @@ async function collectShaderIncludes(
 export async function godotShaderFileSource(
   payload: Payload,
   file: FileRow,
+  sharedRefs?: GodotRefResolver,
 ): Promise<PreviewSource> {
   const ext = (file.ext ?? file.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
   if (ext === 'gdshaderinc') {
     return { kind: 'none', reason: 'Godot shader include (.gdshaderinc) files are previewed through the shaders that include them' }
   }
-  const loader = createPreviewLoader(payload)
-  const meta = await loader.getMeta(file.id, 'godot-shader')
+  const refs = sharedRefs ?? createGodotRefResolver(payload)
+  const meta = await refs.getMeta(file.id, 'godot-shader')
   if (!meta) return { kind: 'none', reason: 'not analyzed yet' }
 
   const shaderType = (typeof meta.shaderType === 'string' ? meta.shaderType : 'unknown') as GodotShaderSource['shaderType']
@@ -128,7 +105,7 @@ export async function godotShaderFileSource(
     : []
 
   const [{ includes, missingIncludes }, used] = await Promise.all([
-    collectShaderIncludes(payload, file.id, declaredIncludes, loader.getMeta),
+    collectShaderIncludes(file.id, declaredIncludes, refs),
     usedBy(payload, String(file.id), { kinds: ['shader'], limit: MAX_LINKED_MATERIALS }).catch(() => null),
   ])
 
@@ -161,6 +138,7 @@ export async function godotShaderMaterialSource(
   file: FileRow,
   meta: Record<string, unknown>,
   access?: FileAccess,
+  sharedRefs?: GodotRefResolver,
 ): Promise<PreviewSource> {
   const mat = meta.material as GodotShaderMaterialData | undefined
   if (!isObj(mat) || mat.materialType !== 'ShaderMaterial') {
@@ -170,6 +148,7 @@ export async function godotShaderMaterialSource(
     return { kind: 'none', reason: mat.unsupportedReason }
   }
 
+  const refs = sharedRefs ?? createGodotRefResolver(payload)
   const extResources = Array.isArray(meta.extResources) ? meta.extResources.filter(isObj) : []
   const texSlots: { slot: string; ref: MaterialTexRef | undefined }[] = []
   for (const p of mat.params ?? []) {
@@ -184,44 +163,13 @@ export async function godotShaderMaterialSource(
 
   // Case 1: External `.gdshader` referenced via `ext_resource` (resolved by path or uid://)
   if (mat.shaderExt) {
-    let shaderFileId: Id | undefined
-    for (const e of extResources) {
-      if (e.path === mat.shaderExt.path && (typeof e.fileRecordId === 'string' || typeof e.fileRecordId === 'number')) {
-        shaderFileId = e.fileRecordId
-        break
-      }
-    }
-    if (shaderFileId === undefined) {
-      const uses = await usesOf(payload, String(file.id), { limit: 100 }).catch(() => [])
-      for (const u of uses) {
-        if (u.kind !== 'shader' || !u.target || u.target.status !== 'present') continue
-        if (mat.shaderExt.uid && u.targetKey === mat.shaderExt.uid) {
-          shaderFileId = u.target.id
-          break
-        }
-        const clean = mat.shaderExt.path.replace(/^res:\/\//, '')
-        if (u.targetPath && (u.targetPath === clean || u.targetPath.endsWith(`/${clean}`))) {
-          shaderFileId = u.target.id
-          break
-        }
-      }
-    }
-    if (shaderFileId === undefined) {
+    const shaderDoc = await refs.resolveRefFile(file.id, extResources, mat.shaderExt.path, mat.shaderExt.uid, {
+      kinds: ['shader'],
+    })
+    if (!shaderDoc) {
       return { kind: 'none', reason: `referenced shader (${mat.shaderExt.path}) was not found in the project` }
     }
-
-    const shaderDocRes = await payload.find({
-      collection: 'files',
-      where: { id: { equals: shaderFileId } },
-      depth: 0,
-      limit: 1,
-      overrideAccess: true,
-    })
-    const shaderDoc = shaderDocRes.docs[0] as unknown as FileRow | undefined
-    if (!shaderDoc || shaderDoc.status !== 'present' || shaderDoc.class === 'code') {
-      return { kind: 'none', reason: `referenced shader (${mat.shaderExt.path}) is unavailable` }
-    }
-    const base = await godotShaderFileSource(payload, shaderDoc)
+    const base = await godotShaderFileSource(payload, shaderDoc, refs)
     if (base.kind !== 'godot-shader') return base
     return {
       ...base,

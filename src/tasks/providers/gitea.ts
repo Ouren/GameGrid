@@ -2,7 +2,20 @@
  * Gitea / Forgejo (e.g. Codeberg) REST v1 read-mode `TaskProvider` adapter.
  * Status: UNTESTED against live Gitea/Forgejo/Codeberg servers (mock-HTTP unit tests only).
  */
-import { capBody, cleanRemoteString, mapHttpError, numericId, safeHttpsUrl, trimTrailingSlash, type TrackerHttpClient } from './httpClient'
+import {
+  capBody,
+  cleanRemoteString,
+  encodeOwnerRepo,
+  fetchPagedChanges,
+  mapHttpError,
+  normalizeComment,
+  normalizeLabels,
+  normalizeMilestone,
+  numericId,
+  safeHttpsUrl,
+  trimTrailingSlash,
+  type TrackerHttpClient,
+} from './httpClient'
 import { forgejoDescriptor, giteaDescriptor } from './tracker'
 import type {
   GetResult,
@@ -16,9 +29,6 @@ import type {
   RepoResolution,
   TaskProvider,
 } from './types'
-
-const MAX_PAGES = 5
-const PER_PAGE = 50
 
 interface ForgeIssueRaw {
   id?: unknown
@@ -88,61 +98,29 @@ export function createGiteaProvider(
     describe: () => ({ ...desc, ...(root ? { defaultBaseUrl: root } : {}) }),
 
     async changes(accountId: string, repo: string, cursor: RepoCursor): Promise<RepoPage> {
-      const items: RemoteItemData[] = []
-      const unreadable: number[] = []
-      let maxUpdated = cursor.since ?? ''
-      let page = 1
-      let more = false
-
-      while (page <= MAX_PAGES) {
-        const params = new URLSearchParams({
-          state: 'all',
-          limit: String(PER_PAGE),
-          page: String(page),
-        })
-        if (cursor.since) params.set('since', cursor.since)
-
-        const res = await client.request({
-          accountId,
-          method: 'GET',
-          path: `/api/v1/repos/${repo}/issues?${params.toString()}`,
-          etag: page === 1 ? cursor.etag : undefined,
-        })
-        if (res.status === 304 && page === 1) return { notModified: true, items: [], cursor, more: false }
-        if (res.status < 200 || res.status >= 300) mapHttpError(res)
-        if (!Array.isArray(res.json)) break
-
-        for (const raw of res.json as ForgeIssueRaw[]) {
-          const item = toRemoteItem(kind, repo, raw, root)
-          if (!item) {
-            unreadable.push(numericId(raw?.number))
-            continue
-          }
-          items.push(item)
-          if (item.remoteUpdatedAt > maxUpdated) maxUpdated = item.remoteUpdatedAt
-        }
-        if (res.json.length < PER_PAGE) break
-        if (page === MAX_PAGES) {
-          more = true
-          break
-        }
-        page++
-      }
-
-      return {
-        notModified: false,
-        items,
-        ...(unreadable.length ? { unreadable } : {}),
-        cursor: { ...cursor, ...(maxUpdated ? { since: maxUpdated } : {}), readAt: new Date().toISOString() },
-        more,
-      }
+      const repoPath = encodeOwnerRepo(repo)
+      return fetchPagedChanges<ForgeIssueRaw>(client, {
+        accountId,
+        cursor,
+        buildPath: (page, perPage) => {
+          const params = new URLSearchParams({
+            state: 'all',
+            limit: String(perPage),
+            page: String(page),
+          })
+          if (cursor.since) params.set('since', cursor.since)
+          return `/api/v1/repos/${repoPath}/issues?${params.toString()}`
+        },
+        toItem: (raw) => toRemoteItem(kind, repo, raw, root),
+        rawNumber: (raw) => raw?.number,
+      })
     },
 
     async get(accountId: string, repo: string, number: number): Promise<GetResult> {
       const res = await client.request({
         accountId,
         method: 'GET',
-        path: `/api/v1/repos/${repo}/issues/${number}`,
+        path: `/api/v1/repos/${encodeOwnerRepo(repo)}/issues/${number}`,
       })
       if (res.status === 404 || res.status === 410) return { missing: true, reason: 'not_found' }
       if (res.status < 200 || res.status >= 300) mapHttpError(res)
@@ -167,7 +145,7 @@ export function createGiteaProvider(
       const res = await client.request({
         accountId,
         method: 'GET',
-        path: `/api/v1/repos/${fullName}`,
+        path: `/api/v1/repos/${encodeOwnerRepo(fullName)}`,
       })
       if (res.status === 404 || res.status === 410) return { missing: true }
       if (res.status < 200 || res.status >= 300) mapHttpError(res)
@@ -182,41 +160,22 @@ export function createGiteaProvider(
       const res = await client.request({
         accountId,
         method: 'GET',
-        path: `/api/v1/repos/${repo}/labels?limit=100`,
+        path: `/api/v1/repos/${encodeOwnerRepo(repo)}/labels?limit=100`,
       })
       if (res.status < 200 || res.status >= 300) mapHttpError(res)
-      if (!Array.isArray(res.json)) return []
-      return (res.json as { name?: unknown; color?: unknown }[])
-        .map((l) => ({
-          name: cleanRemoteString(l.name, 64),
-          color: String(l.color ?? '').replace(/^#/, '').toLowerCase() || '888888',
-        }))
-        .filter((l) => Boolean(l.name))
+      return normalizeLabels(res.json)
     },
 
     async milestoneList(accountId: string, repo: string): Promise<{ items: RemoteMilestone[]; complete: boolean }> {
       const res = await client.request({
         accountId,
         method: 'GET',
-        path: `/api/v1/repos/${repo}/milestones?state=all&limit=100`,
+        path: `/api/v1/repos/${encodeOwnerRepo(repo)}/milestones?state=all&limit=100`,
       })
       if (res.status < 200 || res.status >= 300) mapHttpError(res)
       if (!Array.isArray(res.json)) return { items: [], complete: true }
       const items = (res.json as { id?: unknown; title?: unknown; description?: unknown; due_on?: unknown; state?: unknown }[])
-        .map((m): RemoteMilestone | null => {
-          const num = numericId(m.id)
-          const title = cleanRemoteString(m.title, 120)
-          if (!num || !title) return null
-          const due = typeof m.due_on === 'string' && m.due_on.length >= 10 ? m.due_on.slice(0, 10) : null
-          return {
-            number: num,
-            title,
-            description: m.description ? cleanRemoteString(m.description, 2000) : null,
-            dueOn: due && /^\d{4}-\d{2}-\d{2}$/.test(due) ? due : null,
-            state: m.state === 'closed' ? 'closed' : 'open',
-            counts: null,
-          }
-        })
+        .map((m) => normalizeMilestone({ number: m.id, title: m.title, description: m.description, dueOn: m.due_on, closed: m.state === 'closed' }))
         .filter((m): m is RemoteMilestone => m !== null)
       return { items, complete: res.json.length < 100 }
     },
@@ -225,24 +184,22 @@ export function createGiteaProvider(
       const res = await client.request({
         accountId,
         method: 'GET',
-        path: `/api/v1/repos/${repo}/issues/${number}/comments?limit=100`,
+        path: `/api/v1/repos/${encodeOwnerRepo(repo)}/issues/${number}/comments?limit=100`,
       })
       if (res.status < 200 || res.status >= 300) mapHttpError(res)
       if (!Array.isArray(res.json)) return []
       return (res.json as { id?: unknown; body?: unknown; user?: { login?: unknown }; created_at?: unknown; updated_at?: unknown }[])
-        .map((c): RemoteCommentData => {
-          const { body, truncated } = capBody(c.body)
-          return {
-            remoteId: String(c.id ?? ''),
+        .map((c) =>
+          normalizeComment({
+            remoteId: c.id,
             repo,
             issueNumber: number,
-            author: cleanRemoteString(c.user?.login, 64),
-            bodyMarkdown: body,
-            bodyTruncated: truncated,
-            createdAt: cleanRemoteString(c.created_at, 40) || new Date(0).toISOString(),
-            updatedAt: cleanRemoteString(c.updated_at, 40) || new Date(0).toISOString(),
-          }
-        })
+            author: c.user?.login,
+            body: c.body,
+            createdAt: c.created_at,
+            updatedAt: c.updated_at,
+          }),
+        )
     },
   }
 }

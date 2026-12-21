@@ -13,8 +13,12 @@ import type { EnginePathHint } from '@/lib/enginePaths'
 import type { FileKind } from '@/lib/fileKind'
 import { DEFAULT_BUDGETS, evaluateFileBudget, type BudgetEvaluation } from '@/model/budgets'
 import { getActiveBudgets } from '@/model/budgetsActive'
+import type { EditableTag, FileInspectorPayload, FileInspectorVersion, ReviewStatusUi } from '@/model/fileInspectionTypes'
 import { deriveEngineSubtype, extractFileSpecs, type FileSpecs } from '@/model/fileSpecs'
 import { usedBy } from '@/model/references'
+import { versionsForFile } from '@/model/review'
+import { effectiveTagsWithHidden } from '@/model/tags'
+import { getLocksForFiles, type VcsLockEntry } from '@/model/vcsLocks'
 
 const REFERENCE_EMITTING_ANALYZERS = new Set([
   'godot',
@@ -245,5 +249,93 @@ export async function loadFileInspection(
     facts,
     engineHint,
     emitsReferences,
+  }
+}
+
+/**
+ * Loads the complete DB-only payload for `GET /files/:id/inspector`, enforcing code-file
+ * refusal (`respectCodeRefusal: true`, `thumbnailUrl: null`) and single-pass `depth: 0` tags.
+ */
+export async function loadFileInspectorPayload(
+  payload: Payload,
+  fileId: number,
+): Promise<FileInspectorPayload | null> {
+  const file = await payload.findByID({ collection: 'files', id: fileId, depth: 0, disableErrors: true }).catch(() => null)
+  if (!file) return null
+
+  const isCode = file.class === 'code'
+  const [versions, tagData, inspection, vcsLocks] = await Promise.all([
+    versionsForFile(payload, fileId),
+    effectiveTagsWithHidden(payload, { relationTo: 'files', value: fileId }),
+    loadFileInspection(
+      payload,
+      {
+        id: fileId,
+        sourceId: file.sourceId,
+        relPath: String(file.relPath),
+        ext: file.ext,
+        assetType: file.assetType,
+        class: file.class,
+        size: file.size,
+      },
+      { respectCodeRefusal: true, fallbackDefaultBudgets: true },
+    ),
+    getLocksForFiles(payload, [{ id: fileId, sourceId: String(file.sourceId), relPath: String(file.relPath) }]).catch(
+      () => new Map<number, VcsLockEntry>(),
+    ),
+  ])
+
+  let latestVersion: FileInspectorVersion | null = null
+  const latest = versions[0]
+  if (latest) {
+    const assetId = toPositiveInt(latest.asset)
+    const assetDoc = assetId
+      ? await payload
+          .findByID({ collection: 'assets', id: assetId, depth: 0, select: { name: true }, disableErrors: true })
+          .catch(() => null)
+      : null
+    const assetName = String(assetDoc?.name ?? 'Asset')
+    const num = Number(latest.number)
+    const rawStatus = latest.reviewStatus
+    const reviewStatus: ReviewStatusUi = rawStatus === 'approved' || rawStatus === 'needs-changes' ? rawStatus : 'pending'
+    latestVersion = {
+      id: Number(latest.id),
+      number: num,
+      label: `${assetName} v${num}`,
+      reviewStatus,
+      assetId: assetId ?? 0,
+      assetName,
+    }
+  }
+
+  const tags: EditableTag[] = tagData.tags.map((t) => ({
+    name: t.name,
+    source: t.source,
+    overridden: t.overridden,
+  }))
+
+  return {
+    id: Number(file.id),
+    sourceId: String(file.sourceId),
+    name: String(file.name),
+    relPath: String(file.relPath),
+    ext: String(file.ext ?? ''),
+    assetType: String(file.assetType ?? ''),
+    class: String(file.class ?? ''),
+    status: String(file.status ?? ''),
+    size: Number(file.size ?? 0),
+    mtimeMs: Number(file.mtimeMs ?? 0),
+    isCode,
+    thumbnailUrl: isCode ? null : `/files/${fileId}/thumbnail`,
+    subtype: inspection.subtype,
+    kindHint: inspection.kindHint,
+    engineHint: inspection.engineHint,
+    tags,
+    hiddenTags: tagData.hidden,
+    latestVersion,
+    specs: inspection.specs,
+    budgetEval: inspection.budgetEval,
+    facts: inspection.facts,
+    vcsLock: vcsLocks.get(fileId) ?? null,
   }
 }

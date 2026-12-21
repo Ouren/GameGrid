@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { MULTI_TRACKER_STATUS, createTrackerProvider } from '@/tasks/providers/factories'
-import type { TrackerHttpClient } from '@/tasks/providers/httpClient'
+import {
+  capBody,
+  cleanRemoteString,
+  encodeOwnerRepo,
+  safeHttpsUrl,
+  type TrackerHttpClient,
+} from '@/tasks/providers/httpClient'
 import { adfToText } from '@/tasks/providers/jira'
 import {
   forgejoDescriptor,
@@ -199,5 +205,81 @@ describe('multi-tracker descriptors & adapters', () => {
       statusName: 'In Progress',
       assignees: ['nina'],
     })
+  })
+
+  it('persists ETags, validates URLs/paths/colors, strips C1 controls, throws on GraphQL errors, and filters Jira JQL since', async () => {
+    // Sanitization delegates to remoteText.ts (C1 + ALM + bidi stripped)
+    expect(cleanRemoteString('Hi\u0085\u061c\u202eworld', 50)).toBe('Hiworld')
+    expect(capBody('ok\u0085end').body).toBe('okend')
+    expect(safeHttpsUrl('javascript:alert(1)')).toBe('')
+    expect(safeHttpsUrl('https://gitlab.example/a/b')).toBe('https://gitlab.example/a/b')
+    expect(() => encodeOwnerRepo('../evil')).toThrow()
+    expect(encodeOwnerRepo('org name/repo#1')).toBe('org%20name/repo%231')
+
+    // Aligned capabilities.comments with implemented issueComments()
+    expect(gitlabDescriptor.capabilities.comments).toBe(true)
+    expect(giteaDescriptor.capabilities.comments).toBe(true)
+    expect(forgejoDescriptor.capabilities.comments).toBe(true)
+    expect(linearDescriptor.capabilities.comments).toBe(false)
+    expect(jiraDescriptor.capabilities.comments).toBe(false)
+
+    // GitLab persists response etag and validates label hex colors
+    const glClient = mockClient(async (req) => {
+      if (req.path.includes('/labels')) {
+        return {
+          status: 200,
+          headers: {},
+          json: [
+            { name: 'ok', color: '#00ffaa' },
+            { name: 'bad', color: 'not-hex' },
+          ],
+        }
+      }
+      return {
+        status: 200,
+        headers: { ETag: '"gl-etag-9"' } as Record<string, string>,
+        json: [],
+      }
+    })
+    const gl = createTrackerProvider('gitlab', glClient)!
+    const glPage = await gl.changes('acc1', 'org/game', {})
+    expect(glPage.cursor.etag).toBe('"gl-etag-9"')
+    expect(await gl.labels!('acc1', 'org/game')).toEqual([
+      { name: 'ok', color: '00ffaa' },
+      { name: 'bad', color: '888888' },
+    ])
+
+    // Gitea persists response etag and encodes owner/repo segments
+    let giteaPath = ''
+    const gtClient = mockClient(async (req) => {
+      giteaPath = req.path
+      if (req.etag === '"gt-etag-2"') return { status: 304, headers: {}, json: null }
+      return { status: 200, headers: { etag: '"gt-etag-2"' } as Record<string, string>, json: [] }
+    })
+    const gt = createTrackerProvider('gitea', gtClient, { baseUrl: 'https://git.example' })!
+    const gtPage = await gt.changes('acc1', 'my org/my repo', {})
+    expect(giteaPath).toContain('/repos/my%20org/my%20repo/issues')
+    expect(gtPage.cursor.etag).toBe('"gt-etag-2"')
+    expect((await gt.changes('acc1', 'my org/my repo', gtPage.cursor)).notModified).toBe(true)
+
+    // Linear throws ProviderError when HTTP 200 payload contains GraphQL errors
+    const linErrClient = mockClient(async () => ({
+      status: 200,
+      headers: {},
+      json: { data: {}, errors: [{ message: 'rate limit' }] },
+    }))
+    const linErr = createTrackerProvider('linear', linErrClient)!
+    await expect(linErr.changes('acc1', 'ART', {})).rejects.toThrow(/corrupt/i)
+
+    // Jira passes cursor.since into JQL updated >= filter
+    let jiraPath = ''
+    const jiraClient = mockClient(async (req) => {
+      jiraPath = req.path
+      return { status: 200, headers: {}, json: { isLast: true, issues: [] } }
+    })
+    const jira = createTrackerProvider('jira', jiraClient, { baseUrl: 'https://jira.example' })!
+    await jira.changes('acc1', 'GAME', { since: '2026-12-20T15:30:00.000Z' })
+    const decoded = decodeURIComponent(jiraPath.replace(/\+/g, ' '))
+    expect(decoded).toContain('updated >= "2026-12-20 15:30"')
   })
 })

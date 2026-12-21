@@ -5,7 +5,6 @@
  */
 import type { Payload } from 'payload'
 
-import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS } from '@/engine/image/exts'
 import {
   createDefaultPbrMaterial,
   MAX_SCENE_NESTING_DEPTH,
@@ -22,7 +21,9 @@ import { detectNormalFormat } from './pbrMaterial'
 import {
   createMissingTracker,
   createPreviewLoader,
+  expandSceneGraph,
   imagePreviewUrl,
+  isPreviewableImageExt,
   isSceneObj as isObj,
   MAX_MATERIALS_TOTAL,
   resolveSceneModelFile,
@@ -37,7 +38,6 @@ import type {
   SceneResolvedNode,
 } from './types'
 
-const IMAGE_EXTS = new Set([...BROWSER_IMAGE_EXTS, ...DECODED_IMAGE_EXTS])
 const texUrl = (f: FileRow) => imagePreviewUrl(f)
 
 function toNeutralPbr(m: UnityPbrMaterialData, normalName?: string): PbrMaterialData {
@@ -104,14 +104,18 @@ export async function unityMaterialSource(
   payload: Payload,
   rootFile: FileRow,
   rootMeta: Record<string, unknown>,
+  sharedGuidMap?: Map<string, FileRow>,
 ): Promise<PreviewSource | null> {
   if (!isObj(rootMeta.pbrMaterial)) return null
   const uMat = rootMeta.pbrMaterial as unknown as UnityPbrMaterialData
-  const uses = await usesOf(payload, String(rootFile.id), { limit: 64 }).catch(() => [])
-  const byGuid = new Map<string, FileRow>()
-  for (const u of uses) {
-    if (u.target && u.target.status === 'present' && u.targetKey) {
-      byGuid.set(u.targetKey.toLowerCase(), u.target as unknown as FileRow)
+  let byGuid = sharedGuidMap
+  if (!byGuid) {
+    const uses = await usesOf(payload, String(rootFile.id), { limit: 64 }).catch(() => [])
+    byGuid = new Map<string, FileRow>()
+    for (const u of uses) {
+      if (u.target && u.target.status === 'present' && u.targetKey) {
+        byGuid.set(u.targetKey.toLowerCase(), u.target as unknown as FileRow)
+      }
     }
   }
 
@@ -125,7 +129,7 @@ export async function unityMaterialSource(
       missingSlots.push({ slot, rawPath: guid, reason: 'Texture GUID not found in project index.' })
       return
     }
-    if (!IMAGE_EXTS.has(extOf(target))) {
+    if (!isPreviewableImageExt(extOf(target))) {
       missingSlots.push({ slot, rawPath: target.relPath ?? guid, reason: 'Unsupported texture format for WebGL preview.' })
       return
     }
@@ -201,7 +205,8 @@ export async function unitySceneSource(
     if (!matFile || extOf(matFile) !== 'mat') return undefined
     const matMeta = await getMeta(matFile.id, 'unity')
     if (!matMeta || !isObj(matMeta.pbrMaterial)) return undefined
-    const matSrc = await unityMaterialSource(payload, matFile, matMeta)
+    const matGuidMap = await getGuidMap(matFile.id)
+    const matSrc = await unityMaterialSource(payload, matFile, matMeta, matGuidMap)
     if (!matSrc || matSrc.kind !== 'material') return undefined
     materials[cacheKey] = {
       material: matSrc.material as PbrMaterialData,
@@ -211,73 +216,81 @@ export async function unitySceneSource(
     return cacheKey
   }
 
-  const expandScene = async (
-    file: FileRow,
-    sceneData: UnityScene3dData,
-    parentIdxOffset: number,
-    depth: number,
-    stack: Set<string>,
-  ) => {
-    const guidMap = await getGuidMap(file.id)
-    const localIdxToGlobal = new Map<number, number>()
+  const { nodes: expandedNodes, subSceneCount: expandedSubScenes, truncated: expandedTruncated } =
+    await expandSceneGraph<UnityScene3dData, UnityScene3dData['nodes'][number], SceneResolvedNode>({
+      rootId: rootFile.id,
+      rootPayload: rootMeta.scene3d as unknown as UnityScene3dData,
+      maxNodes: MAX_SCENE_TOTAL_NODES,
+      maxDepth: MAX_SCENE_NESTING_DEPTH,
+      maxSubScenes: MAX_SCENE_TOTAL_SUBSCENES,
+      getNodes: (data) => data.nodes,
+      isTruncated: (data) => data.truncated === true,
+      getNodeParent: (sn) => sn.parent,
+      onMissingSubScene: (ref, reason) => {
+        if (reason === 'cycle') noteMissing(ref, 'cyclic prefab instance skipped')
+        else if (reason === 'depth') noteMissing(ref, 'prefab nesting limit reached')
+        else if (reason === 'cap') noteMissing(ref, 'sub-scene limit reached')
+        else noteMissing(ref, 'prefab file not found')
+      },
+      onNodeAdded: (node) => {
+        if (node.primitive || node.model) meshCount++
+        if (node.light) lightCount++
+      },
+      processNode: async ({ sceneId, node: sn, mappedParent, ancestors, canNestMore, canAddSubScene, noteSubSceneSkip }) => {
+        const guidMap = await getGuidMap(sceneId)
 
-    for (let i = 0; i < sceneData.nodes.length; i++) {
-      if (nodes.length >= MAX_SCENE_TOTAL_NODES) {
-        truncated = true
-        return
-      }
-      const sn = sceneData.nodes[i]!
-      const globalParent = sn.parent === -1 ? parentIdxOffset : (localIdxToGlobal.get(sn.parent) ?? parentIdxOffset)
-
-      let model: SceneModelAsset | undefined
-      if (sn.meshGuid) {
-        const mf = guidMap.get(sn.meshGuid.toLowerCase())
-        const fullMf = mf ? await getFile(mf.id) : null
-        model = await resolveSceneModelFile(fullMf ?? undefined, sn.meshGuid, getMeta, noteMissing)
-      }
-
-      let materialKey: string | undefined
-      if (sn.materialGuids?.length) {
-        materialKey = await resolveMaterialGuid(file.id, sn.materialGuids[0]!)
-      }
-
-      const globalIdx = nodes.length
-      nodes.push({
-        name: sn.name,
-        parent: globalParent,
-        ...(sn.visible === false ? { visible: false } : {}),
-        ...(sn.transform ? { transform: sn.transform } : {}),
-        ...(sn.primitive ? { primitive: toNeutralPrimitive(sn.primitive) } : {}),
-        ...(model ? { model } : {}),
-        ...(materialKey ? { materialKey } : {}),
-        ...(sn.light ? { light: sn.light } : {}),
-      })
-      localIdxToGlobal.set(i, globalIdx)
-      if (sn.primitive || model) meshCount++
-      if (sn.light) lightCount++
-
-      if (sn.prefabGuid) {
-        if (depth >= MAX_SCENE_NESTING_DEPTH || subSceneCount >= MAX_SCENE_TOTAL_SUBSCENES) {
-          truncated = true
-          continue
+        let model: SceneModelAsset | undefined
+        if (sn.meshGuid) {
+          const mf = guidMap.get(sn.meshGuid.toLowerCase())
+          const fullMf = mf ? await getFile(mf.id) : null
+          model = await resolveSceneModelFile(fullMf ?? undefined, sn.meshGuid, getMeta, noteMissing)
         }
-        const pf = guidMap.get(sn.prefabGuid.toLowerCase())
-        if (pf && extOf(pf) === 'prefab' && !stack.has(String(pf.id))) {
-          const full = await getFile(pf.id)
-          const pfMeta = await getMeta(pf.id, 'unity')
-          if (full && pfMeta && isObj(pfMeta.scene3d) && Array.isArray(pfMeta.scene3d.nodes)) {
-            if (pfMeta.scene3d.truncated === true) truncated = true
-            subSceneCount++
-            stack.add(String(pf.id))
-            await expandScene(full, pfMeta.scene3d as unknown as UnityScene3dData, globalIdx, depth + 1, stack)
-            stack.delete(String(pf.id))
+
+        let materialKey: string | undefined
+        if (sn.materialGuids?.length) {
+          materialKey = await resolveMaterialGuid(sceneId, sn.materialGuids[0]!)
+        }
+
+        const resolved: SceneResolvedNode = {
+          name: sn.name,
+          parent: mappedParent,
+          ...(sn.visible === false ? { visible: false } : {}),
+          ...(sn.transform ? { transform: sn.transform } : {}),
+          ...(sn.primitive ? { primitive: toNeutralPrimitive(sn.primitive) } : {}),
+          ...(model ? { model } : {}),
+          ...(materialKey ? { materialKey } : {}),
+          ...(sn.light ? { light: sn.light } : {}),
+        }
+
+        let subScene: { id: Id; ref: string; payload: UnityScene3dData } | undefined
+        if (sn.prefabGuid) {
+          const pf = guidMap.get(sn.prefabGuid.toLowerCase())
+          if (!pf || extOf(pf) !== 'prefab') {
+            noteSubSceneSkip(sn.prefabGuid, 'missing')
+          } else if (ancestors.has(String(pf.id))) {
+            noteSubSceneSkip(sn.prefabGuid, 'cycle')
+          } else if (!canNestMore) {
+            noteSubSceneSkip(sn.prefabGuid, 'depth')
+          } else if (!canAddSubScene) {
+            noteSubSceneSkip(sn.prefabGuid, 'cap')
+          } else {
+            const full = await getFile(pf.id)
+            const pfMeta = await getMeta(pf.id, 'unity')
+            if (full && pfMeta && isObj(pfMeta.scene3d) && Array.isArray(pfMeta.scene3d.nodes)) {
+              subScene = { id: full.id, ref: sn.prefabGuid, payload: pfMeta.scene3d as unknown as UnityScene3dData }
+            } else {
+              noteMissing(sn.prefabGuid, pfMeta ? 'no 3D geometry in prefab' : 'prefab not analyzed yet')
+            }
           }
         }
-      }
-    }
-  }
 
-  await expandScene(rootFile, rootMeta.scene3d as unknown as UnityScene3dData, -1, 0, new Set([String(rootFile.id)]))
+        return { node: resolved, ...(subScene ? { subScene } : {}) }
+      },
+    })
+
+  nodes.push(...expandedNodes)
+  subSceneCount = expandedSubScenes
+  if (expandedTruncated) truncated = true
   if (meshCount === 0) return null
 
   return {

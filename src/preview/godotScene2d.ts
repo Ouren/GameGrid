@@ -18,6 +18,7 @@ import {
 import { createGodotRefResolver } from './godotRefs'
 import {
   createMissingTracker,
+  expandSceneGraph,
   isSceneObj as isObj,
   type PreviewId as Id,
   type SceneFileRow as FileRow,
@@ -38,7 +39,6 @@ export async function godotScene2dSource(
 
   const { getMeta, resolveRefFile, resolveSpriteFramesFrame, resolveTextureRef } = createGodotRefResolver(payload)
 
-  const nodes: Scene2dResolvedNode[] = []
   const { missingAssets, noteMissing } = createMissingTracker()
   let truncated = false
   let spriteCount = 0
@@ -46,7 +46,6 @@ export async function godotScene2dSource(
   let tileCount = 0
   let shapeCount = 0
   let colliderCount = 0
-  let subSceneCount = 0
 
   const resolveTexRef = async (
     ownerFileId: Id,
@@ -68,27 +67,27 @@ export async function godotScene2dSource(
     return undefined
   }
 
-  const expandScene = async (
-    sceneFileId: Id,
-    sceneMeta: Record<string, unknown>,
-    mountParentIdx: number,
-    depth: number,
-    ancestors: Set<string>,
-  ): Promise<void> => {
-    const raw2d = sceneMeta.scene2d as GodotScene2dData | undefined
-    if (!isObj(raw2d) || !Array.isArray(raw2d.nodes)) return
-    if (raw2d.truncated) truncated = true
-    const extResources = Array.isArray(sceneMeta.extResources) ? sceneMeta.extResources.filter(isObj) : []
-    const localToGlobal = new Map<number, number>()
-
-    for (let i = 0; i < raw2d.nodes.length; i++) {
-      if (nodes.length >= MAX_SCENE2D_TOTAL_NODES) {
-        truncated = true
-        break
-      }
-      const n = raw2d.nodes[i] as GodotScene2dNode
-      if (!isObj(n) || typeof n.name !== 'string') continue
-      const mappedParent = i === 0 || n.parent < 0 ? mountParentIdx : (localToGlobal.get(n.parent) ?? mountParentIdx)
+  const { nodes, subSceneCount, truncated: expandedTruncated } = await expandSceneGraph<Record<string, unknown>, GodotScene2dNode, Scene2dResolvedNode>({
+    rootId: rootFile.id,
+    rootPayload: rootMeta,
+    maxNodes: MAX_SCENE2D_TOTAL_NODES,
+    maxDepth: MAX_SCENE2D_NESTING_DEPTH,
+    maxSubScenes: MAX_SCENE2D_SUBSCENES,
+    getNodes: (meta) => {
+      const raw2d = meta.scene2d as GodotScene2dData | undefined
+      return isObj(raw2d) && Array.isArray(raw2d.nodes) ? (raw2d.nodes as GodotScene2dNode[]) : null
+    },
+    isTruncated: (meta) => Boolean((meta.scene2d as GodotScene2dData | undefined)?.truncated),
+    getNodeParent: (n) => (isObj(n) && typeof n.parent === 'number' ? n.parent : -1),
+    onMissingSubScene: (ref, reason) => {
+      if (reason === 'cycle') noteMissing(ref, 'cyclic scene instance skipped')
+      else if (reason === 'depth') noteMissing(ref, 'scene nesting limit reached')
+      else if (reason === 'cap') noteMissing(ref, 'sub-scene limit reached')
+      else noteMissing(ref, 'scene file not found')
+    },
+    processNode: async ({ sceneId: sceneFileId, payload: sceneMeta, node: n, mappedParent, ancestors, canNestMore, canAddSubScene, noteSubSceneSkip }) => {
+      if (!isObj(n) || typeof n.name !== 'string') return null
+      const extResources = Array.isArray(sceneMeta.extResources) ? sceneMeta.extResources.filter(isObj) : []
 
       const resolved: Scene2dResolvedNode = {
         name: n.name,
@@ -182,43 +181,32 @@ export async function godotScene2dSource(
         tileCount += n.tileMap.cells.length
       }
 
-      let subSceneTarget: { file: FileRow; meta: Record<string, unknown> } | null = null
+      let subScene: { id: Id; ref: string; payload: Record<string, unknown> } | undefined
       if (n.instance && /\.(tscn|escn)$/i.test(n.instance.path)) {
         const target = await resolveRefFile(sceneFileId, extResources, n.instance.path, n.instance.uid)
         if (!target || target.status !== 'present' || target.class === 'code') {
           noteMissing(n.instance.path, !target || target.status !== 'present' ? 'scene file not found' : 'excluded (code)')
         } else if (ancestors.has(String(target.id))) {
-          noteMissing(n.instance.path, 'cyclic scene instance skipped')
-        } else if (depth + 1 > MAX_SCENE2D_NESTING_DEPTH) {
-          truncated = true
-          noteMissing(n.instance.path, 'scene nesting limit reached')
-        } else if (subSceneCount >= MAX_SCENE2D_SUBSCENES) {
-          truncated = true
-          noteMissing(n.instance.path, 'sub-scene limit reached')
+          noteSubSceneSkip(n.instance.path, 'cycle')
+        } else if (!canNestMore) {
+          noteSubSceneSkip(n.instance.path, 'depth')
+        } else if (!canAddSubScene) {
+          noteSubSceneSkip(n.instance.path, 'cap')
         } else {
           const subMeta = await getMeta(target.id, 'godot')
           if (subMeta && isObj(subMeta.scene2d)) {
-            subSceneTarget = { file: target, meta: subMeta }
+            subScene = { id: target.id, ref: n.instance.path, payload: subMeta }
           } else {
             noteMissing(n.instance.path, subMeta ? 'no 2D nodes in instanced scene' : 'instanced scene not analyzed yet')
           }
         }
       }
 
-      const myIdx = nodes.length
-      nodes.push(resolved)
-      localToGlobal.set(i, myIdx)
+      return { node: resolved, ...(subScene ? { subScene } : {}) }
+    },
+  })
 
-      if (subSceneTarget) {
-        subSceneCount++
-        const nextAncestors = new Set(ancestors)
-        nextAncestors.add(String(subSceneTarget.file.id))
-        await expandScene(subSceneTarget.file.id, subSceneTarget.meta, myIdx, depth + 1, nextAncestors)
-      }
-    }
-  }
-
-  await expandScene(rootFile.id, rootMeta, -1, 0, new Set([String(rootFile.id)]))
+  if (expandedTruncated) truncated = true
   if (nodes.length === 0) return null
 
   const out: GodotScene2dSource = {

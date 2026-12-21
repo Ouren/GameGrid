@@ -8,12 +8,13 @@
  */
 import type { Payload } from 'payload'
 
-import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS, HDR_IMAGE_EXTS } from '@/engine/image/exts'
+import { HDR_IMAGE_EXTS } from '@/engine/image/exts'
 import { usesOf } from '@/model/references'
 
 import {
   createPreviewLoader,
   imagePreviewUrl,
+  isPreviewableImageExt,
   isSceneObj as isObj,
   sceneExtOf as extOf,
   type PreviewId as Id,
@@ -27,8 +28,7 @@ export const godotTextureUrl = imagePreviewUrl
 
 /** True when a texture file extension can be decoded in the browser (directly or via `/image`). */
 export function isPreviewableGodotTexture(ext: string, allowHdr = false): boolean {
-  if (allowHdr && HDR_IMAGE_EXTS.has(ext)) return true
-  return BROWSER_IMAGE_EXTS.has(ext) || DECODED_IMAGE_EXTS.has(ext)
+  return isPreviewableImageExt(ext, { includeHdr: allowHdr })
 }
 
 export interface GodotRefResolver {
@@ -40,6 +40,7 @@ export interface GodotRefResolver {
     extResources: readonly Record<string, unknown>[],
     assetPath: string,
     uid?: string,
+    opts?: { kinds?: readonly string[] },
   ) => Promise<FileRow | null>
   resolveTextureRef: (
     ownerFileId: Id,
@@ -57,7 +58,7 @@ export interface GodotRefResolver {
 /** Creates a per-request cached Godot reference resolver over Payload's `files`, `file-metadata`, and `usesOf`. */
 export function createGodotRefResolver(payload: Payload): GodotRefResolver {
   const { getFile, getMeta } = createPreviewLoader(payload)
-  const usesRowsCache = new Map<string, { targetKey?: string | null; targetPath?: string | null; targetId: Id }[]>()
+  const usesRowsCache = new Map<string, { kind?: string | null; targetKey?: string | null; targetPath?: string | null; targetId: Id }[]>()
   const uidMapCache = new Map<string, Map<string, Id>>()
   const extPathCache = new WeakMap<readonly Record<string, unknown>[], Map<string, Id>>()
 
@@ -79,10 +80,10 @@ export function createGodotRefResolver(payload: Payload): GodotRefResolver {
     const cached = usesRowsCache.get(key)
     if (cached) return cached
     const uses = await usesOf(payload, key, { limit: 500 }).catch(() => [])
-    const rows: { targetKey?: string | null; targetPath?: string | null; targetId: Id }[] = []
+    const rows: { kind?: string | null; targetKey?: string | null; targetPath?: string | null; targetId: Id }[] = []
     for (const u of uses) {
       if (u.target && u.target.status === 'present') {
-        rows.push({ targetKey: u.targetKey, targetPath: u.targetPath, targetId: u.target.id })
+        rows.push({ kind: u.kind, targetKey: u.targetKey, targetPath: u.targetPath, targetId: u.target.id })
       }
     }
     usesRowsCache.set(key, rows)
@@ -104,13 +105,15 @@ export function createGodotRefResolver(payload: Payload): GodotRefResolver {
 
   const isUsableFile = (f: FileRow | null): f is FileRow => Boolean(f && f.status === 'present' && f.class !== 'code')
 
-  const resolveRefFile: GodotRefResolver['resolveRefFile'] = async (ownerFileId, extResources, assetPath, uid) => {
+  const resolveRefFile: GodotRefResolver['resolveRefFile'] = async (ownerFileId, extResources, assetPath, uid, opts) => {
     const directId = getPathMap(extResources).get(assetPath)
     if (directId !== undefined) {
       const directFile = await getFile(directId)
       if (isUsableFile(directFile)) return directFile
     }
-    const rows = await getUseRows(ownerFileId)
+    const rawRows = await getUseRows(ownerFileId)
+    const kindSet = opts?.kinds && opts.kinds.length > 0 ? new Set(opts.kinds) : null
+    const rows = kindSet ? rawRows.filter((r) => Boolean(r.kind && kindSet.has(r.kind))) : rawRows
     if (uid) {
       const hit = rows.find((r) => r.targetKey === uid)
       if (hit) {
@@ -127,6 +130,17 @@ export function createGodotRefResolver(payload: Payload): GodotRefResolver {
       if (pathHit) {
         const f = await getFile(pathHit.targetId)
         if (isUsableFile(f)) return f
+      }
+      const tail = clean.replace(/^(?:\.\.\/)+/, '')
+      if (tail && tail !== clean) {
+        const tailHit = rows.find((r) => {
+          const tp = r.targetPath?.replace(/^\.?\//, '').toLowerCase()
+          return Boolean(tp && (tp === tail || tp.endsWith(`/${tail}`)))
+        })
+        if (tailHit) {
+          const f = await getFile(tailHit.targetId)
+          if (isUsableFile(f)) return f
+        }
       }
     }
     return null

@@ -4,7 +4,16 @@
  * and cycles -> milestones.
  * Status: UNTESTED against live Linear servers (mock-HTTP unit tests only).
  */
-import { capBody, cleanRemoteString, mapHttpError, numericId, safeHttpsUrl, type TrackerHttpClient } from './httpClient'
+import {
+  capBody,
+  cleanRemoteString,
+  normalizeLabels,
+  normalizeMilestone,
+  numericId,
+  requestGraphQl,
+  safeHttpsUrl,
+  type TrackerHttpClient,
+} from './httpClient'
 import { linearDescriptor } from './tracker'
 import type {
   GetResult,
@@ -78,18 +87,8 @@ function toRemoteItem(teamKey: string, raw: LinearIssueNode): RemoteItemData | n
 }
 
 export function createLinearProvider(client: TrackerHttpClient): TaskProvider {
-  async function gql(accountId: string, query: string, variables: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const res = await client.request({
-      accountId,
-      method: 'POST',
-      path: '/graphql',
-      body: { query, variables },
-    })
-    if (res.status < 200 || res.status >= 300) mapHttpError(res)
-    const root = res.json as { data?: Record<string, unknown>; errors?: unknown[] } | null
-    if (!root || typeof root !== 'object') return {}
-    return root.data ?? {}
-  }
+  const gql = (accountId: string, query: string, variables: Record<string, unknown>) =>
+    requestGraphQl(client, accountId, '/graphql', query, variables)
 
   return {
     id: 'linear',
@@ -155,12 +154,7 @@ export function createLinearProvider(client: TrackerHttpClient): TaskProvider {
         { team: repo },
       )
       const nodes = ((data.issueLabels as { nodes?: { name?: unknown; color?: unknown }[] } | undefined)?.nodes ?? [])
-      return nodes
-        .map((l) => ({
-          name: cleanRemoteString(l.name, 64),
-          color: String(l.color ?? '').replace(/^#/, '').toLowerCase() || '888888',
-        }))
-        .filter((l) => Boolean(l.name))
+      return normalizeLabels(nodes)
     },
 
     async milestoneList(accountId: string, repo: string): Promise<{ items: RemoteMilestone[]; complete: boolean }> {
@@ -171,18 +165,16 @@ export function createLinearProvider(client: TrackerHttpClient): TaskProvider {
       )
       const nodes = ((data.cycles as { nodes?: { number?: unknown; name?: unknown; description?: unknown; endsAt?: unknown; completedAt?: unknown }[] } | undefined)?.nodes ?? [])
       const items = nodes
-        .map((c): RemoteMilestone | null => {
+        .map((c) => {
           const num = Number(c.number)
           if (!Number.isInteger(num) || num < 1) return null
-          const due = typeof c.endsAt === 'string' && c.endsAt.length >= 10 ? c.endsAt.slice(0, 10) : null
-          return {
+          return normalizeMilestone({
             number: num,
-            title: cleanRemoteString(c.name || `Cycle ${num}`, 120),
-            description: c.description ? cleanRemoteString(c.description, 2000) : null,
-            dueOn: due && /^\d{4}-\d{2}-\d{2}$/.test(due) ? due : null,
-            state: c.completedAt ? 'closed' : 'open',
-            counts: null,
-          }
+            title: c.name || `Cycle ${num}`,
+            description: c.description,
+            dueOn: c.endsAt,
+            closed: Boolean(c.completedAt),
+          })
         })
         .filter((m): m is RemoteMilestone => m !== null)
       return { items, complete: true }

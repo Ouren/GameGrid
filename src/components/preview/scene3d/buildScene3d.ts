@@ -12,6 +12,7 @@ import { hasGeometry } from '@/preview/fbxDisplay'
 import type { Scene3dSource, SceneModelAsset } from '@/preview/types'
 
 import { fitBounds } from '../animationFit'
+import { disposeTexture, loadBitmapTexture } from '../threeMedia'
 import { disposeObject, loadModelTemplate } from '../loadModel'
 import { buildPbrMaterial } from './buildMaterial'
 
@@ -259,18 +260,7 @@ export function applySubMeshOverrides(
 
 async function loadSpriteTexture(url: string, signal: AbortSignal): Promise<THREE.Texture | null> {
   try {
-    const res = await fetch(url, { signal })
-    if (!res.ok) return null
-    const blob = await res.blob()
-    const bmp = await createImageBitmap(blob)
-    if (signal.aborted) {
-      bmp.close()
-      return null
-    }
-    const tex = new THREE.Texture(bmp)
-    tex.colorSpace = THREE.SRGBColorSpace
-    tex.needsUpdate = true
-    return tex
+    return await loadBitmapTexture(url, { srgb: true, signal, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping })
   } catch {
     return null
   }
@@ -321,10 +311,7 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
     }
     for (const g of ownedGeometries) g.dispose()
     for (const m of ownedMaterials) m.dispose()
-    for (const t of ownedTextures) {
-      if (t.image && typeof (t.image as ImageBitmap).close === 'function') (t.image as ImageBitmap).close()
-      t.dispose()
-    }
+    for (const t of ownedTextures) disposeTexture(t)
     for (const tpl of loadedTemplates) disposeObject(tpl)
   }
 

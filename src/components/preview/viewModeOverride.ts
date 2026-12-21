@@ -8,6 +8,8 @@ import * as THREE from 'three'
 
 import type { ViewportPrefs } from '@/preview/viewport'
 
+import { makeWhiteFallbackTexture } from './threeMedia'
+
 type MaterialWithMaps = THREE.Material & {
   color?: THREE.Color
   map?: THREE.Texture | null
@@ -23,13 +25,6 @@ type MaterialWithMaps = THREE.Material & {
 }
 
 const CHANNEL_INDEX: Readonly<Record<'r' | 'g' | 'b', number>> = { r: 0, g: 1, b: 2 }
-
-function makeWhiteFallbackTexture(): THREE.DataTexture {
-  const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat)
-  tex.colorSpace = THREE.NoColorSpace
-  tex.needsUpdate = true
-  return tex
-}
 
 function uvTransformOf(tex: THREE.Texture | null | undefined): THREE.Matrix3 {
   if (!tex) return new THREE.Matrix3()

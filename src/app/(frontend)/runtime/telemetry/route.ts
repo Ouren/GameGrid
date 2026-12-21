@@ -5,31 +5,20 @@
  */
 import { z } from 'zod'
 
-import { getRequestProject } from '@/components/app/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { captureProjectTelemetry, getProjectTelemetry } from '@/model/telemetry'
 import { assertSameOrigin } from '@/runtime/http'
+import { json, parseJsonBody, queryError, resolveRuntimeProjectId } from '@/runtime/jsonRoute'
 
 export const dynamic = 'force-dynamic'
 
-const NO_STORE = { 'Cache-Control': 'no-store' } as const
-
 export async function GET(req: Request) {
-  const url = new URL(req.url)
-  const rawPid = url.searchParams.get('projectId')
-  const payload = await getAppPayload()
-  let projectId: number
-  if (rawPid !== null && rawPid.trim() !== '') {
-    if (!/^\d{1,15}$/.test(rawPid.trim())) {
-      return Response.json({ error: 'Invalid projectId.' }, { status: 400, headers: NO_STORE })
-    }
-    projectId = Number(rawPid.trim())
-  } else {
-    projectId = Number((await getRequestProject(payload)).id)
-  }
-
-  const summary = await getProjectTelemetry(payload, projectId)
-  return Response.json(summary, { status: 200, headers: NO_STORE })
+  return queryError('telemetry', async () => {
+    const payload = await getAppPayload()
+    const projectId = await resolveRuntimeProjectId(req, payload)
+    const summary = await getProjectTelemetry(payload, projectId)
+    return json(summary, 200)
+  })
 }
 
 const postSchema = z.object({
@@ -41,19 +30,14 @@ export async function POST(req: Request) {
   const denied = assertSameOrigin(req)
   if (denied) return denied
 
-  let body: z.infer<typeof postSchema> = {}
-  try {
-    const parsed = postSchema.safeParse((await req.json().catch(() => ({}))) as unknown)
-    if (!parsed.success) {
-      return Response.json({ error: 'Invalid telemetry request.' }, { status: 400, headers: NO_STORE })
-    }
-    body = parsed.data
-  } catch {
-    return Response.json({ error: 'Invalid JSON request body.' }, { status: 400, headers: NO_STORE })
-  }
-
-  const payload = await getAppPayload()
-  const projectId = body.projectId ?? Number((await getRequestProject(payload)).id)
-  const result = await captureProjectTelemetry(payload, projectId, { label: body.label })
-  return Response.json(result, { status: 201, headers: NO_STORE })
+  return queryError('telemetry', async () => {
+    const body = await parseJsonBody(req, postSchema, {
+      allowEmpty: true,
+      errorMessage: 'Invalid telemetry request.',
+    })
+    const payload = await getAppPayload()
+    const projectId = await resolveRuntimeProjectId(req, payload, { explicitId: body.projectId })
+    const result = await captureProjectTelemetry(payload, projectId, { label: body.label })
+    return json(result, 201)
+  })
 }

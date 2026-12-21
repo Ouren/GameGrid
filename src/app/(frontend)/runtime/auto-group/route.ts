@@ -6,41 +6,30 @@
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 
-import { getRequestProject } from '@/components/app/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { applyAutoGroupProposals, buildProjectAutoGroupPlan, MAX_APPLY_PROPOSALS } from '@/model/autoGroup'
 import { ASSET_TYPES } from '@/naming/assetFromFiles'
 import { assertSameOrigin } from '@/runtime/http'
+import { json, parseJsonBody, queryError, resolveRuntimeProjectId } from '@/runtime/jsonRoute'
 
 export const dynamic = 'force-dynamic'
 
-const NO_STORE = { 'Cache-Control': 'no-store' } as const
-
 export async function GET(req: Request) {
-  const url = new URL(req.url)
-  const rawPid = url.searchParams.get('projectId')
-  const sourceId = url.searchParams.get('sourceId')?.trim() || undefined
-  const folder = url.searchParams.get('folder')?.trim() || undefined
-  const includeSingles = url.searchParams.get('includeSingles') === '1'
+  return queryError('auto-group', async () => {
+    const url = new URL(req.url)
+    const sourceId = url.searchParams.get('sourceId')?.trim() || undefined
+    const folder = url.searchParams.get('folder')?.trim() || undefined
+    const includeSingles = url.searchParams.get('includeSingles') === '1'
 
-  const payload = await getAppPayload()
-  let projectId: number
-  if (rawPid !== null && rawPid.trim() !== '') {
-    if (!/^\d{1,15}$/.test(rawPid.trim())) {
-      return Response.json({ error: 'Invalid projectId.' }, { status: 400, headers: NO_STORE })
-    }
-    projectId = Number(rawPid.trim())
-  } else {
-    const project = await getRequestProject(payload)
-    projectId = Number(project.id)
-  }
-
-  const plan = await buildProjectAutoGroupPlan(payload, projectId, {
-    sourceId: sourceId && /^\d+$/.test(sourceId) ? sourceId : undefined,
-    folder,
-    includeSingles,
+    const payload = await getAppPayload()
+    const projectId = await resolveRuntimeProjectId(req, payload)
+    const plan = await buildProjectAutoGroupPlan(payload, projectId, {
+      sourceId: sourceId && /^\d+$/.test(sourceId) ? sourceId : undefined,
+      folder,
+      includeSingles,
+    })
+    return json(plan, 200)
   })
-  return Response.json(plan, { status: 200, headers: NO_STORE })
 }
 
 const positiveInt = z.number().int().positive()
@@ -74,28 +63,19 @@ export async function POST(req: Request) {
   const denied = assertSameOrigin(req)
   if (denied) return denied
 
-  let body: z.infer<typeof applySchema>
-  try {
-    const parsed = applySchema.safeParse((await req.json()) as unknown)
-    if (!parsed.success) {
-      return Response.json(
-        { error: 'Invalid auto-group request payload.' },
-        { status: 400, headers: NO_STORE },
-      )
-    }
-    body = parsed.data
-  } catch {
-    return Response.json({ error: 'Invalid JSON request body.' }, { status: 400, headers: NO_STORE })
-  }
+  return queryError('auto-group', async () => {
+    const body = await parseJsonBody(req, applySchema, {
+      errorMessage: 'Invalid auto-group request payload.',
+    })
+    const payload = await getAppPayload()
+    const projectId = await resolveRuntimeProjectId(req, payload, { explicitId: body.projectId })
+    const result = await applyAutoGroupProposals(payload, projectId, body.proposals)
 
-  const payload = await getAppPayload()
-  const projectId = body.projectId ?? Number((await getRequestProject(payload)).id)
-  const result = await applyAutoGroupProposals(payload, projectId, body.proposals)
+    revalidatePath('/assets')
+    revalidatePath('/versions')
+    revalidatePath('/files')
+    revalidatePath('/')
 
-  revalidatePath('/assets')
-  revalidatePath('/versions')
-  revalidatePath('/files')
-  revalidatePath('/')
-
-  return Response.json(result, { status: 200, headers: NO_STORE })
+    return json(result, 200)
+  })
 }

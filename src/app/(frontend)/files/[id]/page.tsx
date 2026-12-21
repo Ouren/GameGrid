@@ -32,7 +32,8 @@ import { FactsCard } from '@/components/app/FactsCard'
 import { UsedByPanel, UsesPanel } from '@/components/app/ReferencePanels'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { loadFileInspection } from '@/model/fileInspection'
-import { effectiveTags, versionsForFile } from '@/model'
+import { versionsForFile } from '@/model/review'
+import { effectiveTagsWithHidden } from '@/model/tags'
 import { evaluateSceneBreakdown } from '@/model/breakdown'
 import { SIDECAR_KINDS, USES_LIMIT, usedBy, usesOf } from '@/model/references'
 import { PinWorkButton } from '@/components/app/PinWorkButton'
@@ -63,16 +64,9 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const sizeUnits = (await getRequestProfile(payload).catch(() => null))?.prefs.units.fileSize ?? 'iec'
   const isCode = file.class === 'code'
 
-  const [versions, tags, hiddenOverrides, metadata, { source, links }, uses, used, importOf, unityMetaOf, vcsLocks] = await Promise.all([
+  const [versions, tagData, metadata, { source, links }, uses, used, importOf, unityMetaOf, vcsLocks] = await Promise.all([
     versionsForFile(payload, id),
-    effectiveTags(payload, { relationTo: 'files', value: id }),
-    payload.find({
-      collection: 'tag-overrides',
-      where: { and: [{ targetKey: { equals: `files:${id}` } }, { action: { equals: 'remove' } }] },
-      limit: 0,
-      pagination: false,
-      depth: 1,
-    }),
+    effectiveTagsWithHidden(payload, { relationTo: 'files', value: id }),
     payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: String(id) } }, limit: 0, pagination: false, depth: 0 }),
     getFilePageWithLinks(payload, file),
     // Index lookups only: nothing is read from the file, so code files get them too.
@@ -117,8 +111,8 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const showUsedBy = used.rows.length > 0 || uses.length > 0 || inspection.emitsReferences
   const linked = await loadLinkedFiles(payload, id, file.relPath, linksRow?.data)
   const naming = await loadNamingView(payload, file.sourceId, namingRow?.data)
+  const { tags, hidden } = tagData
   const isStale = tags.some((t) => t.name === STALE_TAG)
-  const hidden = hiddenOverrides.docs.map((o) => (typeof o.tag === 'object' && o.tag ? o.tag.name : '')).filter(Boolean)
   const linksCount = versions.length + linked.madeFrom.length + linked.exportsTotal + uses.length + used.total
   const tasksCount = tasks.tasks.length
 

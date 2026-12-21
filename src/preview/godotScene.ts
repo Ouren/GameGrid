@@ -22,6 +22,7 @@ import { godotPbrTextureSlots, resolveGodotTextureMap, withNeutralPbrFlags } fro
 import { createGodotRefResolver } from './godotRefs'
 import {
   createMissingTracker,
+  expandSceneGraph,
   isSceneObj as isObj,
   MAX_MATERIALS_TOTAL,
   resolveSceneModelFile,
@@ -53,7 +54,6 @@ export async function godotSceneSource(
   const resolver = createGodotRefResolver(payload)
   const { getMeta, resolveRefFile, resolveSpriteFramesFrame, resolveTextureRef } = resolver
 
-  const nodes: SceneResolvedNode[] = []
   const materials: Record<string, SceneResolvedMaterial> = {}
   const { missingAssets, noteMissing } = createMissingTracker()
   const extMatKeyByFile = new Map<string, string | null>()
@@ -61,7 +61,6 @@ export async function godotSceneSource(
   let truncated = false
   let meshCount = 0
   let lightCount = 0
-  let subSceneCount = 0
   let colliderCount = 0
 
   const ensureSubMaterial = async (
@@ -164,29 +163,34 @@ export async function godotSceneSource(
     return out
   }
 
-  const expandScene = async (
-    sceneFileId: Id,
-    sceneMeta: Record<string, unknown>,
-    mountParentIdx: number,
-    depth: number,
-    ancestors: Set<string>,
-  ): Promise<void> => {
-    const raw3d = sceneMeta.scene3d as GodotScene3dData | undefined
-    if (!isObj(raw3d) || !Array.isArray(raw3d.nodes)) return
-    if (raw3d.truncated) truncated = true
+  const { nodes, subSceneCount, truncated: expandedTruncated } = await expandSceneGraph<Record<string, unknown>, GodotSceneNode, SceneResolvedNode>({
+    rootId: rootFile.id,
+    rootPayload: rootMeta,
+    maxNodes: MAX_SCENE_TOTAL_NODES,
+    maxDepth: MAX_SCENE_NESTING_DEPTH,
+    maxSubScenes: MAX_SCENE_TOTAL_SUBSCENES,
+    getNodes: (meta) => {
+      const raw3d = meta.scene3d as GodotScene3dData | undefined
+      return isObj(raw3d) && Array.isArray(raw3d.nodes) ? (raw3d.nodes as GodotSceneNode[]) : null
+    },
+    isTruncated: (meta) => Boolean((meta.scene3d as GodotScene3dData | undefined)?.truncated),
+    getNodeParent: (n) => (isObj(n) && typeof n.parent === 'number' ? n.parent : -1),
+    onMissingSubScene: (ref, reason) => {
+      if (reason === 'cycle') noteMissing(ref, 'cyclic scene instance skipped')
+      else if (reason === 'depth') noteMissing(ref, 'scene nesting limit reached')
+      else if (reason === 'cap') noteMissing(ref, 'sub-scene limit reached')
+      else noteMissing(ref, 'scene file not found')
+    },
+    onNodeAdded: (resolved) => {
+      if (resolved.collider && (resolved.primitive || resolved.model)) colliderCount++
+      else if (resolved.primitive || resolved.model || resolved.sprite3d || resolved.label3d) meshCount++
+      if (resolved.light) lightCount++
+    },
+    processNode: async ({ sceneId: sceneFileId, payload: sceneMeta, node: n, mappedParent, ancestors, canNestMore, canAddSubScene, noteSubSceneSkip }) => {
+      if (!isObj(n) || typeof n.name !== 'string') return null
+      const raw3d = sceneMeta.scene3d as GodotScene3dData
+      const extResources = Array.isArray(sceneMeta.extResources) ? sceneMeta.extResources.filter(isObj) : []
 
-    const extResources = Array.isArray(sceneMeta.extResources) ? sceneMeta.extResources.filter(isObj) : []
-    const localToGlobal = new Map<number, number>()
-
-    for (let i = 0; i < raw3d.nodes.length; i++) {
-      if (nodes.length >= MAX_SCENE_TOTAL_NODES) {
-        truncated = true
-        break
-      }
-      const n = raw3d.nodes[i] as GodotSceneNode
-      if (!isObj(n) || typeof n.name !== 'string') continue
-
-      const mappedParent = i === 0 || n.parent < 0 ? mountParentIdx : (localToGlobal.get(n.parent) ?? mountParentIdx)
       const resolved: SceneResolvedNode = {
         name: n.name,
         ...(n.type ? { type: n.type } : {}),
@@ -226,7 +230,7 @@ export async function godotSceneSource(
         if (Object.keys(surfKeys).length > 0) resolved.surfaceMaterialKeys = surfKeys
       }
 
-      let subSceneTarget: { file: FileRow; meta: Record<string, unknown> } | null = null
+      let subScene: { id: Id; ref: string; payload: Record<string, unknown> } | undefined
 
       if (n.instance) {
         if (/\.(tscn|escn)$/i.test(n.instance.path)) {
@@ -234,17 +238,15 @@ export async function godotSceneSource(
           if (!target || target.status !== 'present' || target.class === 'code') {
             noteMissing(n.instance.path, !target || target.status !== 'present' ? 'scene file not found' : 'excluded (code)')
           } else if (ancestors.has(String(target.id))) {
-            noteMissing(n.instance.path, 'cyclic scene instance skipped')
-          } else if (depth + 1 > MAX_SCENE_NESTING_DEPTH) {
-            truncated = true
-            noteMissing(n.instance.path, 'scene nesting limit reached')
-          } else if (subSceneCount >= MAX_SCENE_TOTAL_SUBSCENES) {
-            truncated = true
-            noteMissing(n.instance.path, 'sub-scene limit reached')
+            noteSubSceneSkip(n.instance.path, 'cycle')
+          } else if (!canNestMore) {
+            noteSubSceneSkip(n.instance.path, 'depth')
+          } else if (!canAddSubScene) {
+            noteSubSceneSkip(n.instance.path, 'cap')
           } else {
             const subMeta = await getMeta(target.id, 'godot')
             if (subMeta && isObj(subMeta.scene3d)) {
-              subSceneTarget = { file: target, meta: subMeta }
+              subScene = { id: target.id, ref: n.instance.path, payload: subMeta }
             } else {
               noteMissing(n.instance.path, subMeta ? 'no 3D geometry in instanced scene' : 'instanced scene not analyzed yet')
             }
@@ -272,25 +274,11 @@ export async function godotSceneSource(
         }
       }
 
-      const myIdx = nodes.length
-      nodes.push(resolved)
-      localToGlobal.set(i, myIdx)
+      return { node: resolved, ...(subScene ? { subScene } : {}) }
+    },
+  })
 
-      if (resolved.collider && (resolved.primitive || resolved.model)) colliderCount++
-      else if (resolved.primitive || resolved.model || resolved.sprite3d || resolved.label3d) meshCount++
-      if (resolved.light) lightCount++
-
-      if (subSceneTarget) {
-        subSceneCount++
-        const nextAncestors = new Set(ancestors)
-        nextAncestors.add(String(subSceneTarget.file.id))
-        await expandScene(subSceneTarget.file.id, subSceneTarget.meta, myIdx, depth + 1, nextAncestors)
-      }
-    }
-  }
-
-  await expandScene(rootFile.id, rootMeta, -1, 0, new Set([String(rootFile.id)]))
-
+  if (expandedTruncated) truncated = true
   if (meshCount === 0 && colliderCount === 0) return null
 
   let environment: SceneEnvironment | undefined = isObj(rootMeta.scene3d.environment)

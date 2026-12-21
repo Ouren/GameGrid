@@ -14,7 +14,7 @@ import type { GodotShaderSource } from '@/preview/types'
 import type { ViewportPrefs } from '@/preview/viewport'
 
 import { buildProceduralTexture, makeTestTexture, type BuiltinTestTexture } from '../scene3d/proceduralTextures'
-import type { PreviewShape } from '../scene3d/buildMaterial'
+import { disposeTexture, loadBitmapTexture, makePreviewShapeGeometry, type PreviewShape } from '../threeMedia'
 
 export interface UniformValueMap {
   [name: string]: boolean | number | number[] | string
@@ -43,33 +43,6 @@ export interface BuiltGodotShader {
   dispose: () => void
 }
 
-function makeShaderGeometry(shape: PreviewShape): THREE.BufferGeometry {
-  let g: THREE.BufferGeometry
-  switch (shape) {
-    case 'cube':
-      g = new THREE.BoxGeometry(1.5, 1.5, 1.5, 24, 24, 24)
-      break
-    case 'cylinder':
-      g = new THREE.CylinderGeometry(0.85, 0.85, 1.65, 64, 24)
-      break
-    case 'plane':
-      g = new THREE.PlaneGeometry(2.0, 2.0, 48, 48)
-      break
-    case 'torus-knot':
-      g = new THREE.TorusKnotGeometry(0.62, 0.22, 160, 32)
-      break
-    default:
-      g = new THREE.SphereGeometry(0.95, 64, 48)
-      break
-  }
-  try {
-    g.computeTangents()
-  } catch {
-    // Fallback tangent computed in vertex shader when unavailable.
-  }
-  return g
-}
-
 async function fetchTextCapped(url: string, maxBytes: number, signal: AbortSignal): Promise<string | null> {
   const res = await fetch(url, { signal })
   if (!res.ok) return null
@@ -79,31 +52,10 @@ async function fetchTextCapped(url: string, maxBytes: number, signal: AbortSigna
 }
 
 async function loadImageTex(url: string, srgb: boolean, hints: string[], signal: AbortSignal): Promise<THREE.Texture | null> {
-  const res = await fetch(url, { signal })
-  if (!res.ok) return null
-  const blob = await res.blob()
-  if (signal.aborted) return null
-  let bmp: ImageBitmap
-  try {
-    bmp = await createImageBitmap(blob)
-  } catch {
-    return null
-  }
-  if (signal.aborted) {
-    bmp.close()
-    return null
-  }
-  const tex = new THREE.Texture(bmp)
-  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
   const repeat = hints.includes('repeat_enable') || !hints.includes('repeat_disable')
-  tex.wrapS = tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping
+  const wrap = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping
   const nearest = hints.some((h) => h.startsWith('filter_nearest'))
-  tex.magFilter = nearest ? THREE.NearestFilter : THREE.LinearFilter
-  tex.minFilter = nearest ? THREE.NearestFilter : THREE.LinearMipmapLinearFilter
-  if (nearest) tex.generateMipmaps = false
-  tex.flipY = true
-  tex.needsUpdate = true
-  return tex
+  return loadBitmapTexture(url, { srgb, signal, wrapS: wrap, wrapT: wrap, nearest, flipY: true })
 }
 
 function srgbToLinear(c: number): number {
@@ -236,7 +188,7 @@ export async function buildGodotShaderScene(
   }
 
   if (signal.aborted) {
-    for (const t of ownedTextures) t.dispose()
+    for (const t of ownedTextures) disposeTexture(t)
     return { ok: false, reason: 'aborted', warnings: [] }
   }
 
@@ -278,7 +230,7 @@ export async function buildGodotShaderScene(
     ? new THREE.SphereGeometry(6, 48, 32)
     : is2d
       ? new THREE.PlaneGeometry(2.0, 2.0, 32, 32)
-      : makeShaderGeometry(initialShape)
+      : makePreviewShapeGeometry(initialShape)
 
   const mesh = new THREE.Mesh(currentGeo, material)
   if (!isSky) mesh.position.y = 1.0
@@ -335,7 +287,7 @@ export async function buildGodotShaderScene(
       },
       setShape: (shape) => {
         if (isSky || is2d) return
-        const next = makeShaderGeometry(shape)
+        const next = makePreviewShapeGeometry(shape)
         mesh.geometry = next
         currentGeo.dispose()
         currentGeo = next
@@ -343,10 +295,7 @@ export async function buildGodotShaderScene(
       dispose: () => {
         currentGeo.dispose()
         material.dispose()
-        for (const t of ownedTextures) {
-          if (t.image && typeof (t.image as ImageBitmap).close === 'function') (t.image as ImageBitmap).close()
-          t.dispose()
-        }
+        for (const t of ownedTextures) disposeTexture(t)
       },
     },
   }

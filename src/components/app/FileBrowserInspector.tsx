@@ -5,22 +5,24 @@ import { useMediaQuery } from '@mantine/hooks'
 import Link from 'next/link'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { EnginePathHint } from '@/lib/enginePaths'
 import type { FileKind } from '@/lib/fileKind'
-import type { BudgetEvaluation } from '@/model/budgets'
-import type { FileSpecs } from '@/model/fileSpecs'
-import type { VcsLockEntry } from '@/model/vcsLockTypes'
 
 import { BudgetStrip } from './BudgetStrip'
-import { FactsCard, type FactsBlock } from './FactsCard'
+import { FactsCard } from './FactsCard'
 import { formatSize } from './format'
 import { OpenReveal } from './OpenReveal'
-import { REVIEW_ORDER, REVIEW_UI, ReviewBadge, type ReviewStatusUi } from './ReviewBadge'
+import { REVIEW_ORDER, REVIEW_UI, ReviewBadge } from './ReviewBadge'
 import { VcsLockBadge } from './VcsLockBadge'
+import type {
+  FileInspectorPayload,
+  FileInspectorVersion,
+  ReviewStatusUi,
+} from '@/model/fileInspectionTypes'
+
 import { changeReview } from './reviewActions'
 import { useFocusFile } from './runtimeActivity'
 import { SpecCard } from './SpecCard'
-import { TagEditor, type EditableTag } from './TagEditor'
+import { TagEditor } from './TagEditor'
 import { TypeIcon } from './TypeIcon'
 
 /** Delay after selection settles before fetching /files/:id/inspector. */
@@ -29,39 +31,8 @@ export const INSPECTOR_DEBOUNCE_MS = 180
 /** Delay after selection settles before notifying /runtime/focus for thumbnail prioritisation. */
 export const FOCUS_DEBOUNCE_MS = 275
 
-export interface FileInspectorVersion {
-  id: number
-  number: number
-  label: string
-  reviewStatus: ReviewStatusUi
-  assetId: number
-  assetName: string
-}
-
-export interface FileInspectorData {
-  id: number
-  sourceId: string
-  name: string
-  relPath: string
-  ext: string
-  assetType: string
-  class: string
-  status: string
-  size: number
-  mtimeMs: number
-  isCode: boolean
-  thumbnailUrl: string | null
-  subtype: string | null
-  kindHint: FileKind | null
-  engineHint: EnginePathHint | null
-  tags: EditableTag[]
-  hiddenTags: string[]
-  latestVersion: FileInspectorVersion | null
-  specs: FileSpecs
-  budgetEval: BudgetEvaluation | null
-  facts: FactsBlock[]
-  vcsLock?: VcsLockEntry | null
-}
+export type { FileInspectorVersion }
+export type FileInspectorData = FileInspectorPayload
 
 export interface FileInspectorRowHint {
   id: number
@@ -235,7 +206,7 @@ export function FileBrowserInspector({
             setFetchState({ kind: 'error', fileId: targetId, message: msg })
             return
           }
-          const payload = (await res.json()) as FileInspectorData
+          const payload = (await res.json()) as FileInspectorPayload
           if (controller.signal.aborted || seq !== reqSeqRef.current) return
           setFetchState({ kind: 'loaded', fileId: targetId, data: payload })
         } catch (err) {

@@ -8,6 +8,7 @@ import type { ModelSource } from '@/preview/types'
 import { mapDaeUri, mapFbxUri, mapGltfUri } from '@/preview/uri'
 
 import { fitBounds, isStaticClip } from './animationFit'
+import { disposeTexture } from './threeMedia'
 import { addLegacyTextureHandler } from './legacyTextureLoader'
 import { loadObj, loadPly, loadStl, trackLoading, type LateTextures } from './loadSimpleModels'
 import { attachMeshoptIfNeeded } from './meshoptGuard'
@@ -38,10 +39,7 @@ export function disposeObject(root: THREE.Object3D): void {
     const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
     for (const m of mats) {
       for (const v of Object.values(m)) {
-        if (v instanceof THREE.Texture) {
-          if (v.image && typeof (v.image as ImageBitmap).close === 'function') (v.image as ImageBitmap).close()
-          v.dispose()
-        }
+        if (v instanceof THREE.Texture) disposeTexture(v)
       }
       m.dispose()
     }

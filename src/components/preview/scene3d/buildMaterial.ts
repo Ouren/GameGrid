@@ -5,21 +5,21 @@
 import * as THREE from 'three'
 
 import type { BlendMode, CullMode, PbrMaterialData, SkyMaterialData, TextureFilter } from '@/engine/scene3d'
-import { HDR_HEADER_MAX_BYTES, readHdrExrInfo } from '@/engine/image/hdrExr'
 import type { MaterialSource } from '@/preview/types'
 
-import { HDR_VIEWER_MAX_PIXELS } from '../hdrTonemap'
+import {
+  disposeTexture,
+  hdrBufferToPanoramaTexture,
+  loadBitmapTexture,
+  loadHdrExrBuffer,
+  makePreviewShapeGeometry,
+  makeWhiteFallbackTexture,
+  PREVIEW_SHAPES,
+  type PreviewShape,
+} from '../threeMedia'
 import { buildProceduralTexture, extractChannelTexture, makeMissingTexture, makeTestTexture } from './proceduralTextures'
 
-export type PreviewShape = 'sphere' | 'cube' | 'cylinder' | 'plane' | 'torus-knot'
-
-export const PREVIEW_SHAPES: readonly { id: PreviewShape; label: string }[] = [
-  { id: 'sphere', label: 'Sphere' },
-  { id: 'cube', label: 'Cube' },
-  { id: 'cylinder', label: 'Cylinder' },
-  { id: 'plane', label: 'Plane' },
-  { id: 'torus-knot', label: 'Torus Knot' },
-]
+export { PREVIEW_SHAPES, type PreviewShape }
 
 export interface BuiltMaterial {
   scene: THREE.Group
@@ -39,46 +39,6 @@ export interface BuiltMaterial {
   setNormalFormat: (format: 'gl' | 'dx') => void
   /** Updates vertex displacement scale live when a height map is attached. */
   setDisplacementScale: (scale: number) => void
-}
-
-function makeGeometry(shape: PreviewShape, highDetail = false): THREE.BufferGeometry {
-  let g: THREE.BufferGeometry
-  switch (shape) {
-    case 'cube':
-      g = highDetail
-        ? new THREE.BoxGeometry(1.5, 1.5, 1.5, 48, 48, 48)
-        : new THREE.BoxGeometry(1.5, 1.5, 1.5, 16, 16, 16)
-      break
-    case 'cylinder':
-      g = highDetail
-        ? new THREE.CylinderGeometry(0.85, 0.85, 1.65, 96, 48)
-        : new THREE.CylinderGeometry(0.85, 0.85, 1.65, 64, 16)
-      break
-    case 'plane':
-      g = highDetail
-        ? new THREE.PlaneGeometry(2.0, 2.0, 96, 96)
-        : new THREE.PlaneGeometry(2.0, 2.0, 32, 32)
-      break
-    case 'torus-knot':
-      g = highDetail
-        ? new THREE.TorusKnotGeometry(0.62, 0.22, 192, 48)
-        : new THREE.TorusKnotGeometry(0.62, 0.22, 160, 32)
-      break
-    default:
-      g = highDetail
-        ? new THREE.SphereGeometry(0.95, 128, 96)
-        : new THREE.SphereGeometry(0.95, 64, 48)
-      break
-  }
-  // AO maps in Three.js sample uv1 (or uv in newer versions); duplicating uv ensures compatibility.
-  const uv = g.getAttribute('uv')
-  if (uv && !g.getAttribute('uv1')) g.setAttribute('uv1', uv)
-  try {
-    g.computeTangents()
-  } catch {
-    // Non-indexed or degenerate geometry: normal maps fall back to derivative tangents.
-  }
-  return g
 }
 
 function applyFilter(tex: THREE.Texture, filter: TextureFilter): void {
@@ -113,77 +73,12 @@ function toThreeBlending(blend: BlendMode): THREE.Blending {
 }
 
 async function loadImageTexture(url: string, srgb: boolean, signal: AbortSignal, flipY = true): Promise<THREE.Texture | null> {
-  const res = await fetch(url, { signal })
-  if (!res.ok) return null
-  const blob = await res.blob()
-  if (signal.aborted) return null
-  let bmp: ImageBitmap
-  try {
-    bmp = await createImageBitmap(blob)
-  } catch {
-    return null
-  }
-  if (signal.aborted) {
-    bmp.close()
-    return null
-  }
-  const tex = new THREE.Texture(bmp)
-  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-  tex.flipY = flipY
-  tex.needsUpdate = true
-  return tex
+  return loadBitmapTexture(url, { srgb, signal, flipY })
 }
 
 async function loadHdrPanoramaTexture(url: string, format: 'hdr' | 'exr', signal: AbortSignal): Promise<THREE.Texture | null> {
-  const res = await fetch(url, { signal })
-  if (!res.ok) return null
-  const buffer = await res.arrayBuffer()
-  if (signal.aborted) return null
-
-  const headerSlice = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, HDR_HEADER_MAX_BYTES))
-  const header = readHdrExrInfo(headerSlice, format)
-  if (header.width * header.height > HDR_VIEWER_MAX_PIXELS) return null
-
-  try {
-    let parsed: {
-      width: number
-      height: number
-      data: Float32Array | Uint16Array
-      format?: THREE.PixelFormat
-      colorSpace?: THREE.ColorSpace
-      flipY?: boolean
-    }
-    if (format === 'exr') {
-      const { EXRLoader } = await import('three/examples/jsm/loaders/EXRLoader.js')
-      const loader = new EXRLoader()
-      loader.setDataType(THREE.FloatType)
-      parsed = loader.parse(buffer) as unknown as typeof parsed
-    } else {
-      const { HDRLoader } = await import('three/examples/jsm/loaders/HDRLoader.js')
-      const loader = new HDRLoader()
-      loader.setDataType(THREE.FloatType)
-      parsed = loader.parse(buffer) as unknown as typeof parsed
-    }
-    if (signal.aborted) return null
-    const tex = new THREE.DataTexture(
-      parsed.data,
-      parsed.width,
-      parsed.height,
-      parsed.format ?? THREE.RGBAFormat,
-      THREE.FloatType,
-    )
-    tex.mapping = THREE.EquirectangularReflectionMapping
-    tex.colorSpace = parsed.colorSpace ?? THREE.LinearSRGBColorSpace
-    tex.flipY = parsed.flipY ?? (format === 'hdr')
-    tex.minFilter = THREE.LinearFilter
-    tex.magFilter = THREE.LinearFilter
-    tex.generateMipmaps = false
-    tex.needsUpdate = true
-    return tex
-  } catch {
-    return null
-  }
+  const res = await loadHdrExrBuffer(url, format, signal)
+  return res.ok ? hdrBufferToPanoramaTexture(res.data) : null
 }
 
 function buildSkyMaterial(sky: SkyMaterialData, panoTex: THREE.Texture | null): THREE.Material {
@@ -238,11 +133,6 @@ function buildSkyMaterial(sky: SkyMaterialData, panoTex: THREE.Texture | null): 
   })
 }
 
-function disposeTexture(t: THREE.Texture): void {
-  if (t.image && typeof (t.image as ImageBitmap).close === 'function') (t.image as ImageBitmap).close()
-  t.dispose()
-}
-
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, Number.isFinite(n) ? n : min))
 
 export interface DetailUniforms {
@@ -266,13 +156,6 @@ const DETAIL_BLEND_INDEX: Readonly<Record<'mix' | 'add' | 'sub' | 'mul', number>
   add: 1,
   sub: 2,
   mul: 3,
-}
-
-function makeWhiteFallbackTexture(): THREE.DataTexture {
-  const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat)
-  tex.colorSpace = THREE.NoColorSpace
-  tex.needsUpdate = true
-  return tex
 }
 
 function attachDetailMapShader(mat: THREE.MeshPhysicalMaterial, uniforms: DetailUniforms): void {
@@ -722,7 +605,7 @@ export async function buildMaterialScene(
     pbr.detailUvScale?.[1] ?? 4,
   ]
 
-  let currentGeo = makeGeometry(initialShape, builtPbr.hasHeightMap)
+  let currentGeo = makePreviewShapeGeometry(initialShape, { highDetail: builtPbr.hasHeightMap })
   const mesh = new THREE.Mesh(currentGeo, threeMat)
   mesh.position.y = 1.0
   mesh.castShadow = true
@@ -738,7 +621,7 @@ export async function buildMaterialScene(
     hasNormalMap: builtPbr.hasNormalMap,
     hasHeightMap: builtPbr.hasHeightMap,
     setShape: (nextShape: PreviewShape) => {
-      const nextGeo = makeGeometry(nextShape, builtPbr.hasHeightMap)
+      const nextGeo = makePreviewShapeGeometry(nextShape, { highDetail: builtPbr.hasHeightMap })
       mesh.geometry = nextGeo
       currentGeo.dispose()
       currentGeo = nextGeo

@@ -6,7 +6,7 @@
  */
 import type { Payload } from 'payload'
 
-import { DECODED_IMAGE_EXTS } from '@/engine/image/exts'
+import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS, HDR_IMAGE_EXTS } from '@/engine/image/exts'
 import { SCENE_MODEL_MAX_BYTES } from '@/engine/scene3d'
 
 import type { SceneModelAsset } from './types'
@@ -28,6 +28,127 @@ export const MAX_MATERIALS_TOTAL = 64
 export const MODEL_EXTS = new Set(['glb', 'gltf', 'fbx', 'obj', 'stl', 'ply', 'dae'])
 
 export const sceneRawUrl = (id: PreviewId): string => `/files/${id}/raw`
+
+/** True when a file extension can be rendered directly in the browser or decoded via `/files/:id/image`. */
+export function isPreviewableImageExt(ext: string, opts?: { includeHdr?: boolean }): boolean {
+  const clean = ext.replace(/^\./, '').toLowerCase()
+  if (opts?.includeHdr && HDR_IMAGE_EXTS.has(clean)) return true
+  return BROWSER_IMAGE_EXTS.has(clean) || DECODED_IMAGE_EXTS.has(clean)
+}
+
+export type SubSceneSkipReason = 'missing' | 'cycle' | 'depth' | 'cap'
+
+export interface ExpandSceneNodeResult<OutNode, SubScene> {
+  node: OutNode
+  subScene?: {
+    id: PreviewId
+    ref: string
+    payload: SubScene
+  }
+}
+
+export interface ExpandSceneGraphOptions<ScenePayload, RawNode, OutNode> {
+  rootId: PreviewId
+  rootPayload: ScenePayload
+  maxNodes: number
+  maxDepth: number
+  maxSubScenes: number
+  getNodes: (payload: ScenePayload) => readonly RawNode[] | null | undefined
+  isTruncated?: (payload: ScenePayload) => boolean
+  getNodeParent: (node: RawNode, localIndex: number) => number
+  processNode: (ctx: {
+    sceneId: PreviewId
+    payload: ScenePayload
+    node: RawNode
+    localIndex: number
+    mappedParent: number
+    depth: number
+    ancestors: ReadonlySet<string>
+    canNestMore: boolean
+    canAddSubScene: boolean
+    noteSubSceneSkip: (ref: string, reason: SubSceneSkipReason) => void
+  }) => Promise<ExpandSceneNodeResult<OutNode, ScenePayload> | null>
+  onNodeAdded?: (node: OutNode, globalIndex: number) => void
+  onMissingSubScene?: (ref: string, reason: SubSceneSkipReason) => void
+}
+
+/**
+ * Engine-neutral bounded recursive scene-graph expander shared by Godot 3D, Godot 2D, and Unity 3D.
+ * Enforces total node, nesting depth, and sub-scene caps, tracks ancestor cycles, remaps local parent
+ * indices to global indices, and reports uniform skip reasons.
+ */
+export async function expandSceneGraph<ScenePayload, RawNode, OutNode>(
+  opts: ExpandSceneGraphOptions<ScenePayload, RawNode, OutNode>,
+): Promise<{ nodes: OutNode[]; subSceneCount: number; truncated: boolean }> {
+  const nodes: OutNode[] = []
+  let subSceneCount = 0
+  let truncated = false
+
+  const noteSkip = (ref: string, reason: SubSceneSkipReason) => {
+    if (reason === 'depth' || reason === 'cap') truncated = true
+    opts.onMissingSubScene?.(ref, reason)
+  }
+
+  const walk = async (
+    sceneId: PreviewId,
+    payload: ScenePayload,
+    mountParentIdx: number,
+    depth: number,
+    ancestors: Set<string>,
+  ): Promise<void> => {
+    const rawNodes = opts.getNodes(payload)
+    if (!rawNodes || !Array.isArray(rawNodes)) return
+    if (opts.isTruncated?.(payload)) truncated = true
+
+    const localToGlobal = new Map<number, number>()
+    for (let i = 0; i < rawNodes.length; i++) {
+      if (nodes.length >= opts.maxNodes) {
+        truncated = true
+        break
+      }
+      const rawNode = rawNodes[i]!
+      const rawParent = opts.getNodeParent(rawNode, i)
+      const mappedParent = i === 0 || rawParent < 0 ? mountParentIdx : (localToGlobal.get(rawParent) ?? mountParentIdx)
+      const res = await opts.processNode({
+        sceneId,
+        payload,
+        node: rawNode,
+        localIndex: i,
+        mappedParent,
+        depth,
+        ancestors,
+        canNestMore: depth + 1 <= opts.maxDepth,
+        canAddSubScene: subSceneCount < opts.maxSubScenes,
+        noteSubSceneSkip: noteSkip,
+      })
+      if (!res) continue
+
+      const globalIdx = nodes.length
+      nodes.push(res.node)
+      localToGlobal.set(i, globalIdx)
+      opts.onNodeAdded?.(res.node, globalIdx)
+
+      if (res.subScene) {
+        const childId = String(res.subScene.id)
+        if (ancestors.has(childId)) {
+          noteSkip(res.subScene.ref, 'cycle')
+        } else if (depth + 1 > opts.maxDepth) {
+          noteSkip(res.subScene.ref, 'depth')
+        } else if (subSceneCount >= opts.maxSubScenes) {
+          noteSkip(res.subScene.ref, 'cap')
+        } else {
+          subSceneCount++
+          const nextAncestors = new Set(ancestors)
+          nextAncestors.add(childId)
+          await walk(res.subScene.id, res.subScene.payload, globalIdx, depth + 1, nextAncestors)
+        }
+      }
+    }
+  }
+
+  await walk(opts.rootId, opts.rootPayload, -1, 0, new Set([String(opts.rootId)]))
+  return { nodes, subSceneCount, truncated }
+}
 
 /** Returns `/files/:id/image` for formats needing server PNG decoding, otherwise `/files/:id/raw`. */
 export function imagePreviewUrl(file: { id: PreviewId; name: string; ext?: string | null }): string {

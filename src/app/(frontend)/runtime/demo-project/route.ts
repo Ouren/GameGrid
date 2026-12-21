@@ -1,14 +1,17 @@
-import { NextResponse } from 'next/server'
+import { z } from 'zod'
 
 import { rememberProject } from '@/components/app/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { loadOrCreateDemoProject } from '@/model/demoProject'
 import { assertSameOrigin } from '@/runtime/http'
+import { json, parseJsonBody, queryError } from '@/runtime/jsonRoute'
 import { markSetupCompleted } from '@/storage/setupState'
 
 export const dynamic = 'force-dynamic'
 
-const headers = { 'Cache-Control': 'no-store' }
+const bodySchema = z.object({
+  completeSetup: z.boolean().optional(),
+})
 
 /**
  * POST /runtime/demo-project { completeSetup?: boolean }
@@ -19,33 +22,17 @@ export async function POST(req: Request) {
   const refused = assertSameOrigin(req)
   if (refused) return refused
 
-  let completeSetup = false
-  const raw = await req.text().catch(() => '')
-  if (raw.trim()) {
-    try {
-      const parsed = JSON.parse(raw) as { completeSetup?: unknown }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return NextResponse.json({ ok: false, error: 'expected JSON object' }, { status: 400, headers })
-      }
-      completeSetup = parsed.completeSetup === true
-    } catch {
-      return NextResponse.json({ ok: false, error: 'expected valid JSON' }, { status: 400, headers })
-    }
-  }
-
-  try {
+  return queryError('demo-project', async () => {
+    const body = await parseJsonBody(req, bodySchema, {
+      allowEmpty: true,
+      errorMessage: 'expected JSON object',
+    })
     const payload = await getAppPayload()
     const result = await loadOrCreateDemoProject(payload)
     await rememberProject(payload, result.projectId)
-    if (completeSetup) {
+    if (body.completeSetup === true) {
       markSetupCompleted({ reason: 'wizard' })
     }
-    return NextResponse.json(result, { headers })
-  } catch (err) {
-    console.error('[demo-project] failed:', err instanceof Error ? err.name : 'unknown error')
-    return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : 'Could not load the demo project.' },
-      { status: 500, headers },
-    )
-  }
+    return json(result, 200)
+  })
 }

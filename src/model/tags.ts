@@ -202,6 +202,59 @@ export async function effectiveTags(payload: Payload, target: TagTarget): Promis
 }
 
 /**
+ * Returns both effective tags and names of tags explicitly hidden by 'remove' overrides
+ * using strictly `depth: 0` queries (never populating polymorphic target docs).
+ */
+export async function effectiveTagsWithHidden(
+  payload: Payload,
+  target: TagTarget,
+): Promise<{ tags: EffectiveTag[]; hidden: string[] }> {
+  const key = targetKeyOf(target)
+  const idOf = (v: unknown): string => String(v && typeof v === 'object' ? (v as { id: string | number }).id : v)
+  const [a, o] = await Promise.all([
+    payload.find({ collection: 'tag-assignments', where: { targetKey: { in: [key] } }, limit: 0, pagination: false, depth: 0 }),
+    payload.find({ collection: 'tag-overrides', where: { targetKey: { in: [key] } }, limit: 0, pagination: false, depth: 0 }),
+  ])
+  const tagIds = [...new Set([...a.docs.map((x) => idOf(x.tag)), ...o.docs.map((x) => idOf(x.tag))])]
+  const names = new Map<string, string>()
+  for (let i = 0; i < tagIds.length; i += TARGET_CHUNK) {
+    const found = await payload.find({
+      collection: 'tags',
+      where: { id: { in: tagIds.slice(i, i + TARGET_CHUNK) } },
+      limit: 0,
+      pagination: false,
+      depth: 0,
+    })
+    for (const t of found.docs) names.set(String(t.id), t.name)
+  }
+  const out = new Map<string, EffectiveTag>()
+  const hiddenSet = new Set<string>()
+  for (const x of a.docs) {
+    const name = names.get(idOf(x.tag))
+    if (!name) continue
+    const e = out.get(name) ?? { name, source: 'derived' as const, analyzers: [], overridden: false }
+    if (!e.analyzers.includes(x.analyzer)) e.analyzers.push(x.analyzer)
+    out.set(name, e)
+  }
+  for (const x of o.docs) {
+    const name = names.get(idOf(x.tag))
+    if (!name) continue
+    if (x.action === 'remove') {
+      out.delete(name)
+      hiddenSet.add(name)
+    } else {
+      const e = out.get(name) ?? { name, source: 'manual' as const, analyzers: [], overridden: false }
+      e.overridden = true
+      out.set(name, e)
+    }
+  }
+  const tags = [...out.values()]
+    .map((e) => ({ ...e, analyzers: [...e.analyzers].sort() }))
+    .sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0))
+  return { tags, hidden: [...hiddenSet].sort() }
+}
+
+/**
  * Effective tags for the whole library, but ONLY for the tags a filter can match: the tags whose
  * name equals or contains one of `needles` (lower-case). Instead of asking about every file, it
  * reads the assignments and overrides of those few tags, so the cost follows the number of tagged

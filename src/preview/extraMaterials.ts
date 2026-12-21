@@ -6,7 +6,6 @@
  */
 import type { Payload } from 'payload'
 
-import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS } from '@/engine/image/exts'
 import type { MtlMaterialDef } from '@/engine/mesh/mtl'
 import { createDefaultPbrMaterial } from '@/engine/scene3d'
 import type { UsdMaterialDef } from '@/engine/usd/parse'
@@ -14,7 +13,7 @@ import { parsePbrTextureName } from '@/model/pbrSets'
 import { usesOf } from '@/model/references'
 
 import { finalizePbrMaterialSource } from './pbrMaterial'
-import { imagePreviewUrl } from './scene3d'
+import { imagePreviewUrl, isPreviewableImageExt } from './scene3d'
 import type { MaterialSource, PreviewSource } from './types'
 
 type Id = string | number
@@ -29,10 +28,7 @@ interface FileRow {
 
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 const extOf = (f: FileRow) => (f.ext || f.name.split('.').pop() || '').replace(/^\./, '').toLowerCase()
-const isLoadableImage = (f: FileRow): boolean => {
-  const e = extOf(f)
-  return BROWSER_IMAGE_EXTS.has(e) || DECODED_IMAGE_EXTS.has(e)
-}
+const isLoadableImage = (f: FileRow): boolean => isPreviewableImageExt(extOf(f))
 const basenameLower = (s: string): string => (s.replace(/\\/g, '/').split('/').pop() ?? s).toLowerCase()
 
 function resolveMappedMaterialTextures(

@@ -3,14 +3,12 @@
 import { Button, Group, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, TextInput } from '@mantine/core'
 import React, { useState, useTransition } from 'react'
 
+import type { EditableTag } from '@/model/fileInspectionTypes'
+
 import { addTag, hideTag, resetTag } from './tagActions'
 import { Tip } from './Tip'
 
-export interface EditableTag {
-  name: string
-  source: 'derived' | 'manual'
-  overridden: boolean
-}
+export type { EditableTag }
 
 /** Add, hide and restore tags on one file. Overrides are stored apart, so re-analysis never undoes them. */
 export function TagEditor({ fileId, tags, hidden }: { fileId: number; tags: EditableTag[]; hidden: string[] }) {

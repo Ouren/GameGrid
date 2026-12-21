@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react'
 
-import { HDR_HEADER_MAX_BYTES, readHdrExrInfo } from '@/engine/image/hdrExr'
+import { loadHdrExrBuffer } from './threeMedia'
 import type { PreviewSource } from '@/preview/types'
 
-import { HDR_VIEWER_MAX_PIXELS, tonemapHdrToRgba, type HdrToneMode } from './hdrTonemap'
+import { tonemapHdrToRgba, type HdrToneMode } from './hdrTonemap'
 import { ViewerBar, type ViewerShortcut } from './ViewerBar'
 
 type HdrImageSource = Extract<PreviewSource, { kind: 'hdr-image' }>
@@ -68,40 +68,19 @@ function HdrExrCanvas({ source, onRendered }: { source: HdrImageSource; onRender
     let active = true
 
     async function load() {
-      const res = await fetch(source.url, { signal: abort.signal })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const buffer = await res.arrayBuffer()
+      const res = await loadHdrExrBuffer(source.url, source.format, abort.signal)
       if (!active || abort.signal.aborted) return
-
-      const headerSlice = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, HDR_HEADER_MAX_BYTES))
-      const header = readHdrExrInfo(headerSlice, source.format)
-      if (header.width * header.height > HDR_VIEWER_MAX_PIXELS) {
-        throw new Error(`Image is too large to preview in the browser (${header.width}x${header.height}).`)
+      if (!res.ok) {
+        if (res.reason !== 'aborted') setError(res.message)
+        return
       }
-
-      const { FloatType } = await import('three')
-      let tex: { width: number; height: number; data: Float32Array | Uint16Array; flipY?: boolean }
-      if (source.format === 'exr') {
-        const { EXRLoader } = await import('three/examples/jsm/loaders/EXRLoader.js')
-        const loader = new EXRLoader()
-        loader.setDataType(FloatType)
-        tex = loader.parse(buffer) as unknown as typeof tex
-      } else {
-        const { HDRLoader } = await import('three/examples/jsm/loaders/HDRLoader.js')
-        const loader = new HDRLoader()
-        loader.setDataType(FloatType)
-        tex = loader.parse(buffer) as unknown as typeof tex
-      }
-      if (!active || abort.signal.aborted) return
-
-      const channels = Math.max(1, Math.round(tex.data.length / (tex.width * tex.height)))
       setDecoded({
-        width: tex.width,
-        height: tex.height,
-        channels,
-        hasAlpha: header.hasAlpha && channels >= 4,
-        flipY: tex.flipY === false,
-        data: tex.data,
+        width: res.data.width,
+        height: res.data.height,
+        channels: res.data.channels,
+        hasAlpha: res.data.hasAlpha,
+        flipY: !res.data.flipY,
+        data: res.data.data,
       })
     }
 
