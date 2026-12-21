@@ -289,7 +289,8 @@ export function extractFileSpecs(
       out.pixelFormat = str(arSpecs.pixelFormat)
       out.compressionSettings = str(arSpecs.compressionSettings)
       out.hasAlpha = bool(arSpecs.hasAlpha)
-      const noMips = arSpecs.mipGenSettings === 'TMGS_NoMipmaps' || num(arSpecs.numMips) === 1
+      const numMips = num(arSpecs.numMips)
+      const noMips = arSpecs.mipGenSettings === 'TMGS_NoMipmaps' || numMips === 1
       out.estimatedVramBytes =
         estimateVramBytes(out.width, out.height, {
           pixelFormat: out.pixelFormat,
@@ -298,7 +299,7 @@ export function extractFileSpecs(
           compression: str(arSpecs.compression),
           hasAlpha: out.hasAlpha,
           depth: out.depth,
-          mipmaps: noMips ? false : num(arSpecs.numMips),
+          mipmaps: noMips ? false : numMips !== undefined && numMips > 0 ? numMips : undefined,
           cubemap: cls === 'TextureCube',
           volume: cls === 'VolumeTexture',
         }) ?? num(arSpecs.estimatedVramBytes)

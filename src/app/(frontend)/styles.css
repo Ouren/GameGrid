@@ -4202,6 +4202,11 @@ button.gg-quake-tile {
     color: CanvasText !important;
     border-color: CanvasText !important;
   }
+  .gg-textdoc-match {
+    background: Canvas !important;
+    color: CanvasText !important;
+    outline: 1px solid CanvasText !important;
+  }
   .gg-textdoc-match-active {
     background: Highlight !important;
     color: HighlightText !important;

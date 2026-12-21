@@ -134,13 +134,26 @@ function layoutOf(o: VramOptions): PixelLayout {
 export function estimateVramBytes(width: number | undefined, height: number | undefined, opts: VramOptions = {}): number | undefined {
   if (!Number.isFinite(width) || !Number.isFinite(height) || !width || !height || width <= 0 || height <= 0) return undefined
   const layout = layoutOf(opts)
-  const depth = Math.max(1, opts.depth ?? 1)
-  const layers = Math.max(1, opts.frames ?? 1) * (opts.cubemap ? 6 : 1) * (opts.volume ? 1 : depth)
+  const depth = typeof opts.depth === 'number' && Number.isFinite(opts.depth) && opts.depth > 0 ? opts.depth : 1
+  const frames = typeof opts.frames === 'number' && Number.isFinite(opts.frames) && opts.frames > 0 ? opts.frames : 1
+  const layers = frames * (opts.cubemap ? 6 : 1) * (opts.volume ? 1 : depth)
   const volumeDepth = opts.volume ? depth : 1
-  const level = (i: number): number =>
-    Math.ceil(Math.max(1, width >> i) / layout.blockW) * Math.ceil(Math.max(1, height >> i) / layout.blockH) * Math.max(1, volumeDepth >> i) * layout.blockBytes
+  const level = (i: number): number => {
+    const scale = 2 ** i
+    return (
+      Math.ceil(Math.max(1, Math.floor(width / scale)) / layout.blockW) *
+      Math.ceil(Math.max(1, Math.floor(height / scale)) / layout.blockH) *
+      Math.max(1, Math.floor(volumeDepth / scale)) *
+      layout.blockBytes
+    )
+  }
   const chain = Math.floor(Math.log2(Math.max(width, height, volumeDepth))) + 1
-  const wanted = opts.mipmaps === false ? 1 : typeof opts.mipmaps === 'number' ? Math.max(1, Math.min(Math.floor(opts.mipmaps), chain)) : undefined
+  const wanted =
+    opts.mipmaps === false
+      ? 1
+      : typeof opts.mipmaps === 'number' && Number.isFinite(opts.mipmaps) && opts.mipmaps > 0
+        ? Math.max(1, Math.min(Math.floor(opts.mipmaps), chain))
+        : undefined
   if (wanted !== undefined) {
     let total = 0
     for (let i = 0; i < wanted; i++) total += level(i)

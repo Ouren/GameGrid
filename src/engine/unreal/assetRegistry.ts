@@ -205,11 +205,16 @@ function tryParseAt(bytes: Uint8Array, startOffset: number): ParsedAssetRegistry
   const specs: UnrealAssetSpecs = {}
   const rawImportPaths: string[] = []
   const seenImports = new Set<string>()
+  let isCube = false
+  let isVolume = false
 
   for (let i = 0; i < objectCount; i++) {
     const objectPath = readFStringAt(bytes, dv, state, MAX_TAG_VALUE)
     const objectClassName = readFStringAt(bytes, dv, state, MAX_TAG_VALUE)
     if (objectPath === null || objectClassName === null) return null
+    const cleanClass = cleanStr(objectClassName, MAX_TAG_VALUE)
+    if (/(?:^|[./])TextureCube$/.test(cleanClass)) isCube = true
+    if (/(?:^|[./])VolumeTexture$/.test(cleanClass)) isVolume = true
     if (state.pos + 4 > bytes.byteLength) return null
     const tagCount = dv.getInt32(state.pos, true)
     state.pos += 4
@@ -365,7 +370,14 @@ function tryParseAt(bytes: Uint8Array, startOffset: number): ParsedAssetRegistry
       compressionSettings: specs.compressionSettings,
       hasAlpha: specs.hasAlpha,
       depth: specs.depth,
-      mipmaps: specs.mipGenSettings === 'TMGS_NoMipmaps' ? false : specs.numMips,
+      mipmaps:
+        specs.mipGenSettings === 'TMGS_NoMipmaps'
+          ? false
+          : specs.numMips !== undefined && specs.numMips > 0
+            ? specs.numMips
+            : undefined,
+      cubemap: isCube,
+      volume: isVolume,
     })
     if (vram !== undefined) specs.estimatedVramBytes = vram
   }
@@ -384,7 +396,7 @@ export function estimateUnrealTextureVram(
 ): number | undefined {
   return estimateVramBytes(width, height, {
     compression: format,
-    mipmaps: numMips === 1 ? false : numMips,
+    mipmaps: numMips === 1 ? false : numMips !== undefined && numMips > 0 ? numMips : undefined,
   })
 }
 

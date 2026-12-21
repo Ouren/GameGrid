@@ -6,6 +6,8 @@ import { parseUsdaText } from '@/engine/usd/parse'
 import { usdFacts } from '@/model/facts'
 import { extractFileSpecs } from '@/model/fileSpecs'
 import { usdMaterialSource } from '@/preview/extraMaterials'
+import { finalizePbrMaterialSource } from '@/preview/pbrMaterial'
+import { createDefaultPbrMaterial } from '@/engine/scene3d'
 import type { FileAccess } from '@/storage/fileAccess'
 
 function fakeUsdAccess(bytes: Uint8Array, relPath: string): { access: FileAccess; file: FileDoc } {
@@ -283,5 +285,14 @@ def Material "Paint"
     expect(mat.roughness).toBeCloseTo(1e-5, 8)
     expect(mat.maps?.albedo).toBe('./tex/albedo.png')
     expect(mat.maps?.normal).toBe('./tex/normal.png')
+  })
+
+  it('preserves alpha-scissor transparency when an opacity texture is bound', () => {
+    const base = createDefaultPbrMaterial({ transparency: 'alpha-scissor', alphaScissorThreshold: 0.5 })
+    const out = finalizePbrMaterialSource('usd', 9, base, { opacity: { url: '/files/1/raw' } }, [])
+    expect(out.material).toMatchObject({
+      opacityMapEnabled: true,
+      transparency: 'alpha-scissor',
+    })
   })
 })

@@ -140,6 +140,8 @@ export function createVcsLockResolver(config?: {
   const defaultRunCmd = config?.runCmd
   const bySource = new Map<string, SourceScanCacheEntry>()
   const inflight = new Map<string, Promise<SourceScanCacheEntry>>()
+  const sourceSeq = new Map<string, number>()
+  let generation = 0
 
   async function scanSourceCached(
     payload: Payload,
@@ -157,6 +159,10 @@ export function createVcsLockResolver(config?: {
       const existing = inflight.get(source.id)
       if (existing) return existing
     }
+
+    const myGen = generation
+    const mySeq = (sourceSeq.get(source.id) ?? 0) + 1
+    if (!perCallOverride) sourceSeq.set(source.id, mySeq)
 
     const run = async (): Promise<SourceScanCacheEntry> => {
       let subRoots = opts?.gitSubRoots
@@ -186,14 +192,14 @@ export function createVcsLockResolver(config?: {
         locks: result.locks,
         providers: result.providers,
       }
-      if (!perCallOverride) {
+      if (!perCallOverride && myGen === generation && sourceSeq.get(source.id) === mySeq) {
         bySource.set(source.id, entry)
       }
       return entry
     }
 
-    const p = run().finally(() => {
-      if (!bypassCache) inflight.delete(source.id)
+    const p: Promise<SourceScanCacheEntry> = run().finally(() => {
+      if (!bypassCache && inflight.get(source.id) === p) inflight.delete(source.id)
     })
     if (!bypassCache) inflight.set(source.id, p)
     return p
@@ -201,8 +207,10 @@ export function createVcsLockResolver(config?: {
 
   return {
     clearCache() {
+      generation += 1
       bySource.clear()
       inflight.clear()
+      sourceSeq.clear()
     },
 
     async getProjectVcsLocks(payload, projectId, opts) {

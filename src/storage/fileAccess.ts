@@ -8,7 +8,7 @@
  */
 import type { Payload } from 'payload'
 
-import { scriptPreviewLanguageForExt } from '../lib/codeFiles'
+import { isCodeFile, scriptPreviewLanguageForExt } from '../lib/codeFiles'
 import { toStorageSource } from '../model/folderSources'
 import type { File as FileDoc } from '../payload-types'
 import { identityKey } from './paths'
@@ -169,7 +169,13 @@ export function createFileAccess(opts: { payload: Payload; adapter: StorageAdapt
       const doc = await record(id)
       if (!doc) throw new FileNotFoundError(String(id))
       if (doc.status !== 'present' || doc.kind !== 'file') throw new FileNotFoundError(doc.relPath)
-      if (doc.class === 'code' && !scriptPreviewLanguageForExt(doc.ext ?? '')) {
+      const baseName = doc.relPath.split(/[/\\]/).pop() ?? ''
+      const dotIdx = baseName.lastIndexOf('.')
+      const relExt = dotIdx > 0 ? baseName.slice(dotIdx + 1) : ''
+      if (
+        (doc.class === 'code' || isCodeFile(doc.relPath)) &&
+        (!scriptPreviewLanguageForExt(relExt) || (doc.ext ? !scriptPreviewLanguageForExt(doc.ext) : false))
+      ) {
         throw new CodeFileExcludedError(doc.relPath)
       }
       const root = await rootFor(doc.sourceId)

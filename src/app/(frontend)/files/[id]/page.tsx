@@ -136,7 +136,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           <TableTbody>
             <TableTr>
               <TableTh scope="row" w="30%">Type</TableTh>
-              <TableTd>{isCode ? 'Code files are tracked, not previewed.' : subtypeLabel ? `${subtypeLabel} (${file.assetType})` : file.assetType}</TableTd>
+              <TableTd>{isCode ? (source ? 'Code file (read-only preview)' : 'Code files are tracked, not previewed.') : subtypeLabel ? `${subtypeLabel} (${file.assetType})` : file.assetType}</TableTd>
             </TableTr>
             <TableTr>
               <TableTh scope="row">Size</TableTh>

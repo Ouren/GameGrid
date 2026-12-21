@@ -153,7 +153,7 @@ function matchTextureFile(rawRef: string, files: readonly FileRow[]): FileRow | 
   if (bySuffix) return bySuffix
   const base = basenameLower(rawRef)
   const baseMatches = files.filter((f) => basenameLower(f.name) === base)
-  return baseMatches.length === 1 ? baseMatches[0] : baseMatches[0]
+  return baseMatches[0]
 }
 
 async function resolveUsedImageFiles(payload: Payload, fileId: Id, limit = 64): Promise<FileRow[]> {

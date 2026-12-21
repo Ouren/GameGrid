@@ -350,4 +350,74 @@ describe('vcsLocksService DB resolution & badge rendering', () => {
     await resolver.getProjectVcsLocks(payload, proj.id)
     expect(calls).toBe(3)
   })
+
+  it('prevents stale refresh and clearCache races from overwriting cache or evicting active inflight scans', async () => {
+    const dir = path.join(sandboxRoot, 'db-cache-race')
+    fs.mkdirSync(path.join(dir, '.git'), { recursive: true })
+    fs.writeFileSync(path.join(dir, '.gitattributes'), '*.glb filter=lfs diff=lfs merge=lfs -text\n', 'utf8')
+
+    const proj = await payload.create({ collection: 'projects', data: { name: 'VcsRaceProj' } })
+    await payload.create({
+      collection: 'folder-sources',
+      data: { name: 'RaceArt', project: proj.id, mappings: { [currentOs()]: dir }, caseSensitive: 'auto' },
+    })
+
+    const deferreds: Array<{ resolve: (owner: string) => void; promise: Promise<string> }> = []
+    const makeDeferred = () => {
+      let resolve!: (owner: string) => void
+      const promise = new Promise<string>((r) => {
+        resolve = r
+      })
+      const d = { resolve, promise }
+      deferreds.push(d)
+      return d
+    }
+
+    const runCmd: VcsCommandRunner = async () => {
+      const d = makeDeferred()
+      const owner = await d.promise
+      return {
+        ok: true,
+        stdout: JSON.stringify([{ id: owner, path: 'hero.glb', owner: { name: owner } }]),
+        stderr: '',
+        code: 0,
+      }
+    }
+
+    const resolver = createVcsLockResolver({ runCmd, now: () => 10_000, ttlMs: 60_000 })
+
+    // (a) Slow initial scan vs fast refresh: true -> refresh result must win cache.
+    const slowP = resolver.getProjectVcsLocks(payload, proj.id)
+    await vi.waitFor(() => expect(deferreds.length).toBe(1))
+    const fastP = resolver.getProjectVcsLocks(payload, proj.id, { refresh: true })
+    await vi.waitFor(() => expect(deferreds.length).toBe(2))
+
+    deferreds[1]!.resolve('fresh-owner')
+    await fastP
+    deferreds[0]!.resolve('stale-owner')
+    await slowP
+
+    const cachedAfterRace = await resolver.getProjectVcsLocks(payload, proj.id)
+    expect(cachedAfterRace.locks[0]?.owner).toBe('fresh-owner')
+    expect(deferreds.length).toBe(2)
+
+    // (b) clearCache() mid-scan + new scan -> old settling must not repopulate cache or evict new inflight.
+    resolver.clearCache()
+    const oldP = resolver.getProjectVcsLocks(payload, proj.id)
+    await vi.waitFor(() => expect(deferreds.length).toBe(3))
+    resolver.clearCache()
+    const newP1 = resolver.getProjectVcsLocks(payload, proj.id)
+    await vi.waitFor(() => expect(deferreds.length).toBe(4))
+
+    deferreds[2]!.resolve('pre-clear')
+    await oldP
+
+    // A third call while newP1 is still inflight must reuse newP1 (not start a 5th scan).
+    const newP2 = resolver.getProjectVcsLocks(payload, proj.id)
+    deferreds[3]!.resolve('post-clear')
+    const [r1, r2] = await Promise.all([newP1, newP2])
+    expect(deferreds.length).toBe(4)
+    expect(r1.locks[0]?.owner).toBe('post-clear')
+    expect(r2.locks[0]?.owner).toBe('post-clear')
+  })
 })

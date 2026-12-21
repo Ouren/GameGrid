@@ -135,7 +135,13 @@ function splitTrailingWs(s: string): [string, string] {
   return k === s.length ? [s, ''] : [s.slice(0, k), s.slice(k)]
 }
 
-function scanQuoted(line: string, start: number, quote: string, allowBackslashEscape: boolean): number {
+function scanQuoted(
+  line: string,
+  start: number,
+  quote: string,
+  allowBackslashEscape: boolean,
+  doubledQuoteEscape = false,
+): number {
   let i = start + 1
   while (i < line.length) {
     const ch = line[i]
@@ -143,13 +149,19 @@ function scanQuoted(line: string, start: number, quote: string, allowBackslashEs
       i += 2
       continue
     }
-    if (ch === quote) return i + 1
+    if (ch === quote) {
+      if (doubledQuoteEscape && line[i + 1] === quote) {
+        i += 2
+        continue
+      }
+      return i + 1
+    }
     i++
   }
   return line.length
 }
 
-function scanNumber(line: string, start: number): number {
+function scanNumber(line: string, start: number, allowIsoDate = false): number {
   let i = start
   if (line[i] === '-' || line[i] === '+') i++
   if (i >= line.length) return start
@@ -174,7 +186,7 @@ function scanNumber(line: string, start: number): number {
     }
   }
   // Optional date/time continuation for TOML/YAML ISO timestamps
-  if (line[i] === '-' && isDigit(line[i + 1] ?? '')) {
+  if (allowIsoDate && line[i] === '-' && isDigit(line[i + 1] ?? '')) {
     while (i < line.length && /[0-9T:.\-+Zz]/.test(line[i])) i++
   }
   return i
@@ -428,7 +440,7 @@ function tokenizeScalarText(tokens: SyntaxToken[], segment: string, commentChars
       continue
     }
     if ((ch === '-' || ch === '+' || isDigit(ch)) && (i === 0 || isWs(segment[i - 1]) || '[:,='.includes(segment[i - 1]))) {
-      const end = scanNumber(segment, i)
+      const end = scanNumber(segment, i, true)
       if (end > i && (end === segment.length || isWs(segment[end]) || ',]}#;'.includes(segment[end]))) {
         pushToken(tokens, 'number', segment.slice(i, end))
         i = end
@@ -778,8 +790,12 @@ interface ScriptConfig {
   lineComments: readonly string[]
   blockOpen?: string
   blockClose?: string
+  luaLongComments?: boolean
   tripleQuotes?: boolean
   backtickStrings?: boolean
+  csharpVerbatimStrings?: boolean
+  noBackslashEscapeStrings?: boolean
+  regexLiterals?: boolean
   hashDirective?: boolean
   atAnnotation?: boolean
   nodePath?: boolean
@@ -793,9 +809,27 @@ interface ScriptConfig {
 }
 
 interface ScriptState {
-  inBlockComment: boolean
+  blockClose: string | null
   tripleQuote: '"""' | "'''" | null
+  inTemplate: boolean
 }
+
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'return',
+  'case',
+  'throw',
+  'typeof',
+  'in',
+  'of',
+  'new',
+  'yield',
+  'await',
+  'delete',
+  'void',
+  'instanceof',
+  'else',
+  'do',
+])
 
 const wordSet = (items: string): ReadonlySet<string> => new Set(items.trim().split(/\s+/))
 
@@ -818,6 +852,7 @@ const SCRIPT_CONFIGS: Readonly<Partial<Record<TextLanguage, ScriptConfig>>> = {
     lineComments: ['//'],
     blockOpen: '/*',
     blockClose: '*/',
+    csharpVerbatimStrings: true,
     hashDirective: true,
     bracketsAttr: true,
     keywords: wordSet(
@@ -833,6 +868,7 @@ const SCRIPT_CONFIGS: Readonly<Partial<Record<TextLanguage, ScriptConfig>>> = {
     lineComments: ['--'],
     blockOpen: '--[[',
     blockClose: ']]',
+    luaLongComments: true,
     keywords: wordSet(
       'and break do else elseif end for function goto if in local not or repeat return then until while export type continue',
     ),
@@ -868,6 +904,7 @@ const SCRIPT_CONFIGS: Readonly<Partial<Record<TextLanguage, ScriptConfig>>> = {
     blockOpen: '/*',
     blockClose: '*/',
     backtickStrings: true,
+    regexLiterals: true,
     atAnnotation: true,
     keywords: wordSet(
       'function const let var class extends implements interface type enum export import from default return if else switch case for while do break continue try catch finally throw async await new delete typeof keyof instanceof in of as this super static public private protected readonly abstract',
@@ -919,6 +956,7 @@ const SCRIPT_CONFIGS: Readonly<Partial<Record<TextLanguage, ScriptConfig>>> = {
     lineComments: ['--'],
     blockOpen: '/*',
     blockClose: '*/',
+    noBackslashEscapeStrings: true,
     caseInsensitive: true,
     keywords: wordSet(
       'select from where join left right inner outer full cross on group order by having insert into values update set delete create table index view trigger alter drop primary key foreign references unique check default constraint as and or not in is like between exists limit offset distinct union all case when then else end asc desc begin commit rollback transaction',
@@ -933,6 +971,73 @@ function isScriptWordCont(ch: string): boolean {
   return isWordStart(ch) || isDigit(ch)
 }
 
+function findTripleQuoteEnd(line: string, from: number, delim: '"""' | "'''"): number {
+  let i = from
+  while (i < line.length) {
+    if (line[i] === '\\') {
+      i += 2
+      continue
+    }
+    if (line.startsWith(delim, i)) return i
+    i++
+  }
+  return -1
+}
+
+function scanTemplateLiteral(line: string, from: number): { end: number; closed: boolean } {
+  let i = from
+  while (i < line.length) {
+    const ch = line[i]
+    if (ch === '\\') {
+      i += 2
+      continue
+    }
+    if (ch === '`') {
+      return { end: i + 1, closed: true }
+    }
+    i++
+  }
+  return { end: line.length, closed: false }
+}
+
+function scanRegexLiteral(line: string, start: number): number | null {
+  let i = start + 1
+  let inCharClass = false
+  while (i < line.length) {
+    const ch = line[i]
+    if (ch === '\\') {
+      if (i + 1 >= line.length) return null
+      i += 2
+      continue
+    }
+    if (ch === '[') {
+      inCharClass = true
+      i++
+      continue
+    }
+    if (ch === ']' && inCharClass) {
+      inCharClass = false
+      i++
+      continue
+    }
+    if (ch === '/' && !inCharClass) {
+      let end = i + 1
+      while (end < line.length && /[a-zA-Z]/.test(line[end]!)) end++
+      return end
+    }
+    i++
+  }
+  return null
+}
+
+function matchLuaLongCommentOpen(line: string, start: number): string | null {
+  if (!line.startsWith('--[', start)) return null
+  let i = start + 3
+  while (i < line.length && line[i] === '=') i++
+  if (line[i] !== '[') return null
+  return `]${'='.repeat(i - (start + 3))}]`
+}
+
 function tokenizeScriptLine(
   line: string,
   cfg: ScriptConfig,
@@ -940,30 +1045,46 @@ function tokenizeScriptLine(
 ): { tokens: SyntaxToken[]; state: ScriptState } {
   const tokens: SyntaxToken[] = []
   let i = 0
-  let { inBlockComment, tripleQuote } = state
+  let { blockClose, tripleQuote, inTemplate } = state
+  let canStartRegex = true
+  let firstNonWs = 0
+  while (firstNonWs < line.length && isWs(line[firstNonWs]!)) firstNonWs++
 
   while (i < line.length) {
-    if (inBlockComment && cfg.blockClose) {
-      const end = line.indexOf(cfg.blockClose, i)
+    if (blockClose) {
+      const end = line.indexOf(blockClose, i)
       if (end === -1) {
         pushToken(tokens, 'comment', line.slice(i))
-        return { tokens, state: { inBlockComment: true, tripleQuote: null } }
+        return { tokens, state: { blockClose, tripleQuote: null, inTemplate: false } }
       }
-      pushToken(tokens, 'comment', line.slice(i, end + cfg.blockClose.length))
-      i = end + cfg.blockClose.length
-      inBlockComment = false
+      pushToken(tokens, 'comment', line.slice(i, end + blockClose.length))
+      i = end + blockClose.length
+      blockClose = null
       continue
     }
 
     if (tripleQuote) {
-      const end = line.indexOf(tripleQuote, i)
+      const end = findTripleQuoteEnd(line, i, tripleQuote)
       if (end === -1) {
         pushToken(tokens, 'string', line.slice(i))
-        return { tokens, state: { inBlockComment: false, tripleQuote } }
+        return { tokens, state: { blockClose: null, tripleQuote, inTemplate: false } }
       }
       pushToken(tokens, 'string', line.slice(i, end + 3))
       i = end + 3
       tripleQuote = null
+      canStartRegex = false
+      continue
+    }
+
+    if (inTemplate) {
+      const { end, closed } = scanTemplateLiteral(line, i)
+      pushToken(tokens, 'string', line.slice(i, end))
+      i = end
+      if (!closed) {
+        return { tokens, state: { blockClose: null, tripleQuote: null, inTemplate: true } }
+      }
+      inTemplate = false
+      canStartRegex = false
       continue
     }
 
@@ -976,11 +1097,28 @@ function tokenizeScriptLine(
       continue
     }
 
+    if (cfg.luaLongComments) {
+      const closeDelim = matchLuaLongCommentOpen(line, i)
+      if (closeDelim) {
+        let openLen = 4
+        while (openLen < closeDelim.length + 2) openLen++
+        const end = line.indexOf(closeDelim, i + openLen)
+        if (end === -1) {
+          pushToken(tokens, 'comment', line.slice(i))
+          blockClose = closeDelim
+          break
+        }
+        pushToken(tokens, 'comment', line.slice(i, end + closeDelim.length))
+        i = end + closeDelim.length
+        continue
+      }
+    }
+
     if (cfg.blockOpen && cfg.blockClose && line.startsWith(cfg.blockOpen, i)) {
       const end = line.indexOf(cfg.blockClose, i + cfg.blockOpen.length)
       if (end === -1) {
         pushToken(tokens, 'comment', line.slice(i))
-        inBlockComment = true
+        blockClose = cfg.blockClose
         break
       }
       pushToken(tokens, 'comment', line.slice(i, end + cfg.blockClose.length))
@@ -998,14 +1136,24 @@ function tokenizeScriptLine(
     }
     if (matchedLineComment) break
 
-    if (cfg.hashDirective && ch === '#' && line.slice(0, i).trim() === '') {
+    if (cfg.hashDirective && ch === '#' && i === firstNonWs) {
       pushToken(tokens, 'section', line.slice(i))
       break
     }
 
+    if (cfg.regexLiterals && ch === '/' && canStartRegex && line[i + 1] !== '/' && line[i + 1] !== '*') {
+      const regexEnd = scanRegexLiteral(line, i)
+      if (regexEnd !== null) {
+        pushToken(tokens, 'string', line.slice(i, regexEnd))
+        i = regexEnd
+        canStartRegex = false
+        continue
+      }
+    }
+
     if (cfg.tripleQuotes && (line.startsWith('"""', i) || line.startsWith("'''", i))) {
       const delim = line.slice(i, i + 3) as '"""' | "'''"
-      const end = line.indexOf(delim, i + 3)
+      const end = findTripleQuoteEnd(line, i + 3, delim)
       if (end === -1) {
         pushToken(tokens, 'string', line.slice(i))
         tripleQuote = delim
@@ -1013,13 +1161,36 @@ function tokenizeScriptLine(
       }
       pushToken(tokens, 'string', line.slice(i, end + 3))
       i = end + 3
+      canStartRegex = false
       continue
     }
 
-    if (ch === '"' || ch === "'" || (cfg.backtickStrings && ch === '`')) {
-      const end = scanQuoted(line, i, ch, true)
+    if (cfg.csharpVerbatimStrings && ch === '@' && line[i + 1] === '"') {
+      const end = scanQuoted(line, i + 1, '"', false, true)
       pushToken(tokens, 'string', line.slice(i, end))
       i = end
+      canStartRegex = false
+      continue
+    }
+
+    if (cfg.backtickStrings && ch === '`') {
+      const { end, closed } = scanTemplateLiteral(line, i + 1)
+      pushToken(tokens, 'string', line.slice(i, end))
+      i = end
+      if (!closed) {
+        inTemplate = true
+        break
+      }
+      canStartRegex = false
+      continue
+    }
+
+    if (ch === '"' || ch === "'") {
+      const noBs = Boolean(cfg.noBackslashEscapeStrings)
+      const end = scanQuoted(line, i, ch, !noBs, noBs)
+      pushToken(tokens, 'string', line.slice(i, end))
+      i = end
+      canStartRegex = false
       continue
     }
 
@@ -1028,6 +1199,7 @@ function tokenizeScriptLine(
       while (j < line.length && (isScriptWordCont(line[j]!) || line[j] === '-')) j++
       pushToken(tokens, cfg.cssMode ? 'section' : 'attr', line.slice(i, j))
       i = j
+      canStartRegex = false
       continue
     }
 
@@ -1042,6 +1214,7 @@ function tokenizeScriptLine(
         pushToken(tokens, 'attr', line.slice(i, j))
         i = j
       }
+      canStartRegex = false
       continue
     }
 
@@ -1050,23 +1223,26 @@ function tokenizeScriptLine(
       while (j < line.length && /[0-9a-fA-F]/.test(line[j]!)) j++
       pushToken(tokens, 'number', line.slice(i, j))
       i = j
+      canStartRegex = false
       continue
     }
 
-    if (cfg.bracketsAttr && ch === '[' && line.slice(0, i).trim() === '') {
+    if (cfg.bracketsAttr && ch === '[' && i === firstNonWs) {
       const close = line.indexOf(']', i + 1)
       if (close > i + 1 && close - i < 80) {
         pushToken(tokens, 'attr', line.slice(i, close + 1))
         i = close + 1
+        canStartRegex = true
         continue
       }
     }
 
     if (isDigit(ch) || (ch === '-' && isDigit(line[i + 1] ?? '') && (i === 0 || '=(:,[{+-*/%<>&|! \t'.includes(line[i - 1]!)))) {
-      const end = scanNumber(line, i)
+      const end = scanNumber(line, i, false)
       if (end > i) {
         pushToken(tokens, 'number', line.slice(i, end))
         i = end
+        canStartRegex = false
         continue
       }
     }
@@ -1084,16 +1260,22 @@ function tokenizeScriptLine(
         else if (cfg.keywords.has(cmp)) pushToken(tokens, 'keyword', word)
         else if (cfg.nulls.has(cmp)) pushToken(tokens, 'null', word)
         else pushToken(tokens, 'plain', word)
+        canStartRegex = false
       } else if (cfg.keywords.has(cmp)) {
         pushToken(tokens, 'keyword', word)
+        canStartRegex = REGEX_PRECEDING_KEYWORDS.has(cmp)
       } else if (cfg.types.has(cmp)) {
         pushToken(tokens, 'type', word)
+        canStartRegex = false
       } else if (cfg.booleans.has(cmp)) {
         pushToken(tokens, 'boolean', word)
+        canStartRegex = false
       } else if (cfg.nulls.has(cmp)) {
         pushToken(tokens, 'null', word)
+        canStartRegex = false
       } else {
         pushToken(tokens, 'plain', word)
+        canStartRegex = false
       }
       i = j
       continue
@@ -1101,15 +1283,17 @@ function tokenizeScriptLine(
 
     if ('{}[](),:;.=+-*/%<>!&|^~?'.includes(ch)) {
       pushToken(tokens, 'punctuation', ch)
+      canStartRegex = '=(:,[!&|?;{}+-*/%~^<>'.includes(ch)
       i++
       continue
     }
 
     pushToken(tokens, 'plain', ch)
+    canStartRegex = false
     i++
   }
 
-  return { tokens, state: { inBlockComment, tripleQuote } }
+  return { tokens, state: { blockClose, tripleQuote, inTemplate } }
 }
 
 export const TEXT_SEARCH_MAX_MATCHES = 5000
@@ -1128,6 +1312,30 @@ export interface HighlightedSegment {
   active: boolean
 }
 
+function lowerWithOffsetMap(raw: string): { lower: string; origStart: number[]; origEnd: number[] } {
+  let lower = ''
+  const origStart: number[] = []
+  const origEnd: number[] = []
+  for (let idx = 0; idx < raw.length; idx++) {
+    const code = raw.charCodeAt(idx)
+    const isSurrogatePair =
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      idx + 1 < raw.length &&
+      raw.charCodeAt(idx + 1) >= 0xdc00 &&
+      raw.charCodeAt(idx + 1) <= 0xdfff
+    const charEnd = isSurrogatePair ? idx + 2 : idx + 1
+    const lc = raw.slice(idx, charEnd).toLowerCase()
+    lower += lc
+    for (let k = 0; k < lc.length; k++) {
+      origStart.push(idx)
+      origEnd.push(charEnd)
+    }
+    if (isSurrogatePair) idx++
+  }
+  return { lower, origStart, origEnd }
+}
+
 /** Finds non-overlapping substring matches across tokenized lines, capped at `maxMatches`. */
 export function findTextMatches(
   lines: readonly TokenizedLine[],
@@ -1140,6 +1348,7 @@ export function findTextMatches(
   const maxMatches = opts?.maxMatches ?? TEXT_SEARCH_MAX_MATCHES
   const caseSensitive = opts?.caseSensitive ?? false
   const needle = caseSensitive ? query : query.toLowerCase()
+  const needleLenChanged = !caseSensitive && needle.length !== query.length
   const step = Math.max(1, needle.length)
   let truncated = false
 
@@ -1149,15 +1358,20 @@ export function findTextMatches(
     for (let t = 0; t < line.tokens.length; t++) raw += line.tokens[t]!.text
     if (!raw) continue
     const hay = caseSensitive ? raw : raw.toLowerCase()
+    const needsMap = !caseSensitive && (hay.length !== raw.length || needleLenChanged)
+    const map = needsMap ? lowerWithOffsetMap(raw) : null
+    const searchHay = map ? map.lower : hay
     let from = 0
-    while (from <= hay.length - needle.length) {
-      const hit = hay.indexOf(needle, from)
+    while (from <= searchHay.length - needle.length) {
+      const hit = searchHay.indexOf(needle, from)
       if (hit === -1) break
       if (matches.length >= maxMatches) {
         truncated = true
         return { matches, totalMatches: matches.length, truncated, byLine }
       }
-      const m: TextSearchMatch = { index: matches.length, lineIndex, start: hit, end: hit + needle.length }
+      const start = map ? (map.origStart[hit] ?? hit) : hit
+      const end = map ? (map.origEnd[hit + needle.length - 1] ?? hit + needle.length) : hit + needle.length
+      const m: TextSearchMatch = { index: matches.length, lineIndex, start, end }
       matches.push(m)
       let bucket = byLine.get(lineIndex)
       if (!bucket) {
@@ -1204,8 +1418,8 @@ export function splitTokensWithMatches(
           matchIndex: m.index,
           active: m.index === activeMatchIndex,
         })
+        cursor = hitEnd
       }
-      cursor = hitEnd
       if (m.end <= tokEnd) scan++
       else break
     }
@@ -1257,7 +1471,7 @@ export function tokenizeText(
   let jsonInBlock = false
   let xmlState: XmlState = { inComment: false, inCdata: false, inTag: false }
   let mdInFence = false
-  let scriptState: ScriptState = { inBlockComment: false, tripleQuote: null }
+  let scriptState: ScriptState = { blockClose: null, tripleQuote: null, inTemplate: false }
 
   const lines: TokenizedLine[] = slice.map((raw, idx) => {
     const lineNumber = idx + 1
@@ -1268,7 +1482,8 @@ export function tokenizeText(
       jsonInBlock = headRes.jsonInBlock
       xmlState = headRes.xmlState
       mdInFence = headRes.mdInFence
-      scriptState = headRes.scriptState
+      const scriptCfg = SCRIPT_CONFIGS[language]
+      scriptState = scriptCfg ? tokenizeScriptLine(tailRaw, scriptCfg, headRes.scriptState).state : headRes.scriptState
       const capped = capLineTokens(headRes.tokens, maxTokensPerLine)
       pushToken(capped, 'plain', tailRaw)
       return { lineNumber, tokens: capped }

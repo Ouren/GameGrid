@@ -188,9 +188,6 @@ export async function runCli(argv: string[], deps: RunCliDeps = {}): Promise<num
     }
     try {
       const format = validateFormat(flagString(flags, 'format'))
-      if (format === 'markdown') {
-        throw new Error(`Invalid --format "markdown" for command "${cmd}". Expected text or json.`)
-      }
       const failOn = validateFailOn(flagString(flags, 'fail-on'))
       const budgetsFile = flagString(flags, 'budgets')
       if (budgetsFile !== undefined && !budgetsFile.trim()) {

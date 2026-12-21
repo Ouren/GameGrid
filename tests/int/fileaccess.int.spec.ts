@@ -188,7 +188,30 @@ describe('FileAccess', () => {
     expect(res.headers.get('x-content-type-options')).toBe('nosniff')
     expect(res.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox")
     expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(res.headers.get('accept-ranges')).toBe('none')
     expect((await res.text()).length).toBe(slice.totalBytes)
+
+    // Invalid file id returns 404 to match sibling handlers
+    const badIdRes = await handleTextPreview(payload, 'not-a-number', new Request('http://localhost/files/bad/text-preview'), access)
+    expect(badIdRes.status).toBe(404)
+
+    // Mismatched DB ext vs relPath must still refuse non-allowlisted code files
+    const mismatchedAccess = createFileAccess({
+      payload: {
+        ...payload,
+        findByID: async () => ({
+          id: 9999,
+          sourceId: '1',
+          relPath: 'secret.exe',
+          ext: 'gd',
+          class: 'code',
+          kind: 'file',
+          status: 'present',
+        }),
+      } as unknown as Payload,
+      adapter: localAdapter,
+    })
+    await expect(mismatchedAccess.readTextPreviewSlice!(9999, 64)).rejects.toBeInstanceOf(CodeFileExcludedError)
 
     const truncatedRes = await handleTextPreview(
       payload,

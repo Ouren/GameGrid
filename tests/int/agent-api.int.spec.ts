@@ -15,6 +15,7 @@ process.env.GG_USER_DATA_DIR = userDataDir
 delete process.env.GG_AGENT_ENDPOINT_FILE
 delete process.env.GG_AGENT_ACCESS_FORCE
 
+import { createHttpAgentClient } from '@/agent/client'
 import { dispatchAgentRequest } from '@/agent/dispatch'
 import { guardAgentRequest } from '@/agent/auth'
 import { cleanUntrustedText, wrapUntrusted } from '@/agent/sanitize'
@@ -349,5 +350,25 @@ describe('Agent API /agent/v1/* security & contract', () => {
       payload,
     )
     expect(disabledPost.status).toBe(404)
+
+    // Malformed numeric IDs return 404 before 405
+    writeAgentAccess(true, userDataDir)
+    expect((await dispatchAgentRequest(makeReq('/agent/v1/files/abc', { method: 'POST' }), payload)).status).toBe(404)
+    expect((await dispatchAgentRequest(makeReq('/agent/v1/files/abc/graph', { method: 'POST' }), payload)).status).toBe(404)
+
+    // Client preserves specific non-toggle POST 403 messages
+    const clientCodeDeny = createHttpAgentClient({
+      url: 'http://127.0.0.1:4321',
+      token: VALID_TOKEN,
+      fetchFn: async () => new Response(JSON.stringify({ error: 'code files cannot be tagged by agents' }), { status: 403 }),
+    })
+    await expect(clientCodeDeny.postJson!('/agent/v1/tags', {})).rejects.toThrow(/code files cannot be tagged/i)
+
+    const clientWritesOff = createHttpAgentClient({
+      url: 'http://127.0.0.1:4321',
+      token: VALID_TOKEN,
+      fetchFn: async () => new Response(JSON.stringify({ error: 'agent writes are disabled' }), { status: 403 }),
+    })
+    await expect(clientWritesOff.postJson!('/agent/v1/tags', {})).rejects.toThrow(/writes are disabled/i)
   })
 })

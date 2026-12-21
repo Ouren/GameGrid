@@ -40,7 +40,11 @@ export function finalizePbrMaterialSource(
     ...(textures.emission ? { emissionEnabled: true, emissionColor: base.emissionEnabled ? base.emissionColor : [1, 1, 1] } : {}),
     ...(textures.height ? { heightEnabled: true, heightScale: base.heightScale ?? 0.08 } : {}),
     ...(textures.opacity
-      ? { opacityMapEnabled: true, transparency: 'alpha', cullMode: 'disabled' }
+      ? {
+          opacityMapEnabled: true,
+          transparency: base.transparency === 'alpha-scissor' ? 'alpha-scissor' : 'alpha',
+          cullMode: 'disabled',
+        }
       : {}),
   }
   return { kind: 'material', engine, fileRecordId: fileId, material, textures, missingSlots }

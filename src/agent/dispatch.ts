@@ -28,6 +28,7 @@ import { agentAddTag, agentCreateReviewQueue, agentDraftShipGateReport, agentLis
 
 const VALID_NOTE_TARGETS = new Set(['assets', 'versions', 'tasks'])
 const ACTION_ID_RE = /^[A-Za-z0-9_-]+$/
+const MAX_AGENT_BODY_BYTES = 64 * 1024
 
 type OptionalIntResult = { ok: true; value: number | null } | { ok: false; error: string }
 
@@ -57,6 +58,7 @@ interface RouteContext {
 interface AgentRoute {
   methods: readonly ('GET' | 'HEAD' | 'POST')[]
   write?: true
+  parseBody?: true
   match: (parts: readonly string[]) => boolean
   handle: (ctx: RouteContext) => Promise<Response> | Response
 }
@@ -91,7 +93,7 @@ const ROUTES: readonly AgentRoute[] = [
   },
   {
     methods: ['GET', 'HEAD'],
-    match: (parts) => parts.length === 2 && parts[0] === 'files',
+    match: (parts) => parts.length === 2 && parts[0] === 'files' && parsePositiveInt(parts[1] ?? null) !== null,
     handle: async ({ payload, parts }) => {
       const fileId = parsePositiveInt(parts[1] ?? null)
       if (fileId === null) return agentNotFound()
@@ -101,7 +103,11 @@ const ROUTES: readonly AgentRoute[] = [
   },
   {
     methods: ['GET', 'HEAD'],
-    match: (parts) => parts.length === 3 && parts[0] === 'files' && parts[2] === 'graph',
+    match: (parts) =>
+      parts.length === 3 &&
+      parts[0] === 'files' &&
+      parsePositiveInt(parts[1] ?? null) !== null &&
+      parts[2] === 'graph',
     handle: async ({ payload, params, parts }) => {
       const fileId = parsePositiveInt(parts[1] ?? null)
       if (fileId === null) return agentNotFound()
@@ -206,6 +212,7 @@ const ROUTES: readonly AgentRoute[] = [
   {
     methods: ['POST'],
     write: true,
+    parseBody: true,
     match: (parts) => parts.length === 1 && parts[0] === 'tags',
     handle: async ({ payload, body }) => {
       const out = await agentAddTag(payload, body)
@@ -215,6 +222,7 @@ const ROUTES: readonly AgentRoute[] = [
   {
     methods: ['POST'],
     write: true,
+    parseBody: true,
     match: (parts) => parts.length === 1 && parts[0] === 'review-queues',
     handle: async ({ payload, body }) => {
       const out = await agentCreateReviewQueue(payload, body)
@@ -224,6 +232,7 @@ const ROUTES: readonly AgentRoute[] = [
   {
     methods: ['POST'],
     write: true,
+    parseBody: true,
     match: (parts) => parts.length === 2 && parts[0] === 'ship-gate' && parts[1] === 'report',
     handle: async ({ payload, body }) => {
       const out = await agentDraftShipGateReport(payload, body)
@@ -269,13 +278,26 @@ export async function dispatchAgentRequest(
 
   try {
     let body: Record<string, unknown> = {}
-    if (route.write) {
+    if (route.parseBody) {
+      let text: string
       try {
-        const raw = (await req.json()) as unknown
-        if (raw && typeof raw === 'object' && !Array.isArray(raw)) body = raw as Record<string, unknown>
+        text = await req.text()
       } catch {
         return agentJson({ error: 'invalid JSON body' }, 400)
       }
+      if (new TextEncoder().encode(text).byteLength > MAX_AGENT_BODY_BYTES) {
+        return agentJson({ error: 'request body too large' }, 413)
+      }
+      let raw: unknown
+      try {
+        raw = JSON.parse(text) as unknown
+      } catch {
+        return agentJson({ error: 'invalid JSON body' }, 400)
+      }
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return agentJson({ error: 'invalid JSON body' }, 400)
+      }
+      body = raw as Record<string, unknown>
     }
     return await route.handle({ payload, params, parts, body })
   } catch (e) {

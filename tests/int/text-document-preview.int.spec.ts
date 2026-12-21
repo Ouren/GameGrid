@@ -481,5 +481,68 @@ describe('TextDocumentViewer component', () => {
     const clearBtn = host!.querySelector<HTMLButtonElement>('[data-testid="text-search-clear"]')!
     await act(async () => clearBtn.click())
     expect(viewer.querySelectorAll('mark.gg-textdoc-match').length).toBe(0)
+
+    // Match case toggle button has an explicit accessible name
+    expect(caseBtn.getAttribute('aria-label')).toBe('Match case')
+  })
+
+  it('handles Unicode case-folding, overlapping ranges, script edge cases, long-line state sync, and stale size', async () => {
+    // Unicode case-folding length mismatch (İ -> i\u0307) must keep offsets aligned in original raw string
+    const uniLine = tokenizeText('\u0130 foo bar', 'plain').lines
+    const uniMatch = findTextMatches(uniLine, 'foo', { caseSensitive: false })
+    expect(uniMatch.matches).toEqual([{ index: 0, lineIndex: 0, start: 2, end: 5 }])
+
+    // Overlapping contained ranges must not duplicate characters
+    const segs = splitTokensWithMatches(
+      [{ kind: 'plain', text: '0123456789' }],
+      [
+        { index: 0, lineIndex: 0, start: 0, end: 6 },
+        { index: 1, lineIndex: 0, start: 2, end: 4 },
+      ],
+      0,
+    )
+    expect(segs.map((s) => s.text).join('')).toBe('0123456789')
+
+    // Unspaced subtraction must not be merged as an ISO date in scripts
+    const jsSub = tokenizeText('const x = 10-20;', 'javascript')
+    expect(jsSub.lines[0].tokens.filter((t) => t.kind === 'number').map((t) => t.text)).toEqual(['10', '20'])
+
+    // Lua equals-level long comments
+    const luaLong = tokenizeText('--[=[\nlocal x = 1\n]=]\nlocal y = 2', 'lua')
+    expect(luaLong.lines[1].tokens.every((t) => t.kind === 'comment')).toBe(true)
+    expect(luaLong.lines[3].tokens[0]).toMatchObject({ kind: 'keyword', text: 'local' })
+
+    // C# verbatim strings and SQL single-quote strings ignore backslash escapes
+    const cs = tokenizeText('var p = @"C:\\dir\\"; var x = 1;', 'csharp')
+    expect(cs.lines[0].tokens).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'keyword', text: 'var' }), expect.objectContaining({ kind: 'number', text: '1' })]))
+    const sqlStr = tokenizeText("SELECT * FROM t WHERE p = 'C:\\temp\\' AND a = 1;", 'sql')
+    expect(sqlStr.lines[0].tokens).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'keyword', text: 'AND' }), expect.objectContaining({ kind: 'number', text: '1' })]))
+
+    // JS multiline template literal and regex literal containing /* and '
+    const jsTmpl = tokenizeText('const s = `a\nb`;\nconst r = /a/*b/; const ok = true;\nconst z = 1;', 'javascript')
+    expect(jsTmpl.lines[1].tokens[0]).toMatchObject({ kind: 'string', text: 'b`' })
+    expect(jsTmpl.lines[2].tokens).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'boolean', text: 'true' })]))
+    expect(jsTmpl.lines[3].tokens).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'keyword', text: 'const' })]))
+
+    // Python/GDScript escaped triple quotes do not terminate string early
+    const py = tokenizeText('s = """a \\""" b"""\nx = 1', 'python')
+    expect(py.lines[1].tokens[0]).toMatchObject({ kind: 'plain', text: 'x ' })
+
+    // Long line closing a block comment past maxLineChars still updates state for next line
+    const longLine = `/* ${'a'.repeat(50)} */\nconst alive = 1`
+    const synced = tokenizeText(longLine, 'javascript', 100, { maxLineChars: 20 })
+    expect(synced.lines[1].tokens[0]).toMatchObject({ kind: 'keyword', text: 'const' })
+
+    // Stale source.size larger than actual 200 response without Content-Range must not show truncation banner
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('hello', { status: 200 })))
+    await mountViewer(DEFAULT_PREFS.textPreview, {
+      kind: 'text',
+      url: '/files/77/text-preview',
+      fileName: 'small.txt',
+      ext: 'txt',
+      language: 'plain',
+      size: 99_999,
+    })
+    expect(host!.textContent).not.toContain('Showing first')
   })
 })

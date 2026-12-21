@@ -102,7 +102,12 @@ export function createHttpAgentClient(opts: HttpAgentClientOptions = {}): AgentC
       throw new Error('GameGrid refused the request (endpoint disabled, not found, or token expired). Verify Settings > Connections > Local agents (MCP).')
     }
     if (method === 'POST' && res.status === 403) {
-      throw new Error('GameGrid refused the write because scoped agent writes are disabled in Settings > Connections > Local agents (MCP).')
+      const errBody = (await res.json().catch(() => null)) as { error?: unknown } | null
+      const errMsg = typeof errBody?.error === 'string' && errBody.error.trim() ? errBody.error.trim() : null
+      if (!errMsg || errMsg === 'agent writes are disabled') {
+        throw new Error('GameGrid refused the write because scoped agent writes are disabled in Settings > Connections > Local agents (MCP).')
+      }
+      throw new Error(`GameGrid refused the request: ${errMsg}`)
     }
     if (!res.ok) {
       throw new Error(`GameGrid returned HTTP ${res.status}.`)

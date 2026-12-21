@@ -14,7 +14,7 @@ import { budgetsAudit } from '@/audits/budgets'
 import { runAnalysis } from '@/analysis/runner'
 import { unrealAnalyzer } from '@/analysis/unreal'
 import { createIndexer } from '@/indexer'
-import { parseAssetRegistryData, resolveUnrealSourceImports } from '@/engine/unreal/assetRegistry'
+import { estimateUnrealTextureVram, parseAssetRegistryData, resolveUnrealSourceImports } from '@/engine/unreal/assetRegistry'
 import { readUassetSummary } from '@/engine/unreal/summary'
 import { evaluateFileBudget, evaluateGmTextureGroups, mergeBudgets, DEFAULT_BUDGETS } from '@/model/budgets'
 import { getActiveBudgets } from '@/model/budgetsActive'
@@ -444,8 +444,8 @@ describe('UE AssetRegistry & FileSpecs & Budgets', () => {
     expect(spills[0]!.estimatedPages).toBeGreaterThanOrEqual(2)
   })
 
-  it('wires Unreal v5 analyzer, .gamegrid/budgets.json, budgetsAudit, and staleExportsAudit end-to-end', async () => {
-    expect(unrealAnalyzer.version).toBe(5)
+  it('wires Unreal v6 analyzer, .gamegrid/budgets.json, budgetsAudit, and staleExportsAudit end-to-end', async () => {
+    expect(unrealAnalyzer.version).toBe(6)
     const tmp = mkdtempSync(path.join(os.tmpdir(), 'gg-wave2a-'))
     const env = makeEnv()
     try {
@@ -614,5 +614,51 @@ describe('UE AssetRegistry & FileSpecs & Budgets', () => {
     for await (const f of budgetsAudit.run(mockCtx)) findings.push(f)
     expect(findings.some((f) => f.fileId === 1)).toBe(false)
     expect(findings.some((f) => f.fileId === 2 && f.code === 'budget-triangles')).toBe(true)
+  })
+
+  it('guards VRAM edge cases (NaN/Infinity/0 mips/huge dims) and UE TextureCube/VolumeTexture parity', () => {
+    const full256 = estimateVramBytes(256, 256)
+    expect(full256).toBeGreaterThan(256 * 256 * 4)
+    expect(estimateVramBytes(256, 256, { mipmaps: Number.NaN })).toBe(full256)
+    expect(estimateVramBytes(256, 256, { mipmaps: 0 })).toBe(full256)
+    expect(estimateVramBytes(256, 256, { depth: Number.NaN })).toBe(full256)
+    expect(estimateVramBytes(256, 256, { frames: Number.POSITIVE_INFINITY })).toBe(full256)
+    expect(estimateUnrealTextureVram(256, 256, 'PF_B8G8R8A8', 0)).toBe(full256)
+
+    // Dimensions >= 2^31 must not wrap negative under bitwise shifts.
+    const huge = estimateVramBytes(2_147_483_648, 1, { mipmaps: 1 })
+    expect(huge).toBe(2_147_483_648 * 4)
+
+    // AssetRegistry parser tracks TextureCube and VolumeTexture objectClassName.
+    const cubeAr = buildArBlock(
+      [
+        ['Dimensions', '256x256'],
+        ['Format', 'PF_DXT1'],
+      ],
+      '/Script/Engine.TextureCube',
+    )
+    const parsedCube = parseAssetRegistryData(cubeAr)
+    expect(parsedCube?.specs.estimatedVramBytes).toBe(
+      estimateVramBytes(256, 256, { pixelFormat: 'PF_DXT1', cubemap: true }),
+    )
+
+    const volAr = buildArBlock(
+      [
+        ['Dimensions', '64x64x16'],
+        ['Format', 'PF_B8G8R8A8'],
+      ],
+      'VolumeTexture',
+    )
+    const parsedVol = parseAssetRegistryData(volAr)
+    expect(parsedVol?.specs.estimatedVramBytes).toBe(
+      estimateVramBytes(64, 64, { pixelFormat: 'PF_B8G8R8A8', depth: 16, volume: true }),
+    )
+
+    // fileSpecs treats numMips: 0 as unspecified (full mip chain), not 1 mip.
+    const specs = extractFileSpecs(
+      { ext: 'uasset', size: 1024 },
+      [{ analyzer: 'unreal', data: { supported: true, assetClass: 'Texture2D', specs: { width: 256, height: 256, pixelFormat: 'PF_B8G8R8A8', numMips: 0 } } }],
+    )
+    expect(specs.estimatedVramBytes).toBe(full256)
   })
 })

@@ -48,11 +48,11 @@ export async function agentAddTag(
   if (targetId === null) {
     return { status: 400, body: { error: 'targetId must be a positive integer' } }
   }
-  const tagName = normalizeTagName(cleanUntrustedText(input.tag, 64))
+  const tagName = normalizeTagName(cleanUntrustedText(input.tag, 64, { ellipsis: false }))
   if (!tagName) {
     return { status: 400, body: { error: 'tag is required' } }
   }
-  const reason = cleanUntrustedText(input.reason ?? 'Added by local agent', 200)
+  const reason = cleanUntrustedText(input.reason ?? 'Added by local agent', 200, { ellipsis: false })
   const dryRun = input.dryRun === true
 
   const targetDoc = await payload
@@ -170,7 +170,7 @@ export async function agentCreateReviewQueue(
   const project = await payload.findByID({ collection: 'projects', id: rawProjectId, depth: 0 }).catch(() => null)
   if (!project) return { status: 404, body: { error: 'project not found' } }
 
-  const name = cleanUntrustedText(input.name ?? 'Agent review queue', 120)
+  const name = cleanUntrustedText(input.name ?? 'Agent review queue', 120, { ellipsis: false })
   if (!name) return { status: 400, body: { error: 'name is required' } }
   const dryRun = input.dryRun === true
 
@@ -351,7 +351,7 @@ export async function agentUndoAction(
   actionId: string,
   userDataDir?: string,
 ): Promise<AgentWriteOutcome> {
-  const cleanId = cleanUntrustedText(actionId, 64)
+  const cleanId = cleanUntrustedText(actionId, 64, { ellipsis: false })
   const entry = getAgentAuditEntry(cleanId, userDataDir)
   if (!entry) return { status: 404, body: { error: 'action not found' } }
   if (entry.undoneAt) return { status: 409, body: { error: 'action already undone' } }

@@ -167,7 +167,7 @@ export async function handleTextPreview(
   access: FileAccess = sharedFileAccess(payload),
 ): Promise<Response> {
   const id = parseId(rawId)
-  if (id === null) return fail(400, 'invalid file id')
+  if (id === null) return fail(404, 'not found')
   try {
     if (!access.readTextPreviewSlice) return fail(404, 'not found')
     const { bytes, totalBytes } = await access.readTextPreviewSlice(id, TEXT_PREVIEW_SLICE_BYTES)
@@ -178,6 +178,7 @@ export async function handleTextPreview(
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'Cache-Control': 'no-store',
       'Cross-Origin-Resource-Policy': 'same-origin',
+      'Accept-Ranges': 'none',
       'Content-Length': String(bytes.length),
     }
     if (truncated) headers['Content-Range'] = `bytes 0-${bytes.length - 1}/${totalBytes}`

@@ -50,7 +50,7 @@ describe('File Format Catalog invariants', () => {
   })
 
   it('derives ASSET_TYPES, ENGINE_BINARY_TYPES, and fileKindForExt consistently', () => {
-    expect(ENGINE_BINARY_TYPES).toEqual({ uasset: 'uasset', umap: 'umap' })
+    expect(ENGINE_BINARY_TYPES).toEqual({ uasset: 'uasset', umap: 'umap', locres: 'localization' })
     expect(ASSET_TYPES.png).toBe('png')
     expect(ASSET_TYPES.uasset).toBeUndefined()
     expect(fileKindForExt('json')).toBe('data')

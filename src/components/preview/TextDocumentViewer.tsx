@@ -201,7 +201,11 @@ function TextDocumentBody({ source, onRendered }: { source: TextSource; onRender
       const knownTotal = contentRangeTotal ?? (typeof source.size === 'number' ? source.size : null)
       const overSlice = fullBytes.length > TEXT_PREVIEW_SLICE_BYTES
       const bounded = overSlice ? fullBytes.subarray(0, TEXT_PREVIEW_SLICE_BYTES) : fullBytes
-      const bytesTruncated = overSlice || (knownTotal !== null && knownTotal > bounded.length)
+      const bytesTruncated =
+        overSlice ||
+        (contentRangeTotal !== null
+          ? contentRangeTotal > bounded.length
+          : knownTotal !== null && knownTotal > bounded.length && bounded.length >= TEXT_PREVIEW_SLICE_BYTES)
 
       if (looksBinary(bounded)) {
         setState({ status: 'binary' })
@@ -462,6 +466,7 @@ function TextDocumentBody({ source, onRendered }: { source: TextSource; onRender
           className="gg-viewer-toggle"
           data-testid="text-search-case"
           aria-pressed={caseSensitive}
+          aria-label="Match case"
           title="Match case"
           onClick={() => {
             setCaseSensitive((c) => !c)

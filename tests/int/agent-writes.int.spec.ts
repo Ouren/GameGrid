@@ -181,9 +181,12 @@ describe('MCP Phase 2 scoped agent writes', () => {
       existingAction: 'add',
     })
 
-    // Undo tag
+    // Undo tag with empty HTTP body (no JSON payload required on undo)
     const undoRes = await dispatchAgentRequest(
-      req('POST', `/agent/v1/actions/${addJson.actionId}/undo`, {}),
+      new Request(`http://127.0.0.1:4321/agent/v1/actions/${addJson.actionId}/undo`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${TOKEN}` },
+      }),
       payload,
     )
     expect(undoRes.status).toBe(200)
@@ -191,6 +194,38 @@ describe('MCP Phase 2 scoped agent writes', () => {
       .findByID({ collection: 'tag-overrides', id: addJson.overrideId })
       .catch(() => null)
     expect(afterUndo).toBeNull()
+
+    // Non-object JSON bodies return 400; oversized body returns 413
+    for (const rawBody of ['[]', 'null', '"str"', '123']) {
+      const badJson = await dispatchAgentRequest(
+        new Request('http://127.0.0.1:4321/agent/v1/tags', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+          body: rawBody,
+        }),
+        payload,
+      )
+      expect(badJson.status).toBe(400)
+    }
+    const hugeBody = await dispatchAgentRequest(
+      new Request('http://127.0.0.1:4321/agent/v1/tags', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetType: 'files', targetId: meshFile.id, tag: 'x'.repeat(70_000) }),
+      }),
+      payload,
+    )
+    expect(hugeBody.status).toBe(413)
+
+    // Over-length tag slices cleanly without appending Unicode ellipsis (…)
+    const longTagRes = await dispatchAgentRequest(
+      req('POST', '/agent/v1/tags', { targetType: 'files', targetId: meshFile.id, tag: 'a'.repeat(80), dryRun: true }),
+      payload,
+    )
+    expect(longTagRes.status).toBe(200)
+    const longTagBody = (await longTagRes.json()) as { tag: string }
+    expect(longTagBody.tag.length).toBe(64)
+    expect(longTagBody.tag.includes('…')).toBe(false)
 
     // dryRun review queue creates no playlist or audit entry
     const preQueueCount = listAgentAuditEntries(200).length

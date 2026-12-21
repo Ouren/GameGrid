@@ -5,7 +5,7 @@
  */
 const CONTROL_AND_BIDI = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g
 
-export function cleanUntrustedText(raw: unknown, maxLen = 500): string {
+export function cleanUntrustedText(raw: unknown, maxLen = 500, opts?: { ellipsis?: boolean }): string {
   if (raw === null || raw === undefined) return ''
   let text = String(raw)
   try {
@@ -16,6 +16,9 @@ export function cleanUntrustedText(raw: unknown, maxLen = 500): string {
   text = text.replace(CONTROL_AND_BIDI, '')
   text = text.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim()
   if (text.length > maxLen) {
+    if (opts?.ellipsis === false) {
+      return text.slice(0, Math.max(0, maxLen)).trimEnd()
+    }
     return `${text.slice(0, Math.max(0, maxLen - 1)).trimEnd()}…`
   }
   return text
