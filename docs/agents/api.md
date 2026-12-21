@@ -1,6 +1,6 @@
 # GameGrid API surfaces
 
-Part 1 covers what **exists today** on `main` (including the v1.5.0 read-only agent API, MCP server, and `gamegrid-cli`), with each claim cited to its source file. Part 2 covers remaining **planned** agent capabilities (such as scoped writes).
+Part 1 covers what **exists today** on `main` (including the v1.5.0 read-only agent API, MCP server, `gamegrid-cli`, and the `1.5.x` opt-in scoped agent writes), with each claim cited to its source file. Part 2 covers remaining **planned** agent capabilities.
 
 ## Part 1: exists today
 
@@ -81,15 +81,16 @@ The SSE feed is live only. For "since when" questions, use the `file-events` col
 ### 1.6 Review summary export (Markdown)
 `buildReviewSummary` (`src/model/export.ts`) builds a Markdown report of versions, their status, notes, history and publishes, for at most 2,000 versions. Every user-typed string is escaped so it cannot become Markdown or HTML structure (`escapeMarkdown`), and only root-relative paths appear. Today it is reachable only from the UI (the `exportSummary` server action in `src/components/app/reviewActions.tsx`). There is no HTTP route for it.
 
-### 1.7 Read-only Agent API (`/agent/v1/*`), MCP server, and `gamegrid-cli` (v1.5.0)
+### 1.7 Agent API (`/agent/v1/*`), MCP server, and `gamegrid-cli` (v1.5.0 / 1.5.x)
 
 - **Opt-in discovery & auth:** Local agent access is disabled by default (`<userData>/agent-access.json`, toggled in Settings). While enabled, Electron main writes `<userData>/agent-endpoint.json` (`{ version: 1, url, token, pid, startedAt }`, mode `0600` on POSIX) with a per-launch random bearer token and removes it on quit or when disabled (`src/storage/agentEndpoint.ts`).
-- **Security rules:** Requests must target loopback, use `GET`, omit foreign `Origin` headers (403), and send `Authorization: Bearer <token>` (missing/wrong token or disabled state returns 404). Non-`GET` returns 405. Responses exclude absolute OS paths, `folder-sources.mappings`, tokens, and code file contents; user- and repo-authored strings appear inside `untrusted` fields with bidi/control characters stripped.
-- **Endpoints (`src/app/(frontend)/agent/v1/**/route.ts`):**
+- **Security rules:** Requests must target loopback, omit foreign `Origin` headers (403), and send `Authorization: Bearer <token>` (missing/wrong token or disabled state returns 404). Access is read-only (`GET`/`HEAD`) by default. Enabling **Allow scoped reversible writes (MCP Phase 2)** (`allowWrites: true`) allows `POST` only on `/agent/v1/tags`, `/agent/v1/review-queues`, `/agent/v1/ship-gate/report`, and `/agent/v1/actions/:id/undo` (403 when writes are disabled; 405 on all other routes/methods). Responses exclude absolute OS paths, `folder-sources.mappings`, tokens, and code file contents; user- and repo-authored strings appear inside `untrusted` fields with bidi/control characters stripped.
+- **Audit log & Settings Undo UI:** Every executed Phase 2 write appends an entry to `<userData>/agent-audit-log.jsonl` (capped at 1,000 entries, `src/storage/agentAuditLog.ts`). Users can inspect recent agent actions and undo reversible ones from **Settings > Connections > Local agents (MCP)** via the same-origin `/runtime/agent-actions` route even after turning scoped writes back off.
+- **Endpoints (`src/app/(frontend)/agent/v1/[...path]/route.ts`, `src/agent/dispatch.ts`):**
 
-| Route | Query params | Purpose |
+| Route | Query / Body params | Purpose |
 |---|---|---|
-| `GET /agent/v1/status` | — | Server status, project/source counts, and active indexing jobs |
+| `GET /agent/v1/status` | — | Server status (`readOnly`, `writesEnabled`), project/source counts, and active indexing jobs |
 | `GET /agent/v1/projects` | — | Projects with source counts (no OS paths or mappings) |
 | `GET /agent/v1/files/search` | `q`, `projectId`, `ext`, `assetType`, `limit` (max 100) | Search indexed non-code files |
 | `GET /agent/v1/files/:id` | — | One file's normalized specs, tags, and review status |
@@ -100,9 +101,15 @@ The SSE feed is live only. For "since when" questions, use the `file-events` col
 | `GET /agent/v1/readiness` | `projectId`, `levelFileId` | Level readiness, transitive approvals, missing refs, and budget warnings |
 | `GET /agent/v1/audits` | `projectId`, `auditId` | Latest audit run summaries and findings (capped at 100) |
 | `GET /agent/v1/notes` | `targetType`, `targetId`, `limit` | Non-deleted notes as plain text under `untrusted` |
+| `GET /agent/v1/actions` | `limit` (max 200) | Recent audited Phase 2 agent write actions and undo status |
+| `POST /agent/v1/tags` | `{ targetType, targetId, tag, reason?, dryRun? }` | Add a non-overwriting manual tag override (refuses code files; `dryRun` previews without writing or logging) |
+| `POST /agent/v1/review-queues` | `{ projectId, name, versionIds?, fromAuditFailures?, dryRun? }` | Create a manual Review Queue from explicit IDs or unwaived audit error/warning failures (`dryRun` previews without writing or logging) |
+| `POST /agent/v1/ship-gate/report` | `{ projectId }` | Draft a structured + Markdown Ship Gate blocker report (no disk writes) |
+| `POST /agent/v1/actions/:id/undo` | `{}` | Revert a previous `add-tag` or `create-review-queue` action |
 
-- **MCP server (read-only stdio):** Bundled as `dist-cli/gamegrid-mcp.cjs` (`npm run mcp` / `gamegrid-mcp` bin, `src/agent/mcpProtocol.ts`, `src/agent/mcpServer.ts`). Implements JSON-RPC 2.0 (`initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/read`) with zero extra network listeners.
-  - Tools: `gg_status`, `gg_list_projects`, `gg_search_files`, `gg_get_file`, `gg_dependency_graph`, `gg_list_assets`, `gg_list_versions`, `gg_review_summary`, `gg_level_readiness`, `gg_list_audits`, `gg_list_notes`.
+- **MCP server (stdio):** Bundled as `dist-cli/gamegrid-mcp.cjs` (`npm run mcp` / `gamegrid-mcp` bin, `src/agent/mcpProtocol.ts`, `src/agent/mcpServer.ts`). Implements JSON-RPC 2.0 (`initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/read`) with zero extra network listeners.
+  - Read tools (11): `gg_status`, `gg_list_projects`, `gg_search_files`, `gg_get_file`, `gg_dependency_graph`, `gg_list_assets`, `gg_list_versions`, `gg_review_summary`, `gg_level_readiness`, `gg_list_audits`, `gg_list_notes`.
+  - Phase 2 audit/write tools (5): `gg_list_agent_actions`, `gg_add_tag`, `gg_create_review_queue`, `gg_draft_ship_gate_report`, `gg_undo_agent_action`.
   - Resources: `gamegrid://docs/concepts`, `gamegrid://status`.
 - **CLI (`gamegrid-cli`):** Bundled as `dist-cli/gamegrid-cli.cjs` (`npm run cli` / `gamegrid-cli` bin, `src/cli/cliMain.ts`).
   - Headless CI check (pure JS, no native modules, no code-file parsing): `gamegrid-cli check <folder> [--budgets <json>] [--max-file-mb <n>] [--format text|json|markdown] [--fail-on error|warn|none]`.
@@ -110,7 +117,7 @@ The SSE feed is live only. For "since when" questions, use the `file-events` col
 
 ## Part 2: planned
 
-Everything below is **remaining planned work** (scoped agent writes, export endpoints, thumbnails, and SSE bridges) and does not exist yet.
+Everything below is **remaining planned work** (review-status writes, batch filter queries, export endpoints, thumbnails, and SSE bridges). Scoped tags, review queue creation, Ship Gate reports, and action undo are already shipped in `1.5.x` (see §1.7).
 
 ### 2.1 Discovery and authentication (planned)
 - Agents can't use `/api` (writes need a same-origin `Origin`, `src/proxy.ts`), and they must not fake one. They get their own channel, authenticated by a token that Electron main issues.
@@ -123,13 +130,9 @@ A small HTTP namespace built for agents, separate from Payload's REST:
 - **Read only by default.** It calls the same model functions the UI uses: `effectiveTagsMany`, `publishStateAll`, `reviewStatusAll`, `filterFiles`, `buildReviewSummary`.
 - **Shaped responses:** no `mappings`, no absolute paths and no code contents. Every user-authored string is returned inside a field marked `untrusted` (see [security.md §5](security.md#5-prompt-injection-from-gamegrid-data)).
 - **Bounded:** page sizes are capped (e.g. 200), queries are limited the way saved views are (`MAX_FILTER_CLAUSES`), and requests are rate-limited.
-- **Writes:** only two kinds, each with its own scope, off by default (owner decision 2026-11-24):
-  - `tags`: tag overrides only. A write never overwrites or removes a user's override; it skips the target and reports it. Derived tags are never touched.
+- **Writes:** Shipped in `1.5.x` for non-overwriting `tags`, manual `review-queues` creation (explicit IDs or unwaived audit failures), `ship-gate/report`, and action `undo` (`agent-audit-log.jsonl`). Still planned if needed later:
   - `review`: review status through `setReviewStatus`, with a required reason.
-
-  There is no agent publishing, and no agent notes, tasks or field writes, unless the owner asks for them later.
-
-  Each write appends one row to a new append-only `agent-audit` collection (`{ at, agentProfile, tool, scope, targetKeys, summary, requestHash }`) and is attributed to the agent's profile.
+  - Batch filter expressions and an OpenAPI spec for `/agent/v1`.
 - **Dry run:** every batch write accepts `dryRun: true` and returns what would change, including the targets skipped because a user override exists.
 - **Plain API for custom agents:** `/agent/v1` is a documented, versioned JSON-over-HTTP contract in its own right, not only the MCP server's backend. A custom agent or script reads `agent-endpoint.json` and calls it with the bearer token. An OpenAPI description will be published with the contract. The scopes, shaping and audit rules are the same as for MCP.
 

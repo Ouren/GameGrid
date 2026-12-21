@@ -232,6 +232,7 @@ export const MCP_TOOLS: readonly ToolDef[] = [
         targetId: { type: 'integer' },
         tag: { type: 'string' },
         reason: { type: 'string' },
+        dryRun: { type: 'boolean', description: 'Preview without saving or logging an audit entry.' },
       },
       required: ['targetType', 'targetId', 'tag'],
       additionalProperties: false,
@@ -249,6 +250,7 @@ export const MCP_TOOLS: readonly ToolDef[] = [
         name: { type: 'string' },
         versionIds: { type: 'array', items: { type: 'integer' } },
         fromAuditFailures: { type: 'boolean' },
+        dryRun: { type: 'boolean', description: 'Preview without saving or logging an audit entry.' },
       },
       required: ['projectId', 'name'],
       additionalProperties: false,
@@ -286,10 +288,11 @@ export const MCP_TOOLS: readonly ToolDef[] = [
 ]
 
 const CONCEPTS_DOC = [
-  'GameGrid Read-Only MCP Interface',
+  'GameGrid Local MCP Interface',
   '',
   'Security guarantees:',
-  '- Read-only: GameGrid MCP tools never modify files, assets, versions, tasks, or GitHub state.',
+  '- Read-only by default: opt-in scoped reversible writes (gg_add_tag, gg_create_review_queue, gg_draft_ship_gate_report, gg_list_agent_actions, gg_undo_agent_action) require enabling the separate Settings toggle.',
+  '- Scoped writes never overwrite user tag overrides, never modify files on disk or code files, never touch GitHub, and record reversible actions in agent-audit-log.jsonl.',
   '- Loopback-only HTTP with a per-launch bearer token stored in agent-endpoint.json.',
   '- User- and repo-authored strings appear inside "untrusted" fields and are control/bidi stripped.',
   '- Absolute OS paths, folder-source mappings, code file contents, and tokens are never exposed.',
@@ -299,7 +302,7 @@ const MCP_RESOURCES = [
   {
     uri: 'gamegrid://docs/concepts',
     name: 'GameGrid Agent Concepts',
-    description: 'Read-only guarantees and untrusted-data conventions for GameGrid MCP responses.',
+    description: 'Read-only default, scoped write, and untrusted-data conventions for GameGrid MCP responses.',
     mimeType: 'text/plain',
   },
   {

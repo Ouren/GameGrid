@@ -14,6 +14,21 @@ interface AgentStatusState {
   mcpScriptPath: string
 }
 
+interface RecentAgentAction {
+  id: string
+  at: string
+  action: string
+  summary: string
+  undoData: Record<string, unknown> | null
+  undoneAt?: string
+}
+
+function formatShortTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
 function buildMcpConfigJson(mcpScriptPath: string): string {
   const args = mcpScriptPath ? [mcpScriptPath] : ['gamegrid-mcp']
   return JSON.stringify(
@@ -44,6 +59,10 @@ export function AgentAccessSettings() {
   const [status, setStatus] = useState<AgentStatusState>({ enabled: false, url: null, mcpScriptPath: '' })
   const [busy, setBusy] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [actions, setActions] = useState<RecentAgentAction[]>([])
+  const [actionsBusy, setActionsBusy] = useState(false)
+  const [undoingId, setUndoingId] = useState<string | null>(null)
+  const [actionsError, setActionsError] = useState<string | null>(null)
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.gamegrid : undefined
@@ -56,6 +75,70 @@ export function AgentAccessSettings() {
       alive = false
     }
   }, [])
+
+  useEffect(() => {
+    const ctrl = new AbortController()
+    void (async () => {
+      try {
+        const res = await fetch('/runtime/agent-actions', { signal: ctrl.signal, cache: 'no-store' })
+        if (!res.ok) return
+        const data = (await res.json()) as { actions?: RecentAgentAction[] }
+        if (!ctrl.signal.aborted && Array.isArray(data.actions)) {
+          setActions(data.actions)
+          setActionsError(null)
+        }
+      } catch {
+        // Ignore abort / initial offline fetch errors
+      }
+    })()
+    return () => ctrl.abort()
+  }, [])
+
+  const refreshActions = async () => {
+    if (actionsBusy) return
+    setActionsBusy(true)
+    setActionsError(null)
+    try {
+      const res = await fetch('/runtime/agent-actions', { cache: 'no-store' })
+      if (!res.ok) {
+        setActionsError('Could not load recent agent actions.')
+        return
+      }
+      const data = (await res.json()) as { actions?: RecentAgentAction[] }
+      setActions(Array.isArray(data.actions) ? data.actions : [])
+    } catch {
+      setActionsError('Could not load recent agent actions.')
+    } finally {
+      setActionsBusy(false)
+    }
+  }
+
+  const undoAction = async (actionId: string) => {
+    if (undoingId) return
+    setUndoingId(actionId)
+    setActionsError(null)
+    try {
+      const res = await fetch('/runtime/agent-actions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actionId }),
+      })
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null
+        setActionsError(body?.error ?? 'Could not undo action.')
+        return
+      }
+      const listRes = await fetch('/runtime/agent-actions', { cache: 'no-store' })
+      if (listRes.ok) {
+        const data = (await listRes.json()) as { actions?: RecentAgentAction[] }
+        setActions(Array.isArray(data.actions) ? data.actions : [])
+      }
+    } catch {
+      setActionsError('Could not undo action.')
+    } finally {
+      setUndoingId(null)
+    }
+  }
 
   const onToggle = async (checked: boolean) => {
     const api = typeof window !== 'undefined' ? window.gamegrid : undefined
@@ -100,7 +183,7 @@ export function AgentAccessSettings() {
       </Title>
       <Stack gap="sm" maw={560}>
         <Text size="sm" c="dimmed">
-          Allow local AI assistants and command-line tools on this computer to read project status, file specs, dependency graphs, readiness reports, and audits. Access is read-only and bound to loopback with a per-launch token. Absolute folder paths, source code contents, and GitHub tokens are never exposed.
+          Allow local AI assistants and command-line tools on this computer to inspect project status, file specs, dependency graphs, readiness reports, and audits. Access is read-only by default and bound to loopback with a per-launch token; scoped reversible writes are off by default behind a separate toggle. Absolute folder paths, source code contents, and GitHub tokens are never exposed.
         </Text>
 
         {available ? (
@@ -139,6 +222,64 @@ export function AgentAccessSettings() {
                 {copied ? 'Copied' : 'Copy MCP config'}
               </Button>
             </Group>
+          </Stack>
+        ) : null}
+
+        {actions.length > 0 || status.allowWrites ? (
+          <Stack gap="xs" mt="xs" data-testid="agent-actions-list">
+            <Group justify="space-between" align="center">
+              <Text size="sm" fw={600}>
+                Recent agent actions
+              </Text>
+              <Button size="compact-xs" variant="default" disabled={actionsBusy} onClick={() => void refreshActions()}>
+                Refresh
+              </Button>
+            </Group>
+            {actionsError ? (
+              <Text size="xs" c="red">
+                {actionsError}
+              </Text>
+            ) : null}
+            {actions.length === 0 ? (
+              <Text size="xs" c="dimmed">
+                No agent write actions recorded yet.
+              </Text>
+            ) : (
+              <Stack gap={6}>
+                {actions.slice(0, 20).map((a) => (
+                  <Group key={a.id} justify="space-between" align="flex-start" wrap="nowrap" gap="sm">
+                    <Stack gap={0} style={{ minWidth: 0 }}>
+                      <Text size="xs" style={{ wordBreak: 'break-word' }}>
+                        {a.summary}
+                      </Text>
+                      <Text size="xs" c="dimmed">
+                        {formatShortTime(a.at)}
+                      </Text>
+                    </Stack>
+                    {a.undoneAt ? (
+                      <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
+                        Undone
+                      </Text>
+                    ) : a.undoData ? (
+                      <Button
+                        size="compact-xs"
+                        variant="default"
+                        disabled={undoingId !== null}
+                        data-testid={`agent-action-undo-${a.id}`}
+                        onClick={() => void undoAction(a.id)}
+                        style={{ flexShrink: 0 }}
+                      >
+                        {undoingId === a.id ? 'Undoing…' : 'Undo'}
+                      </Button>
+                    ) : (
+                      <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
+                        Report
+                      </Text>
+                    )}
+                  </Group>
+                ))}
+              </Stack>
+            )}
           </Stack>
         ) : null}
       </Stack>

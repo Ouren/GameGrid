@@ -7,7 +7,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { dispatchAgentRequest } from '@/agent/dispatch'
 import { createMcpHandler } from '@/agent/mcpProtocol'
+import { GET as getAgentActionsUi, POST as postAgentActionsUi } from '@/app/(frontend)/runtime/agent-actions/route'
+import { saveResult } from '@/audits/store'
+import { fingerprint } from '@/audits/waivers'
 import { currentOs } from '@/storage'
+import { listAgentAuditEntries } from '@/storage/agentAuditLog'
 import { identityKey } from '@/storage/paths'
 
 import { boot, mkFile, tempDb } from '../helpers/reviewFixtures'
@@ -94,7 +98,11 @@ describe('MCP Phase 2 scoped agent writes', () => {
       data: { asset: asset.id, files: [meshFile.id], reviewStatus: 'pending' },
     })
 
-    // Writes off -> 403
+    // Writes off -> status reflects readOnly: true, POST -> 403
+    const statusOff = await dispatchAgentRequest(req('GET', '/agent/v1/status'), payload)
+    expect(statusOff.status).toBe(200)
+    expect(await statusOff.json()).toMatchObject({ ok: true, readOnly: true, writesEnabled: false })
+
     const denied = await dispatchAgentRequest(
       req('POST', '/agent/v1/tags', { targetType: 'files', targetId: meshFile.id, tag: 'hero' }),
       payload,
@@ -103,6 +111,40 @@ describe('MCP Phase 2 scoped agent writes', () => {
 
     // Enable writes
     process.env.GG_AGENT_WRITES_FORCE = '1'
+
+    const statusOn = await dispatchAgentRequest(req('GET', '/agent/v1/status'), payload)
+    expect(statusOn.status).toBe(200)
+    expect(await statusOn.json()).toMatchObject({ ok: true, readOnly: false, writesEnabled: true })
+
+    // dryRun tag on code file still refused with 403
+    const dryCode = await dispatchAgentRequest(
+      req('POST', '/agent/v1/tags', { targetType: 'files', targetId: codeFile.id, tag: 'bad', dryRun: true }),
+      payload,
+    )
+    expect(dryCode.status).toBe(403)
+
+    // dryRun tag creates no tag, override, or audit entry
+    const dryCountBefore = listAgentAuditEntries(200).length
+    const dryTag = await dispatchAgentRequest(
+      req('POST', '/agent/v1/tags', { targetType: 'files', targetId: meshFile.id, tag: 'Needs Polish', dryRun: true }),
+      payload,
+    )
+    expect(dryTag.status).toBe(200)
+    expect(await dryTag.json()).toMatchObject({
+      dryRun: true,
+      wouldCreate: true,
+      alreadyPresent: false,
+      existingAction: null,
+      tag: 'needs polish',
+    })
+    expect(listAgentAuditEntries(200).length).toBe(dryCountBefore)
+    const createdTagCheck = await payload.find({
+      collection: 'tags',
+      where: { name: { equals: 'needs polish' } },
+      limit: 1,
+      depth: 0,
+    })
+    expect(createdTagCheck.docs).toHaveLength(0)
 
     // Code file refused
     const codeDenied = await dispatchAgentRequest(
@@ -127,6 +169,18 @@ describe('MCP Phase 2 scoped agent writes', () => {
     expect(dupRes.status).toBe(200)
     expect(((await dupRes.json()) as { alreadyPresent: boolean }).alreadyPresent).toBe(true)
 
+    const dryDupRes = await dispatchAgentRequest(
+      req('POST', '/agent/v1/tags', { targetType: 'files', targetId: meshFile.id, tag: 'Needs Polish', dryRun: true }),
+      payload,
+    )
+    expect(dryDupRes.status).toBe(200)
+    expect(await dryDupRes.json()).toMatchObject({
+      dryRun: true,
+      wouldCreate: false,
+      alreadyPresent: true,
+      existingAction: 'add',
+    })
+
     // Undo tag
     const undoRes = await dispatchAgentRequest(
       req('POST', `/agent/v1/actions/${addJson.actionId}/undo`, {}),
@@ -137,6 +191,26 @@ describe('MCP Phase 2 scoped agent writes', () => {
       .findByID({ collection: 'tag-overrides', id: addJson.overrideId })
       .catch(() => null)
     expect(afterUndo).toBeNull()
+
+    // dryRun review queue creates no playlist or audit entry
+    const preQueueCount = listAgentAuditEntries(200).length
+    const dryQueue = await dispatchAgentRequest(
+      req('POST', '/agent/v1/review-queues', {
+        projectId: proj.id,
+        name: 'Preview Queue',
+        versionIds: [version.id],
+        dryRun: true,
+      }),
+      payload,
+    )
+    expect(dryQueue.status).toBe(200)
+    expect(await dryQueue.json()).toMatchObject({
+      dryRun: true,
+      wouldCreate: true,
+      versionCount: 1,
+      versionIds: [Number(version.id)],
+    })
+    expect(listAgentAuditEntries(200).length).toBe(preQueueCount)
 
     // Create review queue + undo
     const qRes = await dispatchAgentRequest(
@@ -154,6 +228,128 @@ describe('MCP Phase 2 scoped agent writes', () => {
       payload,
     )
     expect(qUndo.status).toBe(200)
+
+    // fromAuditFailures reads audit_run_chunks via loadRun and skips waived findings
+    const waivedFile = await mkFile(payload, {
+      sourceId: String(src.id),
+      relPath: 'waived_prop.glb',
+      name: 'waived_prop.glb',
+      ext: 'glb',
+      assetType: 'model',
+      identityKey: identityKey('waived_prop.glb', false),
+      size: 2048,
+    })
+    const waivedAsset = await payload.create({
+      collection: 'assets',
+      data: { project: proj.id, name: 'WaivedProp', assetType: 'prop', status: 'todo', files: [waivedFile.id] },
+    })
+    const waivedVersion = await payload.create({
+      collection: 'versions',
+      data: { asset: waivedAsset.id, files: [waivedFile.id], reviewStatus: 'pending' },
+    })
+    const auditRun = await payload.create({
+      collection: 'audit-runs',
+      data: {
+        auditId: 'naming',
+        project: String(proj.id),
+        params: {},
+        startedAt: new Date().toISOString(),
+        status: 'running',
+        counts: { error: 0, warning: 0, info: 0 },
+      },
+      depth: 0,
+    })
+    const meshFp = fingerprint(meshFile)
+    const waivedFp = fingerprint(waivedFile)
+    await saveResult(payload, Number(auditRun.id), {
+      counts: { error: 2, warning: 0, info: 0 },
+      findings: [
+        {
+          code: 'bad-name',
+          severity: 'error',
+          state: 'new',
+          fileId: Number(meshFile.id),
+          path: 'hero.glb',
+          message: 'Rename hero',
+          fp: meshFp,
+        },
+        {
+          code: 'bad-name',
+          severity: 'error',
+          state: 'new',
+          fileId: Number(waivedFile.id),
+          path: 'waived_prop.glb',
+          message: 'Waived rename',
+          fp: waivedFp,
+        },
+      ],
+      fixed: [],
+      keys: [],
+      truncated: false,
+    })
+    await payload.create({
+      collection: 'audit-waivers',
+      data: {
+        auditId: 'naming',
+        code: 'bad-name',
+        fileId: String(waivedFile.id),
+        checksum: waivedFp,
+        reason: 'Legacy asset accepted',
+        at: new Date().toISOString(),
+      },
+    })
+
+    const auditQueueRes = await dispatchAgentRequest(
+      req('POST', '/agent/v1/review-queues', {
+        projectId: proj.id,
+        name: 'Audit Failures Queue',
+        fromAuditFailures: true,
+      }),
+      payload,
+    )
+    expect(auditQueueRes.status).toBe(201)
+    const auditQueueJson = (await auditQueueRes.json()) as {
+      playlistId: number
+      versionIds: number[]
+      actionId: string
+    }
+    expect(auditQueueJson.versionIds).toEqual([Number(version.id)])
+    expect(auditQueueJson.versionIds).not.toContain(Number(waivedVersion.id))
+
+    // Settings UI /runtime/agent-actions GET + POST undo (works even with writes disabled)
+    process.env.GG_AGENT_WRITES_FORCE = '0'
+    const uiListRes = await getAgentActionsUi()
+    expect(uiListRes.status).toBe(200)
+    const uiListJson = (await uiListRes.json()) as { actions: { id: string }[] }
+    expect(uiListJson.actions.some((a) => a.id === auditQueueJson.actionId)).toBe(true)
+
+    const uiNoOrigin = await postAgentActionsUi(
+      new Request('http://127.0.0.1:4123/runtime/agent-actions', {
+        method: 'POST',
+        headers: { Host: '127.0.0.1:4123', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actionId: auditQueueJson.actionId }),
+      }),
+    )
+    expect(uiNoOrigin.status).toBe(403)
+
+    const uiUndo = await postAgentActionsUi(
+      new Request('http://127.0.0.1:4123/runtime/agent-actions', {
+        method: 'POST',
+        headers: {
+          Host: '127.0.0.1:4123',
+          Origin: 'http://127.0.0.1:4123',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ actionId: auditQueueJson.actionId }),
+      }),
+    )
+    expect(uiUndo.status).toBe(200)
+    const deletedPlaylist = await payload
+      .findByID({ collection: 'playlists', id: auditQueueJson.playlistId })
+      .catch(() => null)
+    expect(deletedPlaylist).toBeNull()
+
+    process.env.GG_AGENT_WRITES_FORCE = '1'
 
     // Draft Ship Gate report
     const repRes = await dispatchAgentRequest(

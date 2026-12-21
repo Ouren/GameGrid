@@ -13,6 +13,7 @@ import { evaluateLevelReadiness, listProjectLevels } from '@/model/readiness'
 import { reviewStatusForFiles } from '@/model/review'
 import { effectiveTags } from '@/model/tags'
 import { getRuntimeStatus } from '@/runtime/state'
+import { isAgentWritesEnabled } from '@/storage/agentEndpoint'
 
 import { cleanUntrustedText, extractRichTextPlain, wrapUntrusted } from './sanitize'
 
@@ -53,9 +54,11 @@ export async function agentStatus(payload: Payload) {
   ])
   const runtime = getRuntimeStatus()
   const activeIndexing = runtime.sources.filter((s) => s.phase === 'scanning' || s.phase === 'analyzing').length
+  const writesEnabled = isAgentWritesEnabled()
   return {
     ok: true,
-    readOnly: true,
+    readOnly: !writesEnabled,
+    writesEnabled,
     apiVersion: 'v1',
     projectsCount: projects.totalDocs,
     sourcesCount: sources.totalDocs,

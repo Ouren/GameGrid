@@ -6,8 +6,10 @@
 import type { Payload } from 'payload'
 
 import { listAudits } from '@/audits/list'
+import { loadRun } from '@/audits/run'
 import { evaluateProjectBuildGate, formatBuildGateMarkdown } from '@/model/buildGate'
 import { normalizeTagName, targetKeyOf } from '@/model/tags'
+import { buildVersionsWhere } from '@/model/versionQuery'
 import {
   appendAgentAuditEntry,
   getAgentAuditEntry,
@@ -60,6 +62,7 @@ export async function agentAddTag(
     return { status: 400, body: { error: 'tag is required' } }
   }
   const reason = cleanText(input.reason ?? 'Added by local agent', 200)
+  const dryRun = input.dryRun === true
 
   const targetDoc = await payload
     .findByID({ collection: targetType, id: targetId, depth: 0 })
@@ -74,23 +77,32 @@ export async function agentAddTag(
   let tagDoc = (
     await payload.find({ collection: 'tags', where: { name: { equals: tagName } }, limit: 1, depth: 0 })
   ).docs[0]
-  if (!tagDoc) {
-    tagDoc = await payload.create({
-      collection: 'tags',
-      data: { name: tagName, scope: 'global' },
-      depth: 0,
-    })
-  }
-
   const targetKey = targetKeyOf({ relationTo: targetType, value: targetId })
-  const existing = (
-    await payload.find({
-      collection: 'tag-overrides',
-      where: { and: [{ tag: { equals: tagDoc.id } }, { targetKey: { equals: targetKey } }] },
-      limit: 1,
-      depth: 0,
-    })
-  ).docs[0]
+  const existing = tagDoc
+    ? (
+        await payload.find({
+          collection: 'tag-overrides',
+          where: { and: [{ tag: { equals: tagDoc.id } }, { targetKey: { equals: targetKey } }] },
+          limit: 1,
+          depth: 0,
+        })
+      ).docs[0]
+    : undefined
+
+  if (dryRun) {
+    return {
+      status: 200,
+      body: {
+        dryRun: true,
+        wouldCreate: !existing,
+        alreadyPresent: Boolean(existing),
+        existingAction: existing?.action ?? null,
+        tag: tagName,
+        targetType,
+        targetId,
+      },
+    }
+  }
 
   if (existing) {
     return {
@@ -104,6 +116,14 @@ export async function agentAddTag(
         targetId,
       },
     }
+  }
+
+  if (!tagDoc) {
+    tagDoc = await payload.create({
+      collection: 'tags',
+      data: { name: tagName, scope: 'global' },
+      depth: 0,
+    })
   }
 
   const created = await payload.create({
@@ -161,6 +181,7 @@ export async function agentCreateReviewQueue(
 
   const name = cleanText(input.name ?? 'Agent review queue', 120)
   if (!name) return { status: 400, body: { error: 'name is required' } }
+  const dryRun = input.dryRun === true
 
   let versionIds: number[] = []
   if (Array.isArray(input.versionIds)) {
@@ -175,44 +196,44 @@ export async function agentCreateReviewQueue(
 
   if (input.fromAuditFailures === true && versionIds.length === 0) {
     const audits = await listAudits(payload, rawProjectId)
-    const runIds = audits.map((a) => a.lastRun?.id).filter((id): id is number => typeof id === 'number')
+    const runIds = audits
+      .filter((a) => a.lastRun?.status === 'done')
+      .map((a) => a.lastRun!.id)
     const flaggedFileIds = new Set<number>()
     for (const runId of runIds.slice(0, 20)) {
-      const chunks = await payload.find({
-        collection: 'audit-run-chunks',
-        where: { runId: { equals: runId } },
-        limit: 20,
-        pagination: false,
-        depth: 0,
-      })
-      for (const ch of chunks.docs) {
-        const rawFindings = (ch as unknown as { findings?: unknown }).findings
-        const findings = Array.isArray(rawFindings) ? (rawFindings as Record<string, unknown>[]) : []
-        for (const f of findings) {
-          const sev = String(f.severity ?? '')
-          const fid = parsePositiveInt(String(f.fileId ?? ''))
-          if ((sev === 'error' || sev === 'warning') && fid !== null) {
-            flaggedFileIds.add(fid)
-          }
-          if (flaggedFileIds.size >= 200) break
+      if (flaggedFileIds.size >= 200) break
+      let loaded: Awaited<ReturnType<typeof loadRun>>
+      try {
+        loaded = await loadRun(payload, runId)
+      } catch {
+        continue
+      }
+      for (const f of loaded.findings) {
+        const fid = parsePositiveInt(String(f.fileId ?? ''))
+        if ((f.severity === 'error' || f.severity === 'warning') && f.state !== 'fixed' && fid !== null) {
+          flaggedFileIds.add(fid)
         }
+        if (flaggedFileIds.size >= 200) break
       }
     }
     if (flaggedFileIds.size > 0) {
-      const vers = await payload.find({
-        collection: 'versions',
-        where: { 'asset.project': { equals: rawProjectId } },
-        sort: '-id',
-        limit: 200,
-        depth: 0,
-      })
-      for (const v of vers.docs) {
-        const fids = ((v.files ?? []) as unknown[]).map((f) =>
-          Number(f && typeof f === 'object' ? (f as { id: number }).id : f),
-        )
-        if (fids.some((fid) => flaggedFileIds.has(fid))) {
-          versionIds.push(Number(v.id))
-          if (versionIds.length >= 100) break
+      const builtProjectVersions = await buildVersionsWhere(payload, { projectId: rawProjectId })
+      if (!builtProjectVersions.empty && builtProjectVersions.where) {
+        const vers = await payload.find({
+          collection: 'versions',
+          where: builtProjectVersions.where,
+          sort: '-id',
+          limit: 200,
+          depth: 0,
+        })
+        for (const v of vers.docs) {
+          const fids = ((v.files ?? []) as unknown[]).map((f) =>
+            Number(f && typeof f === 'object' ? (f as { id: number }).id : f),
+          )
+          if (fids.some((fid) => flaggedFileIds.has(fid))) {
+            versionIds.push(Number(v.id))
+            if (versionIds.length >= 100) break
+          }
         }
       }
     }
@@ -223,9 +244,13 @@ export async function agentCreateReviewQueue(
   }
 
   // Keep only versions that belong to this project.
+  const builtOwned = await buildVersionsWhere(payload, { projectId: rawProjectId, versionIds })
+  if (builtOwned.empty || !builtOwned.where) {
+    return { status: 400, body: { error: 'none of the provided versionIds belong to this project' } }
+  }
   const validVersions = await payload.find({
     collection: 'versions',
-    where: { and: [{ id: { in: versionIds } }, { 'asset.project': { equals: rawProjectId } }] },
+    where: builtOwned.where,
     limit: 100,
     pagination: false,
     depth: 0,
@@ -234,6 +259,20 @@ export async function agentCreateReviewQueue(
   const keptIds = validVersions.docs.map((v) => Number(v.id))
   if (!keptIds.length) {
     return { status: 400, body: { error: 'none of the provided versionIds belong to this project' } }
+  }
+
+  if (dryRun) {
+    return {
+      status: 200,
+      body: {
+        dryRun: true,
+        wouldCreate: true,
+        projectId: rawProjectId,
+        name,
+        versionCount: keptIds.length,
+        versionIds: keptIds,
+      },
+    }
   }
 
   const created = await payload.create({
