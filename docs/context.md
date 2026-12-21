@@ -55,6 +55,7 @@ An MIT-licensed production tracker for game teams: a **Windows desktop app** for
 - Two-way GitHub Issues and Projects.
 - Whether and how to ship converters for other 3D formats or engine exports, and their licences (for example Blender is GPL; check the Unreal EULA before shipping anything that calls the engine).
 - Quake BSP files.
+- Interactive previews for Aseprite/PSD, KTX2 & BC6H/BC7 DDS, OpenUSD/Alembic 3D viewports, and Tiled/LDtk/Spine 2D map/rig formats (documented and tabled in [status.md](status.md#tabled-format-previews-documented-not-scheduled)).
 
 ## 6. Constraints
 

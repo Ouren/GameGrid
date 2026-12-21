@@ -54,3 +54,12 @@ Current health, blockers, and what was removed on purpose. Last updated 2026-12-
 - For a git repo with more than 2,000 branches or 2,000 tags, GameGrid reads the first 2,000 of each.
 - Electron ships its standard `ffmpeg.dll` (built with H.264 and AAC for video playback); `THIRD_PARTY_NOTICES.txt` cites its pinned Chromium `third_party/ffmpeg` commit, Electron patches and build settings with SHA-256 checksums ([third-party-notices.md](third-party-notices.md)).
 - Multi-tracker `TaskProvider` adapters for **Linear**, **Jira**, **GitLab**, and **Gitea/Forgejo/Codeberg** are **untested against live servers** (verified with mock-HTTP unit tests only).
+
+## Tabled format previews (documented, not scheduled)
+
+| Format | Current state | Tabled scope |
+|---|---|---|
+| **Aseprite** (`.ase`/`.aseprite`) & **PSD** (`.psd`) | Headers/specs only | Composited layer and animation preview |
+| **KTX2** (`.ktx2`) & **BC6H/BC7 DDS** | Header specs only | Decoded image preview |
+| **OpenUSD** (`.usd`/`.usda`/`.usdc`/`.usdz`) & **Alembic** (`.abc`) | Hierarchy/prim metadata only | Interactive 3D viewport preview |
+| **Tiled** (`.tmx`/`.tsj`), **LDtk** (`.ldtk`), & **Spine** (`.skel`/`.json`) | Not indexed as specialized engine formats | 2D indie map and skeletal rig analyzers/previews |
