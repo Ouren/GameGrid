@@ -181,6 +181,15 @@ function initialHeightScale(source: MaterialSource): number {
   return 0.08
 }
 
+const ENGINE_LABELS: Readonly<Record<MaterialSource['engine'], string>> = {
+  unity: 'Unity',
+  'pbr-set': 'PBR',
+  mtl: 'MTL',
+  usd: 'USD',
+  blender: 'Blender',
+  godot: 'Godot',
+}
+
 export function MaterialViewer({
   source,
   onRendered,
@@ -198,7 +207,7 @@ export function MaterialViewer({
   compact?: boolean
   testId?: string
 }) {
-  const engineLabel = source.engine === 'unity' ? 'Unity' : source.engine === 'pbr-set' ? 'PBR' : 'Godot'
+  const engineLabel = ENGINE_LABELS[source.engine] ?? 'Godot'
   const [built, setBuilt] = useState<BuiltMaterial | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [shape, setShape] = useState<PreviewShape>('sphere')

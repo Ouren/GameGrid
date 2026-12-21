@@ -9,6 +9,7 @@ import type { Payload } from 'payload'
 import { FONT_EXTS } from '../engine/font/header'
 import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS, HDR_IMAGE_EXTS } from '../engine/image/exts'
 import { audioSource } from './audio'
+import { blenderMaterialSource, mtlMaterialSource, usdMaterialSource } from './extraMaterials'
 import { gamemakerPreviewSource } from './gamemaker'
 import { godotMaterialSource } from './godotMaterial'
 import { imagePreviewUrl } from './godotRefs'
@@ -381,6 +382,28 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
     if (ext === 'yy') return await gamemakerPreviewSource(payload, file, { inCompare: deps.inCompare })
     if (ext === 'tscn' || ext === 'escn' || ext === 'tres' || ext === 'material') return await godot(payload, file, deps)
     if (ext === 'mat' || ext === 'unity' || ext === 'prefab') return await unity(payload, file, ext)
+    if (ext === 'mtl') {
+      const meta = await getMetadata(payload, file.id, 'mtl').catch(() => null)
+      if (meta) {
+        const matSrc = await mtlMaterialSource(payload, file, meta)
+        if (matSrc) return matSrc
+      }
+    }
+    if (ext === 'usd' || ext === 'usda' || ext === 'usdc' || ext === 'usdz') {
+      const meta = await getMetadata(payload, file.id, 'usd').catch(() => null)
+      if (meta) {
+        const matSrc = await usdMaterialSource(payload, file, meta)
+        if (matSrc) return matSrc
+      }
+    }
+    if (ext === 'blend') {
+      const meta = await getMetadata(payload, file.id, 'blender').catch(() => null)
+      if (meta) {
+        const matSrc = await blenderMaterialSource(payload, file, meta)
+        if (matSrc) return matSrc
+      }
+      return none('no resolvable external textures for Blender material preview')
+    }
     if (ext === 'gdshader' || ext === 'gdshaderinc') return await godotShaderFileSource(payload, file)
     if (ext === 'uasset' || ext === 'umap') return await unreal(payload, file)
     if (ext === 'map') return await quakeMapSource(payload, file as FileRow & { relPath: string; sourceId: string }, deps)

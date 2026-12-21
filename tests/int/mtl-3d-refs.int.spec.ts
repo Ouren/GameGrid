@@ -10,6 +10,8 @@ import { gamemakerAnalyzer } from '@/analysis/gamemaker'
 import { gltfAnalyzer } from '@/analysis/gltf'
 import { mtlAnalyzer } from '@/analysis/mtl'
 import { objAnalyzer } from '@/analysis/obj'
+import { scanMtl } from '@/engine/mesh'
+import { mtlMaterialSource } from '@/preview/extraMaterials'
 
 function fakeAccess(files: Record<string, { id: number; bytes: Uint8Array }>) {
   const byRel = new Map(Object.entries(files).map(([rel, v]) => [rel, { id: v.id, relPath: rel, name: rel.split('/').pop()! }]))
@@ -289,5 +291,100 @@ describe('Track 2B: .mtl, 3D references, and GameMaker media refs', () => {
       } as never,
     })
     expect(sndRes.references).toEqual(expect.arrayContaining([{ kind: 'sound-file', targetPath: 'sounds/snd_hit/snd_hit.wav' }]))
+  })
+
+  it('extracts MTL PBR materialDefs and builds a MaterialSource preview', async () => {
+    const mtlText = [
+      'newmtl PaintedMetal',
+      'Kd 0.6 0.2 0.1',
+      'Ke 0.1 0.05 0.0',
+      'Ns 100',
+      'Pm 0.8',
+      'Ni 1.5',
+      'Pc 0.4',
+      'Pcr 0.2',
+      'Ps 0.3',
+      'aniso 0.5',
+      'd 0.7',
+      'map_Kd albedo.png',
+      'map_Bump normal_dx.png',
+      'map_Pr rough.png',
+      'map_Pm metal.png',
+      'disp height.png',
+    ].join('\n')
+    const scan = scanMtl(new TextEncoder().encode(mtlText))
+    expect(scan.materials).toBe(1)
+    expect(scan.materialDefs).toHaveLength(1)
+    const def = scan.materialDefs[0]!
+    expect(def.name).toBe('PaintedMetal')
+    expect(def.diffuseColor).toEqual([0.6, 0.2, 0.1])
+    expect(def.emissiveColor).toEqual([0.1, 0.05, 0])
+    expect(def.metallic).toBe(0.8)
+    expect(def.roughness).toBeCloseTo(Math.sqrt(2 / 102), 4)
+    expect(def.ior).toBe(1.5)
+    expect(def.clearcoat).toBe(0.4)
+    expect(def.clearcoatRoughness).toBe(0.2)
+    expect(def.sheen).toBe(0.3)
+    expect(def.anisotropy).toBe(0.5)
+    expect(def.opacity).toBe(0.7)
+    expect(def.transmission).toBeCloseTo(0.3, 4)
+    expect(def.maps).toEqual({
+      albedo: 'albedo.png',
+      normal: 'normal_dx.png',
+      roughness: 'rough.png',
+      metallic: 'metal.png',
+      height: 'height.png',
+    })
+
+    const fakePayload = {
+      async find({ collection }: { collection: string }) {
+        if (collection === 'file-references') {
+          return {
+            docs: [
+              { id: 1, kind: 'texture', targetKey: null, targetPath: 'albedo.png', targetFileId: '10' },
+              { id: 2, kind: 'texture', targetKey: null, targetPath: 'normal_dx.png', targetFileId: '11' },
+            ],
+            totalDocs: 2,
+          }
+        }
+        return {
+          docs: [
+            { id: 10, name: 'albedo.png', relPath: 'albedo.png', ext: 'png', class: 'asset', status: 'present' },
+            { id: 11, name: 'normal_dx.png', relPath: 'normal_dx.png', ext: 'png', class: 'asset', status: 'present' },
+          ],
+          totalDocs: 2,
+        }
+      },
+      async findByID({ id }: { id: number }) {
+        if (id === 10) return { id: 10, name: 'albedo.png', relPath: 'albedo.png', ext: 'png', class: 'asset', status: 'present' }
+        if (id === 11) return { id: 11, name: 'normal_dx.png', relPath: 'normal_dx.png', ext: 'png', class: 'asset', status: 'present' }
+        return null
+      },
+    }
+    const src = await mtlMaterialSource(
+      fakePayload as never,
+      { id: 5, name: 'metal.mtl', relPath: 'metal.mtl', ext: 'mtl', class: 'asset', status: 'present' },
+      {
+        materials: 1,
+        textures: [
+          { ref: 'albedo.png', fileRecordId: 10 },
+          { ref: 'normal_dx.png', fileRecordId: 11 },
+        ],
+        materialDefs: scan.materialDefs,
+      },
+    )
+    expect(src?.kind).toBe('material')
+    if (src?.kind !== 'material') return
+    expect(src.engine).toBe('mtl')
+    expect(src.textures.albedo?.url).toBe('/files/10/raw')
+    expect(src.textures.normal?.url).toBe('/files/11/raw')
+    expect(src.material).toMatchObject({
+      normalEnabled: true,
+      normalFormat: 'dx',
+      clearcoatEnabled: true,
+      sheenEnabled: true,
+      anisotropyEnabled: true,
+      transmissionEnabled: true,
+    })
   })
 })

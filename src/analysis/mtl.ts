@@ -16,7 +16,7 @@ function basename(ref: string): string {
 
 export const mtlAnalyzer: Analyzer = {
   id: 'mtl',
-  version: 1,
+  version: 2,
   exts: ['mtl'],
 
   accepts(file) {
@@ -74,6 +74,7 @@ export const mtlAnalyzer: Analyzer = {
       metadata: {
         materials: scan.materials,
         textures,
+        materialDefs: scan.materialDefs,
       },
       references,
     }

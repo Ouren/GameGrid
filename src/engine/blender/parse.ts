@@ -32,6 +32,7 @@ export interface BlenderMeta {
   blockCount: number
   counts: BlenderCounts
   scenes: string[]
+  materials?: string[]
   libraries: string[]
   externalImages: string[]
   packedImages: number
@@ -180,6 +181,7 @@ export function parseBlenderBuffer(bytes: Uint8Array, compressed = false): Blend
   }
 
   const scenes: string[] = []
+  const materials: string[] = []
   const libSet = new Set<string>()
   const extImgSet = new Set<string>()
   let blockCount = 0
@@ -219,6 +221,9 @@ export function parseBlenderBuffer(bytes: Uint8Array, compressed = false): Blend
     if (two === 'SC' && code.length <= 2 && scenes.length < MAX_LISTED) {
       const name = readIdName(bytes, payloadStart, payloadLen, pointerSize, 'SC')
       if (name) scenes.push(name)
+    } else if (two === 'MA' && code.length <= 2 && materials.length < MAX_LISTED) {
+      const name = readIdName(bytes, payloadStart, payloadLen, pointerSize, 'MA')
+      if (name) materials.push(name)
     } else if (two === 'LI' && code.length <= 2) {
       for (const p of extractPathsFromBlock(bytes, payloadStart, payloadLen)) {
         if (libSet.size < MAX_LISTED) libSet.add(p)
@@ -243,6 +248,7 @@ export function parseBlenderBuffer(bytes: Uint8Array, compressed = false): Blend
     blockCount,
     counts,
     scenes,
+    ...(materials.length > 0 ? { materials } : {}),
     libraries: [...libSet],
     externalImages: [...extImgSet],
     packedImages,

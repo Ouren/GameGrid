@@ -4,7 +4,7 @@
  * Pure types and numeric caps: zero runtime imports, zero engine-parser dependencies.
  */
 
-export type ScenePreviewEngine = 'godot' | 'unity' | 'pbr-set'
+export type ScenePreviewEngine = 'godot' | 'unity' | 'pbr-set' | 'mtl' | 'usd' | 'blender'
 
 export const MAX_SCENE_NODES = 256
 export const MAX_SCENE_MATERIALS = 32

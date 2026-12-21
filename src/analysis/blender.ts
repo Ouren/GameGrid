@@ -41,7 +41,7 @@ function tryDecompressBlend(bytes: Uint8Array): { data: Uint8Array; compressed: 
 /** Clean-room Blender `.blend` header + DNA BHead analyzer (`src/engine/blender/parse.ts`). */
 export const blenderAnalyzer: Analyzer = {
   id: 'blender',
-  version: 1,
+  version: 2,
   exts: ['blend'],
   accepts: (file) => extOf(file) === 'blend',
   async analyze({ file, access, signal }) {
@@ -57,6 +57,7 @@ export const blenderAnalyzer: Analyzer = {
           blockCount: 0,
           counts: { scenes: 0, objects: 0, meshes: 0, materials: 0, images: 0, armatures: 0, actions: 0, cameras: 0, lights: 0, collections: 0, libraries: 0, nodeTrees: 0 },
           scenes: [],
+          materials: [],
           libraries: [],
           externalImages: [],
           packedImages: 0,
@@ -81,6 +82,7 @@ export const blenderAnalyzer: Analyzer = {
           blockCount: 0,
           counts: { scenes: 0, objects: 0, meshes: 0, materials: 0, images: 0, armatures: 0, actions: 0, cameras: 0, lights: 0, collections: 0, libraries: 0, nodeTrees: 0 },
           scenes: [],
+          materials: [],
           libraries: [],
           externalImages: [],
           packedImages: 0,

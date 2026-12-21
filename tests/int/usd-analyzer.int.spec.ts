@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 
 import { usdAnalyzer } from '@/analysis/usd'
 import type { FileDoc } from '@/analysis/types'
+import { parseUsdaText } from '@/engine/usd/parse'
 import { usdFacts } from '@/model/facts'
 import { extractFileSpecs } from '@/model/fileSpecs'
+import { usdMaterialSource } from '@/preview/extraMaterials'
 import type { FileAccess } from '@/storage/fileAccess'
 
 function fakeUsdAccess(bytes: Uint8Array, relPath: string): { access: FileAccess; file: FileDoc } {
@@ -185,5 +187,67 @@ def Xform "World" (
       { kind: 'payload', targetPath: 'usd/geo/hero_a.usdc' },
       { kind: 'payload', targetPath: 'usd/geo/hero_b.usdc' },
     ])
+  })
+
+  it('extracts UsdPreviewSurface material definitions and builds a USD MaterialSource', async () => {
+    const usda = `#usda 1.0
+def Material "CarPaint" {
+    def Shader "PreviewSurface" {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor = (0.8, 0.1, 0.1)
+        float inputs:metallic = 0.9
+        float inputs:roughness = 0.25
+        float inputs:clearcoat = 1.0
+        float inputs:clearcoatRoughness = 0.05
+        float inputs:ior = 1.5
+        float inputs:opacity = 0.9
+        color3f inputs:diffuseColor.connect = </CarPaint/AlbedoTex.outputs:rgb>
+    }
+    def Shader "AlbedoTex" {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @./tex/paint_albedo.png@
+    }
+}
+`
+    const parsed = parseUsdaText(usda)
+    expect(parsed.materials).toHaveLength(1)
+    expect(parsed.materials![0]).toMatchObject({
+      name: 'CarPaint',
+      diffuseColor: [0.8, 0.1, 0.1],
+      metallic: 0.9,
+      roughness: 0.25,
+      clearcoat: 1,
+      clearcoatRoughness: 0.05,
+      ior: 1.5,
+      opacity: 0.9,
+      maps: { albedo: './tex/paint_albedo.png' },
+    })
+
+    const fakePayload = {
+      async find({ collection }: { collection: string }) {
+        if (collection === 'file-references') {
+          return { docs: [{ id: 1, kind: 'usd-texture', targetPath: 'tex/paint_albedo.png', targetFileId: '42' }], totalDocs: 1 }
+        }
+        return {
+          docs: [{ id: 42, name: 'paint_albedo.png', relPath: 'tex/paint_albedo.png', ext: 'png', class: 'asset', status: 'present' }],
+          totalDocs: 1,
+        }
+      },
+    }
+    const src = await usdMaterialSource(
+      fakePayload as never,
+      { id: 7, name: 'car.usda', relPath: 'car.usda', ext: 'usda', class: 'asset', status: 'present' },
+      parsed as unknown as Record<string, unknown>,
+    )
+    expect(src?.kind).toBe('material')
+    if (src?.kind !== 'material') return
+    expect(src.engine).toBe('usd')
+    expect(src.material).toMatchObject({
+      metallic: 0.9,
+      roughness: 0.25,
+      clearcoatEnabled: true,
+      clearcoat: 1,
+      transmissionEnabled: true,
+    })
   })
 })

@@ -11,7 +11,7 @@ const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop()
 /** Clean-room OpenUSD analyzer for `.usd`, `.usda`, `.usdc` (Crate header), and `.usdz` (ZIP). */
 export const usdAnalyzer: Analyzer = {
   id: 'usd',
-  version: 1,
+  version: 2,
   exts: USD_EXTS,
   accepts: (file) => USD_EXT_SET.has(extOf(file)),
   async analyze({ file, access, signal }) {

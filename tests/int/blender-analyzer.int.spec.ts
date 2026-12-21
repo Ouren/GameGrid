@@ -6,6 +6,7 @@ import type { FileDoc } from '@/analysis/types'
 import { blenderFacts } from '@/model/facts'
 import { parseBlenderBuffer } from '@/engine/blender/parse'
 import { extractFileSpecs } from '@/model/fileSpecs'
+import { blenderMaterialSource } from '@/preview/extraMaterials'
 import type { FileAccess } from '@/storage/fileAccess'
 
 function buildClassicBlend(opts: {
@@ -137,5 +138,46 @@ describe('Blender .blend analyzer and clean-room parser', () => {
     const { access, file } = fakeAccess(new TextEncoder().encode('NOT_A_BLEND_FILE'), 'bad.blend')
     const res = await blenderAnalyzer.analyze({ file, access })
     expect(res.notApplicable).toBe(true)
+  })
+
+  it('extracts MA material names and builds a Blender MaterialSource only when external textures resolve', async () => {
+    const raw = buildClassicBlend({
+      version: '402',
+      blocks: [
+        { code: 'MA', payload: payloadWithString(16, 'MAHeroArmor') },
+        { code: 'IM', payload: payloadWithString(24, '//textures/hero_albedo.png') },
+      ],
+    })
+    const meta = parseBlenderBuffer(raw)
+    expect(meta.materials).toEqual(['HeroArmor'])
+
+    const emptyPayload = { async find() { return { docs: [], totalDocs: 0 } } }
+    const noneSrc = await blenderMaterialSource(
+      emptyPayload as never,
+      { id: 1, name: 'hero.blend', relPath: 'hero.blend', ext: 'blend', class: 'asset', status: 'present' },
+      meta as unknown as Record<string, unknown>,
+    )
+    expect(noneSrc).toBeNull()
+
+    const withTexPayload = {
+      async find({ collection }: { collection: string }) {
+        if (collection === 'file-references') {
+          return { docs: [{ id: 1, kind: 'external-texture', targetPath: 'textures/hero_albedo.png', targetFileId: '88' }], totalDocs: 1 }
+        }
+        return {
+          docs: [{ id: 88, name: 'hero_albedo.png', relPath: 'textures/hero_albedo.png', ext: 'png', class: 'asset', status: 'present' }],
+          totalDocs: 1,
+        }
+      },
+    }
+    const matSrc = await blenderMaterialSource(
+      withTexPayload as never,
+      { id: 1, name: 'hero.blend', relPath: 'hero.blend', ext: 'blend', class: 'asset', status: 'present' },
+      meta as unknown as Record<string, unknown>,
+    )
+    expect(matSrc?.kind).toBe('material')
+    if (matSrc?.kind !== 'material') return
+    expect(matSrc.engine).toBe('blender')
+    expect(matSrc.textures.albedo?.url).toBe('/files/88/raw')
   })
 })

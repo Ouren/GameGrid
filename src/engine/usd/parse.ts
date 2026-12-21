@@ -20,6 +20,30 @@ export interface UsdPrimCounts {
   light: number
 }
 
+export type UsdMapSlot =
+  | 'albedo'
+  | 'normal'
+  | 'roughness'
+  | 'metallic'
+  | 'ao'
+  | 'emission'
+  | 'opacity'
+  | 'height'
+
+export interface UsdMaterialDef {
+  name: string
+  diffuseColor?: [number, number, number]
+  emissiveColor?: [number, number, number]
+  metallic?: number
+  roughness?: number
+  clearcoat?: number
+  clearcoatRoughness?: number
+  opacity?: number
+  opacityThreshold?: number
+  ior?: number
+  maps?: Partial<Record<UsdMapSlot, string>>
+}
+
 export interface UsdMeta {
   format: UsdFormat
   version?: string
@@ -36,6 +60,7 @@ export interface UsdMeta {
   payloads: string[]
   references: string[]
   textures: string[]
+  materials?: UsdMaterialDef[]
   usdcSections?: string[]
   usdzEntries?: string[]
   usdzCompressedEntries?: number
@@ -50,10 +75,43 @@ const ASCII = (u: Uint8Array, start: number, len: number): string => {
 }
 
 const ASSET_PATH_RE = /@([^@\r\n]{1,512})@/g
-const PRIM_DEF_RE = /^\s*(?:def|over|class)\s+(?:([A-Za-z_][A-Za-z0-9_]*)\s+)?"[^"]+"/
+const PRIM_DEF_RE = /^\s*(?:def|over|class)\s+(?:([A-Za-z_][A-Za-z0-9_]*)\s+)?"([^"]+)"/
 const PROP_STR_RE = /^\s*(?:(?:custom\s+)?(?:token|string)\s+)?([A-Za-z_][A-Za-z0-9_:]*)\s*=\s*"([^"]*)"/
 const PROP_NUM_RE = /^\s*(?:(?:custom\s+)?(?:double|float|int)\s+)?([A-Za-z_][A-Za-z0-9_:]*)\s*=\s*(-?\d+(?:\.\d+)?)/
+const USD_INPUT_COLOR_RE = /\binputs:(diffuseColor|emissiveColor)\s*=\s*\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)/
+const USD_INPUT_NUM_RE = /\binputs:(metallic|roughness|clearcoat|clearcoatRoughness|opacity|opacityThreshold|ior)\s*=\s*(-?\d+(?:\.\d+)?)/
+const USD_INPUT_TEX_RE = /\binputs:([A-Za-z0-9_:]+)\s*=\s*@([^@\r\n]{1,512})@/
+const USD_CONNECT_RE = /\binputs:(diffuseColor|emissiveColor|metallic|roughness|normal|occlusion|opacity|displacement)\.connect\s*=\s*<[^>]*\/([^/>."]+)\.outputs:/
 const VARIANT_SET_RE = /variantSet\s+"([^"]+)"/g
+const MAX_USD_MATERIALS = 16
+
+const USD_SLOT_BY_INPUT: Readonly<Record<string, UsdMapSlot>> = {
+  diffuseColor: 'albedo',
+  'diffuseColor:texture': 'albedo',
+  emissiveColor: 'emission',
+  'emissiveColor:texture': 'emission',
+  metallic: 'metallic',
+  roughness: 'roughness',
+  normal: 'normal',
+  occlusion: 'ao',
+  opacity: 'opacity',
+  displacement: 'height',
+}
+
+const clampUsd = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, n))
+
+function inferUsdSlotFromName(name: string): UsdMapSlot | undefined {
+  const s = name.toLowerCase()
+  if (/(normal|nrm|bump)/.test(s)) return 'normal'
+  if (/(rough|gloss)/.test(s)) return 'roughness'
+  if (/(metal)/.test(s)) return 'metallic'
+  if (/(occlu|\bao\b)/.test(s)) return 'ao'
+  if (/(emiss|glow)/.test(s)) return 'emission'
+  if (/(opac|alpha|mask)/.test(s)) return 'opacity'
+  if (/(disp|height)/.test(s)) return 'height'
+  if (/(diff|albedo|base|color|col)/.test(s)) return 'albedo'
+  return undefined
+}
 
 const TEXTURE_EXT_RE = /\.(?:png|jpe?g|webp|tga|bmp|dds|pcx|tiff?|exr|hdr|ktx2)$/i
 
@@ -86,6 +144,39 @@ export function parseUsdaText(text: string): UsdMeta {
   const payloads = new Set<string>()
   const references = new Set<string>()
   const textures = new Set<string>()
+  const materials: UsdMaterialDef[] = []
+  let activeMat: UsdMaterialDef | null = null
+  let matBraceDepth = 0
+  let braceDepth = 0
+  let activeShaderName = ''
+  let pendingShaderFiles = new Map<string, string>()
+  let pendingInputConnections = new Map<UsdMapSlot, string>()
+
+  const flushActiveMat = () => {
+    if (!activeMat) return
+    for (const [slot, shaderName] of pendingInputConnections) {
+      const tex = pendingShaderFiles.get(shaderName)
+      if (tex) {
+        activeMat.maps ??= {}
+        activeMat.maps[slot] ??= tex
+      }
+    }
+    const hasData =
+      activeMat.diffuseColor !== undefined ||
+      activeMat.emissiveColor !== undefined ||
+      activeMat.metallic !== undefined ||
+      activeMat.roughness !== undefined ||
+      activeMat.clearcoat !== undefined ||
+      activeMat.opacity !== undefined ||
+      activeMat.ior !== undefined ||
+      Boolean(activeMat.maps && Object.keys(activeMat.maps).length > 0)
+    if (hasData && materials.length < MAX_USD_MATERIALS) materials.push(activeMat)
+    activeMat = null
+    matBraceDepth = 0
+    activeShaderName = ''
+    pendingShaderFiles = new Map()
+    pendingInputConnections = new Map()
+  }
 
   let inSubLayers = false
   let inPayloads = false
@@ -103,7 +194,68 @@ export function parseUsdaText(text: string): UsdMeta {
     const defMatch = PRIM_DEF_RE.exec(line)
     if (defMatch) {
       primCount++
-      if (defMatch[1]) classifyPrimType(defMatch[1], primCounts)
+      if (defMatch[1]) {
+        classifyPrimType(defMatch[1], primCounts)
+        if (defMatch[1] === 'Material') {
+          flushActiveMat()
+          activeMat = { name: defMatch[2]!.slice(0, 120) }
+          matBraceDepth = braceDepth + 1
+        } else if (defMatch[1] === 'Shader' && activeMat) {
+          activeShaderName = defMatch[2]!
+        }
+      }
+    }
+
+    if (activeMat) {
+      const cm = USD_INPUT_COLOR_RE.exec(line)
+      if (cm) {
+        const rgb: [number, number, number] = [
+          clampUsd(Number(cm[2]), 0, 4),
+          clampUsd(Number(cm[3]), 0, 4),
+          clampUsd(Number(cm[4]), 0, 4),
+        ]
+        if (cm[1] === 'diffuseColor') activeMat.diffuseColor = rgb
+        else if (cm[1] === 'emissiveColor') activeMat.emissiveColor = rgb
+      }
+      const nm = USD_INPUT_NUM_RE.exec(line)
+      if (nm) {
+        const val = Number(nm[2])
+        if (Number.isFinite(val)) {
+          if (nm[1] === 'metallic') activeMat.metallic = clampUsd(val, 0, 1)
+          else if (nm[1] === 'roughness') activeMat.roughness = clampUsd(val, 0, 1)
+          else if (nm[1] === 'clearcoat') activeMat.clearcoat = clampUsd(val, 0, 1)
+          else if (nm[1] === 'clearcoatRoughness') activeMat.clearcoatRoughness = clampUsd(val, 0, 1)
+          else if (nm[1] === 'opacity') activeMat.opacity = clampUsd(val, 0, 1)
+          else if (nm[1] === 'opacityThreshold') activeMat.opacityThreshold = clampUsd(val, 0, 1)
+          else if (nm[1] === 'ior') activeMat.ior = clampUsd(val, 1, 2.333)
+        }
+      }
+      const conn = USD_CONNECT_RE.exec(line)
+      if (conn) {
+        const slot = USD_SLOT_BY_INPUT[conn[1]!]
+        if (slot) pendingInputConnections.set(slot, conn[2]!)
+      }
+      const tm = USD_INPUT_TEX_RE.exec(line)
+      if (tm) {
+        const inp = tm[1]!
+        const ref = tm[2]!.trim()
+        if (TEXTURE_EXT_RE.test(ref)) {
+          if (inp === 'file' && activeShaderName) {
+            pendingShaderFiles.set(activeShaderName, ref)
+            const inferred = inferUsdSlotFromName(activeShaderName)
+            if (inferred) {
+              activeMat.maps ??= {}
+              activeMat.maps[inferred] ??= ref
+            }
+          } else {
+            const directSlot = USD_SLOT_BY_INPUT[inp] ?? inferUsdSlotFromName(inp)
+            if (directSlot) {
+              activeMat.maps ??= {}
+              activeMat.maps[directSlot] ??= ref
+            }
+          }
+        }
+      }
     }
 
     const strProp = PROP_STR_RE.exec(line)
@@ -163,7 +315,17 @@ export function parseUsdaText(text: string): UsdMeta {
       inReferences = false
       inArray = false
     }
+
+    for (let j = 0; j < line.length; j++) {
+      const ch = line.charCodeAt(j)
+      if (ch === 123) braceDepth++
+      else if (ch === 125 && braceDepth > 0) braceDepth--
+    }
+    if (activeMat && braceDepth < matBraceDepth) {
+      flushActiveMat()
+    }
   }
+  flushActiveMat()
 
   return {
     format: 'usda',
@@ -181,6 +343,7 @@ export function parseUsdaText(text: string): UsdMeta {
     payloads: [...payloads],
     references: [...references],
     textures: [...textures],
+    ...(materials.length > 0 ? { materials } : {}),
     truncated,
   }
 }
