@@ -23,7 +23,7 @@ import { clampVolume, keySeek, loopJump, spokenPosition } from '@/preview/audioP
 import { contentTypeFor } from '@/runtime/fileResponse'
 
 import { buildFbx } from '../helpers/fixturesFbx'
-import { defaultViewport, LIGHTING_PRESETS, parseViewport, PRESET_LABELS, viewportSchema } from '@/preview/viewport'
+import { defaultViewport, LIGHTING_PRESETS, parseViewport, PRESET_LABELS } from '@/preview/viewport'
 
 interface F {
   id: number
@@ -367,7 +367,7 @@ describe('viewport preferences', () => {
     expect(parseViewport({ ...before, orbitSpeed: 3 })).toEqual({ ...defaultViewport(), orbitSpeed: 3 })
   })
   it('the schema accepts every default and every preset', () => {
-    expect(viewportSchema.safeParse(defaultViewport()).success).toBe(true)
+    expect(parseViewport(defaultViewport())).toEqual(defaultViewport())
     for (const id of LIGHTING_PRESETS) {
       expect(LIGHTING_PRESET_DATA[id].id).toBe(id)
       expect(PRESET_LABELS[id]).toBeTruthy()

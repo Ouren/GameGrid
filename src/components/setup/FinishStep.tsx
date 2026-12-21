@@ -3,7 +3,7 @@
 import React from 'react'
 
 import { AUTO_IMPORT_LABELS, type AutoImportMode } from '@/components/tasks/github/githubTasksView'
-import type { Prefs } from '@/prefs/schema'
+import type { Prefs } from '@/prefs/constants'
 
 type ThemeChoice = Prefs['appearance']['theme']
 type StyleChoice = Prefs['appearance']['style']

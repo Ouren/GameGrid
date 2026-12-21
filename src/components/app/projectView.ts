@@ -2,20 +2,8 @@
  * What belongs to a project, in words: the counts shown beside each project in Settings > Local projects, and what has
  * to be moved or removed before a project can be deleted. Pure.
  */
-export interface ProjectCounts {
-  assets: number
-  versions: number
-  folders: number
-  tasks: number
-  milestones: number
-  labels: number
-  /** A GitHub connection (0 or 1). */
-  connections: number
-  /** Tags that belong to this project. */
-  tags: number
-}
-
-export const NO_COUNTS: ProjectCounts = { assets: 0, versions: 0, folders: 0, tasks: 0, milestones: 0, labels: 0, connections: 0, tags: 0 }
+import { NO_COUNTS, type ProjectCounts } from '@/model/projectCounts'
+export { NO_COUNTS, type ProjectCounts }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const joined = (parts: string[]) => (parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]!}`)

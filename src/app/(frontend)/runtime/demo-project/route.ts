@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { rememberProject } from '@/components/app/workspaceContext'
+import { rememberProject } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { loadOrCreateDemoProject } from '@/model/demoProject'
 import { assertSameOrigin } from '@/runtime/http'

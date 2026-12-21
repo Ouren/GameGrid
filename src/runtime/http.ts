@@ -15,6 +15,13 @@ export function assertSameOrigin(req: Request): Response | null {
   if (!origin) {
     return Response.json({ error: 'cross-origin request refused' }, { status: 403, headers })
   }
+  return assertSameOriginIfPresent(req)
+}
+
+/** Checks Origin against Host only when an Origin header is sent (for same-origin GET endpoints). */
+export function assertSameOriginIfPresent(req: Request): Response | null {
+  const origin = req.headers.get('origin')
+  if (!origin) return null
   let host: string
   try {
     host = req.headers.get('host') ?? new URL(req.url).host

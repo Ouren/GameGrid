@@ -1,5 +1,5 @@
 /** The audio player's arithmetic (docs/areas/audio.md §5). Pure, so it can be unit tested. */
-import { DEFAULT_AUDIO_VOLUME } from '@/prefs/schema'
+import { DEFAULT_AUDIO_VOLUME } from '@/prefs/constants'
 
 export const ARROW_STEP_S = 1
 export const PAGE_STEP_S = 10

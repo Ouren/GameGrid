@@ -5,7 +5,7 @@ import { AuditsView } from '@/components/app/AuditsView'
 import { NoProjectFolders } from '@/components/app/NoProjectFolders'
 import { PageHeader } from '@/components/app/PageHeader'
 import { ProjectFootprintCard } from '@/components/app/ProjectFootprintCard'
-import { getRequestProject, projectHasFolders } from '@/components/app/workspaceContext'
+import { getRequestProject, projectHasFolders } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { loadProjectFootprint } from '@/model/projectFootprint'
 

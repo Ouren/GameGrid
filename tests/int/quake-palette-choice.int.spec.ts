@@ -662,8 +662,8 @@ describe('PUT /quake/palette', () => {
 
   it('has a thin route that reads and writes only through the handlers', () => {
     const route = fs.readFileSync(path.resolve('src/app/(frontend)/quake/palette/route.ts'), 'utf8')
-    expect(route).toContain('handleGetPalette(await boot(), req)')
-    expect(route).toContain('handlePutPalette(await boot(), req)')
+    expect(route).toContain('handleGetPalette(await getAppPayload(), req)')
+    expect(route).toContain('handlePutPalette(await getAppPayload(), req)')
     expect(route).toContain("export const dynamic = 'force-dynamic'")
     expect([...route.matchAll(/export (?:async )?function (\w+)/g)].map((m) => m[1])).toEqual(['GET', 'PUT'])
     expect(route).not.toContain('sharedFileAccess')

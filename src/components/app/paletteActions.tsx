@@ -4,7 +4,7 @@
 import { getAppPayload } from '@/lib/getAppPayload'
 import { searchProjectPalette, type PaletteHit } from '@/model/palette'
 
-import { getRequestProject } from './workspaceContext'
+import { getRequestProject } from '@/runtime/workspaceContext'
 
 export async function searchPaletteAction(query: string): Promise<PaletteHit[]> {
   try {

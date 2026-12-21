@@ -8,7 +8,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { BrowserRow } from '@/components/app/browserActions'
+import type { BrowserRow } from '@/model/fileBrowser'
 import type { PaletteHit } from '@/model/palette'
 
 process.env.PAYLOAD_SECRET ||= 'test-secret'
@@ -32,7 +32,7 @@ const fakePayload = {
 vi.mock('@/lib/getAppPayload', () => ({ getAppPayload: async () => fakePayload }))
 
 let currentProject: { id: number; name: string } | Error = { id: 1, name: 'Alpha' }
-vi.mock('@/components/app/workspaceContext', () => ({
+vi.mock('@/runtime/workspaceContext', () => ({
   getRequestProject: async () => {
     if (currentProject instanceof Error) throw currentProject
     return currentProject
@@ -101,7 +101,7 @@ describe('searchCachedFiles / filterCachedFileRows', () => {
   })
 
   it('keeps to the active project, leaves out code and engine files, and ranks name matches first', async () => {
-    const { searchCachedFiles } = await import('@/components/app/browserActions')
+    const { searchCachedFiles } = await import('@/model/fileBrowser')
     const hits = await searchCachedFiles(fakePayload as never, { projectId: 1, query: 'HERO' })
     expect(hits.map((h) => h.id)).toEqual([7, 1, 5, 6]) // exact, prefix, name substring, path substring
     expect(hits.map((h) => h.id)).not.toContain(2) // code
@@ -116,7 +116,7 @@ describe('searchCachedFiles / filterCachedFileRows', () => {
   })
 
   it('returns at most 8 hits and clamps the limit to 1..8', async () => {
-    const { filterCachedFileRows } = await import('@/components/app/browserActions')
+    const { filterCachedFileRows } = await import('@/model/fileBrowser')
     const many = Array.from({ length: 30 }, (_, i) => row(100 + i, '1', `sprites/walk_${i}.png`))
     const sourceIds = new Set(['1'])
     expect(await filterCachedFileRows(many, { sourceIds, query: 'walk' })).toHaveLength(8)
@@ -126,7 +126,7 @@ describe('searchCachedFiles / filterCachedFileRows', () => {
   })
 
   it('cuts the query at 100 characters', async () => {
-    const { filterCachedFileRows } = await import('@/components/app/browserActions')
+    const { filterCachedFileRows } = await import('@/model/fileBrowser')
     const long = 'x'.repeat(100)
     const rows = [row(1, '1', `${long}.png`)]
     const hits = await filterCachedFileRows(rows, { sourceIds: ['1'], query: `${long}zzzz` })
@@ -134,7 +134,7 @@ describe('searchCachedFiles / filterCachedFileRows', () => {
   })
 
   it('scans 50,000 cached rows in under 100 ms', async () => {
-    const { filterCachedFileRows } = await import('@/components/app/browserActions')
+    const { filterCachedFileRows } = await import('@/model/fileBrowser')
     const rows: BrowserRow[] = []
     const hidden = new Set<number>()
     for (let i = 0; i < 50_000; i++) {

@@ -38,7 +38,7 @@ import {
   type PrefsSection,
   type SyntaxTheme,
   type TextTabSize,
-} from '@/prefs/schema'
+} from '@/prefs/constants'
 import { SyntaxCodeBlock } from '@/components/preview/TextDocumentViewer'
 import type { TextLanguage } from '@/preview/textDocument'
 import { LIGHTING_PRESETS, PRESET_LABELS, SHADOW_MODES, TONE_MAPPINGS, VIEW_MODE_LABELS, VIEW_MODES } from '@/preview/viewport'

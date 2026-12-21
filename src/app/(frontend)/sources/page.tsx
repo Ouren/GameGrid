@@ -12,7 +12,7 @@ import { ShortPath } from '@/components/app/ShortPath'
 import { SourceLinked } from '@/components/app/SourceLinked'
 import { GIT_SECTION_ID } from '@/components/app/sourceLinks'
 import { SourceProject } from '@/components/app/SourceProject'
-import { getRequestProject } from '@/components/app/workspaceContext'
+import { getRequestProject } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { currentOs } from '@/storage/paths'
 

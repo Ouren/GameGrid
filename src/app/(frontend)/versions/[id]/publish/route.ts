@@ -3,10 +3,9 @@ import { PublishError, publishFile } from '@/model'
 import { capturePublishSnapshotIfEnabled } from '@/model/publishVault'
 import { getCurrentProfile } from '@/profiles'
 import { assertSameOrigin } from '@/runtime/http'
+import { HttpError, json, queryError, readBody } from '@/runtime/jsonRoute'
 
 export const dynamic = 'force-dynamic'
-
-const headers = { 'Cache-Control': 'no-store' }
 
 /**
  * POST /versions/:id/publish { fileId, note?: string }: mark one file of the version as published.
@@ -16,32 +15,37 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const refused = assertSameOrigin(req)
   if (refused) return refused
   const { id } = await ctx.params
-  if (!/^\d{1,15}$/.test(id)) return Response.json({ error: 'not found' }, { status: 404, headers })
-  let body: { fileId?: unknown; note?: unknown }
-  try {
-    body = (await req.json()) as typeof body
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('bad')
-  } catch {
-    return Response.json({ error: 'expected JSON like { "fileId": 12, "note": "..." }' }, { status: 400, headers })
-  }
-  const fileId = body.fileId
-  if ((typeof fileId !== 'number' && typeof fileId !== 'string') || !/^\d{1,15}$/.test(String(fileId))) {
-    return Response.json({ error: 'a fileId is required' }, { status: 400, headers })
-  }
-  if (body.note !== undefined && body.note !== null && typeof body.note !== 'string') {
-    return Response.json({ error: 'note must be text' }, { status: 400, headers })
-  }
-  try {
-    const payload = await getAppPayload()
-    const profile = await getCurrentProfile(req, payload)
-    const result = await publishFile(payload, { versionId: id, fileId: String(fileId), note: body.note as string | undefined, profileId: profile.id })
-    await capturePublishSnapshotIfEnabled(payload, { publishId: result.id, versionId: id, fileId: String(fileId) }).catch(() => undefined)
-    return Response.json(result, { status: 201, headers })
-  } catch (e) {
-    if (e instanceof PublishError) {
-      return Response.json({ error: e.message }, { status: e.message.startsWith('no such') ? 404 : 400, headers })
+  if (!/^\d{1,15}$/.test(id)) return json({ error: 'not found' }, 404)
+  return queryError('publish', async () => {
+    let raw: unknown
+    try {
+      raw = await readBody(req)
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 413) throw e
+      throw new HttpError('expected JSON like { "fileId": 12, "note": "..." }', 400)
     }
-    console.error('[publish] unexpected error:', e instanceof Error ? e.name : 'unknown')
-    return Response.json({ error: 'could not publish' }, { status: 500, headers })
-  }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new HttpError('expected JSON like { "fileId": 12, "note": "..." }', 400)
+    }
+    const body = raw as { fileId?: unknown; note?: unknown }
+    const fileId = body.fileId
+    if ((typeof fileId !== 'number' && typeof fileId !== 'string') || !/^\d{1,15}$/.test(String(fileId))) {
+      throw new HttpError('a fileId is required', 400)
+    }
+    if (body.note !== undefined && body.note !== null && typeof body.note !== 'string') {
+      throw new HttpError('note must be text', 400)
+    }
+    try {
+      const payload = await getAppPayload()
+      const profile = await getCurrentProfile(req, payload)
+      const result = await publishFile(payload, { versionId: id, fileId: String(fileId), note: body.note as string | undefined, profileId: profile.id })
+      await capturePublishSnapshotIfEnabled(payload, { publishId: result.id, versionId: id, fileId: String(fileId) }).catch(() => undefined)
+      return json(result, 201)
+    } catch (e) {
+      if (e instanceof PublishError) {
+        throw new HttpError(e.message, e.message.startsWith('no such') ? 404 : 400)
+      }
+      throw e
+    }
+  })
 }

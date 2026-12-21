@@ -6,7 +6,7 @@ import { AutoGroupButton } from '@/components/app/AutoGroupModal'
 import { EmptyState } from '@/components/app/EmptyState'
 import { firstFileId } from '@/components/app/FileThumb'
 import { PageHeader } from '@/components/app/PageHeader'
-import { getRequestProject } from '@/components/app/workspaceContext'
+import { getRequestProject } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { getProjectPipeline } from '@/model/pipeline'
 

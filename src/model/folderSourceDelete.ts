@@ -10,7 +10,7 @@ import type { Payload } from 'payload'
 
 import { projectMovesSettled } from '../audits/projectMove'
 import { markRunsStale } from '../audits/run'
-import { browserInvalidate } from '../components/app/browserActions'
+import { invalidateBrowserCache } from './fileBrowser'
 import { rowReader } from '../lib/pagedRows'
 import { stopFolderSource } from '../runtime'
 import { resetSharedFileAccess } from '../runtime/shared'
@@ -171,7 +171,7 @@ export async function removeFolderSource(payload: Payload, sourceId: number): Pr
 
   await resetSharedFileAccess()
   // The file browser's cached row list still holds the removed files.
-  await browserInvalidate()
+  await invalidateBrowserCache()
   if (projectId) await markRunsStale(payload, projectId).catch(() => undefined)
 
   return {

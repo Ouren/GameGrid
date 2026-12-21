@@ -8,7 +8,7 @@ import type { RunFinding, RunPage } from '@/audits/types'
 import { MAX_HIGHLIGHT_RULES } from '@/model/highlightSchema'
 import type { HighlightRule } from '@/model/highlightSchema'
 import { usePrefs } from '@/prefs/PrefsProvider'
-import { MAX_PREFS_BYTES } from '@/prefs/schema'
+import { MAX_PREFS_BYTES } from '@/prefs/constants'
 
 import { AUDIT_API, browserHref, countsText, exportHref, findingsFilter, groupFindings } from './auditView'
 import type { GroupFindings } from './auditView'

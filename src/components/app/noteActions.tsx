@@ -12,7 +12,7 @@ import { getAppPayload } from '@/lib/getAppPayload'
 import { NoteAnnotationError, validateNoteAnnotation } from '@/model/noteAnnotation'
 import { NoteBodyError, validateNoteBody } from '@/model/noteBody'
 
-import { currentProfileId } from './serverHelpers'
+import { getRequestProfileId } from '@/runtime/workspaceContext'
 
 export type NoteResult = { ok: true; id: number } | { ok: false; error: string }
 
@@ -44,7 +44,7 @@ export async function createNote(input: {
     validateNoteBody(input.body)
     const annotation = input.annotation != null ? validateNoteAnnotation(input.annotation) : undefined
     const payload = await getAppPayload()
-    const profile = await currentProfileId(payload)
+    const profile = await getRequestProfileId(payload)
     const note = await payload.create({
       collection: 'notes',
       data: {
@@ -72,7 +72,7 @@ export async function editNote(id: number, body: unknown): Promise<NoteResult> {
     const note = await payload.findByID({ collection: 'notes', id: nid, depth: 0 }).catch(() => null)
     if (!note) return { ok: false, error: 'That note does not exist.' }
     if (note.deleted) return { ok: false, error: 'A deleted note cannot be changed.' }
-    const me = await currentProfileId(payload)
+    const me = await getRequestProfileId(payload)
     const author = authorOf(note)
     if (author !== null && String(author) !== String(me)) return { ok: false, error: 'Only the author can change this note.' }
     await payload.update({ collection: 'notes', id: nid, data: { body: body as Record<string, unknown> }, depth: 0 })
@@ -91,7 +91,7 @@ export async function deleteNote(id: number): Promise<NoteResult> {
     const payload = await getAppPayload()
     const note = await payload.findByID({ collection: 'notes', id: nid, depth: 0 }).catch(() => null)
     if (!note) return { ok: false, error: 'That note does not exist.' }
-    const me = await currentProfileId(payload)
+    const me = await getRequestProfileId(payload)
     const author = authorOf(note)
     if (author !== null && String(author) !== String(me)) return { ok: false, error: 'Only the author can delete this note.' }
     const replies = await payload.count({ collection: 'notes', where: { parent: { equals: nid } } })

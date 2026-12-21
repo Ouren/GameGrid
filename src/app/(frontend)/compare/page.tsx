@@ -12,7 +12,7 @@ import { PageHeader } from '@/components/app/PageHeader'
 import { diffMetadata } from '@/components/app/metadataDiff'
 import type { MetaBlock } from '@/components/app/metadataDiff'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
-import { currentPrefs } from '@/components/app/serverHelpers'
+import { getRequestPrefs } from '@/runtime/workspaceContext'
 import { EXPORT_LINKS_ANALYZER } from '@/indexer/exportLinks'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { versionsForFile } from '@/model'
@@ -79,7 +79,7 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
     )
   }
 
-  const units = (await currentPrefs(payload)).units
+  const units = (await getRequestPrefs(payload)).units
   const sides = [a, b]
   // An analyzer that failed on one side is left out of both, so its other values do not read as differences.
   const bad = new Set([...a.failed, ...b.failed])

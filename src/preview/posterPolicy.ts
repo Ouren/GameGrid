@@ -122,10 +122,10 @@ export function isPosterMetaEligible(ext: string, data: Record<string, unknown>)
     return (Array.isArray(data.materialDefs) && data.materialDefs.length > 0) || (Array.isArray(data.textures) && data.textures.length > 0)
   }
   if (clean === 'usd' || clean === 'usda' || clean === 'usdc' || clean === 'usdz') {
-    return (Array.isArray(data.materials) && data.materials.length > 0) || (Array.isArray(data.texturePaths) && data.texturePaths.length > 0)
+    return (Array.isArray(data.materials) && data.materials.length > 0) || (Array.isArray(data.textures) && data.textures.length > 0)
   }
   if (clean === 'blend') {
-    return (Array.isArray(data.materials) && data.materials.length > 0) || (Array.isArray(data.imageNames) && data.imageNames.length > 0)
+    return Array.isArray(data.externalImages) && data.externalImages.length > 0
   }
   return true
 }

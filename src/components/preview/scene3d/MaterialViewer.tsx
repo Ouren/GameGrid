@@ -1,8 +1,8 @@
 'use client'
 
 import { OrbitControls } from '@react-three/drei'
-import { useFrame, useThree } from '@react-three/fiber'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useThree } from '@react-three/fiber'
+import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 
 import type { CameraState, SyncBus } from '@/preview/sync'
@@ -11,12 +11,11 @@ import type { ViewportPrefs } from '@/preview/viewport'
 
 import { Lighting } from '../Lighting'
 import {
-  SETTLE_FRAMES,
   applyRenderSettings,
   backgroundCss,
   linkCamera,
   makeUvChecker,
-  stampFrame,
+  orbitControlSpeeds,
   useViewportPrefsState,
   watchVisibility,
   type OrbitControlsHandle as Orbit,
@@ -24,7 +23,7 @@ import {
 import { applySubjectViewMode } from '../viewModeOverride'
 import { ViewportControls } from '../ViewportControls'
 import { buildMaterialScene, PREVIEW_SHAPES, type BuiltMaterial, type PreviewShape } from './buildMaterial'
-import { Viewport3dCanvas } from '../Viewport3dCanvas'
+import { StageGuides, useStageSettle, Viewport3dCanvas } from '../Viewport3dCanvas'
 
 function applyMaterialCameraPose(cam: THREE.PerspectiveCamera, controls: Orbit | null, built: BuiltMaterial, fov: number): void {
   if (built.isSky) {
@@ -65,21 +64,24 @@ function MaterialStage({
   onFirstFrame: () => void
   sync?: SyncBus<CameraState>
 }) {
-  const { camera, gl, invalidate } = useThree()
+  const { camera, gl } = useThree()
   const controls = useRef<Orbit | null>(null)
   const spinGroupRef = useRef<THREE.Group | null>(null)
-  const settle = useRef(0)
-  const drawn = useRef(false)
   const visible = useRef(true)
   const fovRef = useRef(prefs.fov)
   useEffect(() => {
     fovRef.current = prefs.fov
   }, [prefs.fov])
 
-  const redraw = useCallback(() => {
-    settle.current = SETTLE_FRAMES
-    invalidate()
-  }, [invalidate])
+  const { redraw } = useStageSettle(onFirstFrame, {
+    onTick: (delta) => {
+      if (spin && visible.current && !built.isSky && !built.is2d && spinGroupRef.current) {
+        spinGroupRef.current.rotation.y += Math.min(delta, 0.05) * 0.6
+        return true
+      }
+      return false
+    },
+  })
 
   useEffect(
     () =>
@@ -141,22 +143,6 @@ function MaterialStage({
     return cleanup
   }, [built, prefs.viewMode, tiling, redraw])
 
-  useFrame((_, delta) => {
-    if (spin && visible.current && !built.isSky && !built.is2d && spinGroupRef.current) {
-      spinGroupRef.current.rotation.y += Math.min(delta, 0.05) * 0.6
-      invalidate()
-    }
-    stampFrame(gl)
-    if (!drawn.current) {
-      drawn.current = true
-      onFirstFrame()
-    }
-    if (settle.current > 0) {
-      settle.current--
-      invalidate()
-    }
-  })
-
   return (
     <>
       <group ref={spinGroupRef}>
@@ -169,15 +155,12 @@ function MaterialStage({
           contactShadowKey={`${shape}:${Math.round(heightScale * 100)}`}
         />
       )}
-      {!built.isSky && !built.is2d && prefs.grid && <gridHelper args={[built.radius * 8, 16, '#777777', '#444444']} position-y={0.002} />}
-      {!built.isSky && !built.is2d && prefs.axes && <axesHelper args={[built.radius * 1.2]} position-y={0.004} />}
+      {!built.isSky && !built.is2d && <StageGuides radius={built.radius} grid={prefs.grid} axes={prefs.axes} />}
       <OrbitControls
         ref={controls as never}
         makeDefault
         enableDamping={false}
-        rotateSpeed={prefs.orbitSpeed * (prefs.invertOrbit ? -1 : 1)}
-        panSpeed={prefs.panSpeed * (prefs.invertPan ? -1 : 1)}
-        zoomSpeed={prefs.zoomSpeed * (prefs.invertZoom ? -1 : 1)}
+        {...orbitControlSpeeds(prefs)}
       />
     </>
   )

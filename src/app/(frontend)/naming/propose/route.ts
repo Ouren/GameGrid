@@ -1,12 +1,8 @@
-import { getPayload } from 'payload'
-
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { handlePropose } from '@/naming/http'
 
 export const dynamic = 'force-dynamic'
 
-const boot = async () => getPayload({ config: await config })
-
 export async function POST(req: Request) {
-  return handlePropose(await boot(), req)
+  return handlePropose(await getAppPayload(), req)
 }

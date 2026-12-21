@@ -4,7 +4,7 @@
  * browser-side cache, because the local server gets a new port (so a new origin) at every launch.
  * Client-side only. A failed save returns false; it never throws.
  */
-import type { Prefs } from './schema'
+import type { Prefs } from './constants'
 
 /** PATCH replaces the whole preferences object, so always send the full document. */
 export async function savePrefs(profileId: string, prefs: Prefs): Promise<boolean> {

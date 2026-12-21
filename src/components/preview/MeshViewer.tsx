@@ -1,7 +1,7 @@
 'use client'
 
 import { OrbitControls } from '@react-three/drei'
-import { useFrame, useThree } from '@react-three/fiber'
+import { useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 
@@ -18,18 +18,18 @@ import { Lighting } from './Lighting'
 import { disposeObject, fitCamera, loadModel, type Loaded } from './loadModel'
 import { buildHumanScaleRef, disposeDiagnosticGroup, formatBoundsDimensions, formatMeshStats, hasSkinnedMesh, inspectMeshStats } from './meshDiagnostics'
 import {
-  SETTLE_FRAMES,
   applyRenderSettings,
   backgroundCss,
   linkCamera,
   makeUvChecker as makeChecker,
+  orbitControlSpeeds,
   stampFrame,
   useViewportPrefsState,
   watchVisibility,
   type OrbitControlsHandle as Orbit,
 } from './r3fViewport'
 import { applySubjectViewMode } from './viewModeOverride'
-import { Viewport3dCanvas } from './Viewport3dCanvas'
+import { StageGuides, useStageSettle, Viewport3dCanvas } from './Viewport3dCanvas'
 import { ViewportControls } from './ViewportControls'
 
 type MeshSource = ModelSource
@@ -94,15 +94,32 @@ interface ModelDiagnostics {
 function Model({ loaded, playback, prefs, diagnostics, resetTick, onFirstFrame, sync }: { loaded: Loaded; playback: ModelPlayback; prefs: ViewportPrefs; diagnostics: ModelDiagnostics; resetTick: number; onFirstFrame: () => void; sync?: SyncBus<CameraState> }) {
   const { clips, clip, playing, loop, speed, seek, setTime, onEnded } = playback
   const current = clips[clip]
-  const { camera, gl, scene, clock, invalidate } = useThree()
-  const settle = useRef(0)
+  const { camera, gl, scene, invalidate } = useThree()
   const visible = useRef(true)
   const controls = useRef<Orbit | null>(null)
   const mixer = useRef<THREE.AnimationMixer | null>(null)
   const action = useRef<THREE.AnimationAction | null>(null)
-  const drawn = useRef(false)
   const turntableGroup = useRef<THREE.Group | null>(null)
   const lift = loaded.radius * 0.002
+
+  const { redraw } = useStageSettle(onFirstFrame, {
+    stamp: false,
+    resetClockOnRedraw: true,
+    onTick: (dt) => {
+      stampCanvas(gl, null)
+      stampCamera(gl, camera, loaded.radius)
+      if (diagnostics.turntable && visible.current && turntableGroup.current) {
+        turntableGroup.current.rotation.y += Math.min(dt, 0.1) * 0.6
+      }
+      if (playing) mixer.current?.update(dt)
+      const a = action.current
+      if (a) {
+        setTime(a.time)
+        if (playing && !loop && a.paused) onEnded()
+      }
+      return visible.current && (diagnostics.turntable || (playing && mixer.current !== null))
+    },
+  })
 
   useEffect(() => {
     fitCamera(camera as THREE.PerspectiveCamera, loaded.scene, controls.current)
@@ -168,19 +185,8 @@ function Model({ loaded, playback, prefs, diagnostics, resetTick, onFirstFrame, 
     a.time = Math.min(Math.max(seek.t, 0), a.getClip().duration)
     mixer.current?.update(0)
     setTime(a.time)
-    settle.current = SETTLE_FRAMES
-    invalidate()
-  }, [seek, setTime, invalidate])
-
-  /** Something changed: draw it. After idle time the next animation step must not jump ahead. */
-  const redraw = useCallback(
-    (resumed = false) => {
-      if (resumed) clock.getDelta()
-      settle.current = SETTLE_FRAMES
-      invalidate()
-    },
-    [clock, invalidate],
-  )
+    redraw()
+  }, [seek, setTime, redraw])
 
   // Offscreen or hidden, an animation stops asking for frames; it carries on when it is seen again.
   useEffect(
@@ -242,43 +248,18 @@ function Model({ loaded, playback, prefs, diagnostics, resetTick, onFirstFrame, 
     if (resetTick > 0 && turntableGroup.current) turntableGroup.current.rotation.y = 0
   }, [loaded, resetTick])
 
-  useFrame((_, dt) => {
-    stampCanvas(gl, null)
-    stampCamera(gl, camera, loaded.radius)
-    if (diagnostics.turntable && visible.current && turntableGroup.current) {
-      turntableGroup.current.rotation.y += Math.min(dt, 0.1) * 0.6
-    }
-    if (playing) mixer.current?.update(dt)
-    const a = action.current
-    if (a) {
-      setTime(a.time)
-      if (playing && !loop && a.paused) onEnded()
-    }
-    if (!drawn.current) {
-      drawn.current = true
-      onFirstFrame()
-    }
-    // The only places that ask for a further frame: a change still settling, or turntable/clip active in view.
-    const animating = visible.current && (diagnostics.turntable || (playing && mixer.current !== null))
-    if (settle.current > 0) settle.current--
-    if (settle.current > 0 || animating) invalidate()
-  })
-
   return (
     <>
       <group ref={turntableGroup}>
         <primitive object={loaded.scene} />
       </group>
       <Lighting prefs={prefs} radius={loaded.radius} dynamicShadows={diagnostics.turntable || (playback.playing && playback.clips.length > 0)} />
-      {prefs.grid && <gridHelper args={[loaded.radius * 8, 16, '#777777', '#444444']} position-y={lift} />}
-      {prefs.axes && <axesHelper args={[loaded.radius * 1.2]} position-y={lift * 2} />}
+      <StageGuides radius={loaded.radius} grid={prefs.grid} axes={prefs.axes} lift={lift} />
       <OrbitControls
         ref={controls as never}
         makeDefault
         enableDamping={false}
-        rotateSpeed={prefs.orbitSpeed * (prefs.invertOrbit ? -1 : 1)}
-        panSpeed={prefs.panSpeed * (prefs.invertPan ? -1 : 1)}
-        zoomSpeed={prefs.zoomSpeed * (prefs.invertZoom ? -1 : 1)}
+        {...orbitControlSpeeds(prefs)}
       />
     </>
   )

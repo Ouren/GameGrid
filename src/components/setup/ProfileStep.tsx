@@ -3,7 +3,7 @@
 import { Group, Radio, Stack, Text, TextInput } from '@mantine/core'
 import React from 'react'
 
-import { DENSITIES, THEMES, TOURNAMENT_PALETTES, UI_STYLES, type Prefs } from '@/prefs/schema'
+import { DENSITIES, THEMES, TOURNAMENT_PALETTES, UI_STYLES, type Prefs } from '@/prefs/constants'
 
 type ThemeChoice = Prefs['appearance']['theme']
 type StyleChoice = Prefs['appearance']['style']

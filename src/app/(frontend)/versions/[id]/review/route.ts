@@ -1,13 +1,10 @@
-import { getPayload } from 'payload'
-
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { ReviewError, setReviewStatus } from '@/model'
 import { getCurrentProfile } from '@/profiles'
 import { assertSameOrigin } from '@/runtime/http'
+import { HttpError, json, queryError, readBody } from '@/runtime/jsonRoute'
 
 export const dynamic = 'force-dynamic'
-
-const headers = { 'Cache-Control': 'no-store' }
 
 /**
  * POST /versions/:id/review { status: 'pending' | 'needs-changes' | 'approved', note?: string, createTask?: boolean }.
@@ -18,30 +15,39 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const refused = assertSameOrigin(req)
   if (refused) return refused
   const { id } = await ctx.params
-  if (!/^\d{1,15}$/.test(id)) return Response.json({ error: 'not found' }, { status: 404, headers })
-  let body: { status?: unknown; note?: unknown; createTask?: unknown }
-  try {
-    body = (await req.json()) as typeof body
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('bad')
-  } catch {
-    return Response.json({ error: 'expected JSON like { "status": "approved", "note": "..." }' }, { status: 400, headers })
-  }
-  if (body.note !== undefined && body.note !== null && typeof body.note !== 'string') {
-    return Response.json({ error: 'note must be text' }, { status: 400, headers })
-  }
-  if (body.createTask !== undefined && typeof body.createTask !== 'boolean') {
-    return Response.json({ error: 'createTask must be true or false' }, { status: 400, headers })
-  }
-  try {
-    const payload = await getPayload({ config: await config })
-    const profile = await getCurrentProfile(req, payload)
-    const result = await setReviewStatus(payload, id, body.status as never, { note: body.note as string | undefined, profileId: profile.id, createTask: body.createTask === true })
-    return Response.json(result, { headers })
-  } catch (e) {
-    if (e instanceof ReviewError) {
-      return Response.json({ error: e.message }, { status: e.message === 'no such version' ? 404 : 400, headers })
+  if (!/^\d{1,15}$/.test(id)) return json({ error: 'not found' }, 404)
+  return queryError('review', async () => {
+    let raw: unknown
+    try {
+      raw = await readBody(req)
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 413) throw e
+      throw new HttpError('expected JSON like { "status": "approved", "note": "..." }', 400)
     }
-    console.error('[review] unexpected error:', e instanceof Error ? e.name : 'unknown')
-    return Response.json({ error: 'could not save the review' }, { status: 500, headers })
-  }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new HttpError('expected JSON like { "status": "approved", "note": "..." }', 400)
+    }
+    const body = raw as { status?: unknown; note?: unknown; createTask?: unknown }
+    if (body.note !== undefined && body.note !== null && typeof body.note !== 'string') {
+      throw new HttpError('note must be text', 400)
+    }
+    if (body.createTask !== undefined && typeof body.createTask !== 'boolean') {
+      throw new HttpError('createTask must be true or false', 400)
+    }
+    try {
+      const payload = await getAppPayload()
+      const profile = await getCurrentProfile(req, payload)
+      const result = await setReviewStatus(payload, id, body.status as never, {
+        note: body.note as string | undefined,
+        profileId: profile.id,
+        createTask: body.createTask === true,
+      })
+      return json(result)
+    } catch (e) {
+      if (e instanceof ReviewError) {
+        throw new HttpError(e.message, e.message === 'no such version' ? 404 : 400)
+      }
+      throw e
+    }
+  })
 }

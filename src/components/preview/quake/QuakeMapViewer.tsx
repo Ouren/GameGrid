@@ -7,7 +7,7 @@
  * string from a file is rendered as React text.
  */
 import { OrbitControls } from '@react-three/drei'
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import * as THREE from 'three'
 
@@ -33,6 +33,8 @@ import { Crosshair, ReadoutPanel } from './ReadoutUi'
 import { TextureSheetPanel } from './TextureSheetPanel'
 import { useFly, type Fly } from './useFly'
 import { brightnessFilter, ViewModeControls } from './ViewModeControls'
+import { orbitControlSpeeds } from '../r3fViewport'
+import { Viewport3dCanvas } from '../Viewport3dCanvas'
 import { PaletteBanner } from './WadNoteList'
 import { VIEWER_NOTICES } from './viewerNotices'
 import { mapWadNotes, paletteBanner, type WadNote } from './wadNotes'
@@ -154,9 +156,7 @@ function OrbitCamera({ preview, prefs, resetTick, keysRef, fly }: CameraProps) {
       ref={controls as never}
       makeDefault
       enableDamping={false}
-      rotateSpeed={prefs.orbitSpeed * (prefs.invertOrbit ? -1 : 1)}
-      panSpeed={prefs.panSpeed * (prefs.invertPan ? -1 : 1)}
-      zoomSpeed={prefs.zoomSpeed * (prefs.invertZoom ? -1 : 1)}
+      {...orbitControlSpeeds(prefs)}
     />
   )
 }
@@ -476,9 +476,6 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
   const [height, setHeight] = useState(() => low + (high - low) * CEILING_START)
   const [resetTick, setResetTick] = useState(0)
   const [contextLost, setContextLost] = useState(false)
-  const [canvasKey, setCanvasKey] = useState(0)
-  const unmountingRef = useRef(false)
-  const rendererCleanupRef = useRef<(() => void) | null>(null)
   const [renderMode, setRenderMode] = useState<RenderMode>('textured')
   const [brightness, setBrightness] = useState(1)
   const [highlightTexture, setHighlightTexture] = useState<number | null>(null)
@@ -497,17 +494,6 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
   const fly = useFly(scene, prefs, rootRef, viewportRef, filterRef)
   const { controller, mode } = fly
   const spawns = scene.spawns.length
-
-  const showCanvas = !contextLost
-  useEffect(() => {
-    if (!showCanvas) return
-    unmountingRef.current = false
-    return () => {
-      unmountingRef.current = true
-      rendererCleanupRef.current?.()
-      rendererCleanupRef.current = null
-    }
-  }, [showCanvas, canvasKey])
 
   const wadNotes = useMemo(() => mapWadNotes(source, preview.wad), [source, preview])
   const banner = preview.wad ? paletteBanner(preview.wad.palette, source.paletteUnsearched === true, 'map', preview.wad.textures.some((t) => t.colours === 'placeholder'), source) : null
@@ -549,74 +535,28 @@ function Loaded({ source, preview, prefs, onFirstFrame }: { source: MapSource; p
           aria-describedby={controlsId}
           onKeyDown={onKeyDown}
         >
-          {contextLost ? (
-            <div role="alert" style={{ color: 'white', padding: '72px 16px 16px' }}>
-              Preview paused: the graphics context was lost.{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  controller.setSuspended(false)
-                  setContextLost(false)
-                  setCanvasKey((k) => k + 1)
-                }}
-              >
-                Reload preview
-              </button>
-            </div>
-          ) : (
-            <Canvas
-              key={canvasKey}
-              frameloop="demand"
-              // Scrolling the page is no change of the picture. Measured with the scroll, the canvas's
-              // place counts as its size, and the whole map is drawn again. Nothing here uses it.
-              resize={{ scroll: false, debounce: { scroll: 50, resize: 0 } }}
-              // On the canvas's own element: the brightness changes no pixel of the render, and draws nothing.
-              style={{ filter: brightnessFilter(brightness) }}
-              // No tone mapping: unlit textures show their own colours.
-              flat
-              camera={{ fov: prefs.fov, position: [10, 10, 10] }}
-              gl={{ preserveDrawingBuffer: true, antialias: true, alpha: true }}
-              onCreated={({ gl, scene: r3fScene }) => {
-                unmountingRef.current = false
-                rendererCleanupRef.current?.()
-                gl.localClippingEnabled = true
-                const onContextLost = (e: Event) => {
-                  if (unmountingRef.current) return
-                  e.preventDefault()
-                  controller.setSuspended(true)
-                  setContextLost(true)
-                }
-                gl.domElement.addEventListener('webglcontextlost', onContextLost)
-                rendererCleanupRef.current = () => {
-                  gl.domElement.removeEventListener('webglcontextlost', onContextLost)
-                  const env = r3fScene.environment
-                  if (env) {
-                    r3fScene.environment = null
-                    env.dispose()
-                  }
-                  if (r3fScene.background instanceof THREE.Texture) {
-                    const bg = r3fScene.background
-                    r3fScene.background = null
-                    if (bg !== env) bg.dispose()
-                  }
-                  if (r3fScene.overrideMaterial) {
-                    const mat = r3fScene.overrideMaterial
-                    r3fScene.overrideMaterial = null
-                    if (Array.isArray(mat)) mat.forEach((m) => m.dispose())
-                    else mat.dispose()
-                  }
-                  try {
-                    gl.dispose()
-                    if (!gl.getContext?.()?.isContextLost?.()) gl.forceContextLoss()
-                  } catch {
-                    // Renderer or context may already be disposed by R3F.
-                  }
-                }
-              }}
-            >
-              <LevelScene preview={preview} view={view} look={look} ceiling={ceiling} mode={mode} fly={fly} prefs={prefs} resetTick={resetTick} keysRef={keysRef} onFirstFrame={onFirstFrame} />
-            </Canvas>
-          )}
+          <Viewport3dCanvas
+            fov={prefs.fov}
+            cameraPosition={[10, 10, 10]}
+            shadows={false}
+            flat
+            onBeforeDispose={null}
+            canvasStyle={{ filter: brightnessFilter(brightness) }}
+            lostStyle={{ color: 'white', padding: '72px 16px 16px' }}
+            onCreated={({ gl }) => {
+              gl.localClippingEnabled = true
+            }}
+            onContextLost={() => {
+              controller.setSuspended(true)
+              setContextLost(true)
+            }}
+            onReload={() => {
+              controller.setSuspended(false)
+              setContextLost(false)
+            }}
+          >
+            <LevelScene preview={preview} view={view} look={look} ceiling={ceiling} mode={mode} fly={fly} prefs={prefs} resetTick={resetTick} keysRef={keysRef} onFirstFrame={onFirstFrame} />
+          </Viewport3dCanvas>
 
           <div className="gg-vp-bar gg-vp-tools" role="group" aria-label="Viewport tools">
             <ModeButtons fly={fly} spawns={spawns} />

@@ -114,6 +114,15 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
 
   /** Runs inside the queue only. */
   async function runOne(conn: Conn, force: boolean): Promise<void> {
+    const connKind = typeof conn.provider === 'string' && conn.provider ? conn.provider : deps.provider.id
+    let connDeps: EngineDeps = deps
+    let connWriter: TaskWriter | undefined = deps.writer ?? getTrackerRuntime(connKind)?.writer
+    if (connKind !== deps.provider.id) {
+      const reg = getTrackerRuntime(connKind)
+      if (!reg) return
+      connDeps = { ...deps, provider: reg.provider, accounts: reg.accounts ?? deps.accounts }
+      connWriter = reg.writer
+    }
     const s = statusOf(conn.id)
     const t = now()
     if (!force) {
@@ -125,7 +134,7 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     }
     let r: SyncResult
     try {
-      r = await syncConnection(deps, conn.id, { forceFields: force })
+      r = await syncConnection(connDeps, conn.id, { forceFields: force })
     } catch (e) {
       // The pass threw after marking the connection 'polling': clear that, or every later tick would
       // skip it as busy (lead S1 verification). A rate limit is a wait, never a failure: the state
@@ -152,12 +161,11 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     s.failures = 0
     delete s.waitingUntil
     // Who the people are and their avatars, for the Assignees column: at most every few hours, in the background.
-    void refreshPeople(deps, conn as unknown as Parameters<typeof refreshPeople>[1]).catch(() => undefined)
+    void refreshPeople(connDeps, conn as unknown as Parameters<typeof refreshPeople>[1]).catch(() => undefined)
     // Offer persisted offline sends once the tracker is reachable again (every send still asks main's window).
     const freshConn = (await deps.payload.findByID({ collection: COLLECTIONS.connections as never, id: conn.id, depth: 0 }).catch(() => null)) as Conn | null
-    const writer = deps.writer ?? getTrackerRuntime(deps.provider.id)?.writer
-    if (freshConn && writer && pendingSendsOf(freshConn).length > 0) {
-      await drainResends(conn.id, { payload: deps.payload, provider: deps.provider, writer, accounts: deps.accounts, now: deps.now }).catch(() => undefined)
+    if (freshConn && connWriter && pendingSendsOf(freshConn).length > 0) {
+      await drainResends(conn.id, { payload: deps.payload, provider: connDeps.provider, writer: connWriter, accounts: connDeps.accounts, now: deps.now }).catch(() => undefined)
     }
     // "Sync now": every linked item, at most once per 10 minutes, and only while the budget is free.
     const byHand = force && (!s.lastSyncNowReconcileAt || t.getTime() - new Date(s.lastSyncNowReconcileAt).getTime() >= SYNC_NOW_RECONCILE_MS) && budget.waitMs(t) === 0
@@ -166,7 +174,7 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
       if (byHand) s.lastSyncNowReconcileAt = t.toISOString()
       else s.lastReconcileAt = t.toISOString()
       try {
-        const done = await reconcile(deps, conn.id, undefined, { all: byHand })
+        const done = await reconcile(connDeps, conn.id, undefined, { all: byHand })
         // One that asked GitHub nothing (no linked items yet) cost nothing: the 10 minutes start with the first real one.
         if (byHand && !done.checked) delete s.lastSyncNowReconcileAt
         delete s.lastReconcileError

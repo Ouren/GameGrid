@@ -1,7 +1,7 @@
 'use client'
 
 import { OrbitControls } from '@react-three/drei'
-import { useFrame, useThree } from '@react-three/fiber'
+import { useThree } from '@react-three/fiber'
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
@@ -12,18 +12,17 @@ import type { GodotShaderSource } from '@/preview/types'
 import type { ViewportPrefs } from '@/preview/viewport'
 
 import {
-  SETTLE_FRAMES,
   applyCameraFov,
   backgroundCss,
   linkCamera,
-  stampFrame,
+  orbitControlSpeeds,
   useViewportPrefsState,
   watchVisibility,
   type OrbitControlsHandle as Orbit,
 } from '../r3fViewport'
 import { PREVIEW_SHAPES, type PreviewShape } from '../scene3d/buildMaterial'
 import type { BuiltinTestTexture } from '../scene3d/proceduralTextures'
-import { Viewport3dCanvas } from '../Viewport3dCanvas'
+import { StageGuides, useStageSettle, Viewport3dCanvas } from '../Viewport3dCanvas'
 import { ViewportControls } from '../ViewportControls'
 import { buildGodotShaderScene, type BuiltGodotShader, type UniformValueMap } from './buildGodotShader'
 
@@ -95,25 +94,50 @@ function ShaderStage({
   onCompileError: (msg: string) => void
   sync?: SyncBus<CameraState>
 }) {
-  const { camera, gl, size, clock, invalidate } = useThree()
+  const { camera, gl, size, invalidate } = useThree()
   const controls = useRef<Orbit | null>(null)
-  const settle = useRef(0)
   const visible = useRef(true)
-  const drawn = useRef(false)
   const checkedCompile = useRef(false)
   const fovRef = useRef(prefs.fov)
   useEffect(() => {
     fovRef.current = prefs.fov
   }, [prefs.fov])
 
-  const redraw = useCallback(
-    (resumed = false) => {
-      if (resumed) clock.getDelta()
-      settle.current = SETTLE_FRAMES
-      invalidate()
+  const { redraw } = useStageSettle(onFirstFrame, {
+    resetClockOnRedraw: true,
+    onTick: (dt) => {
+      if (playing && built.transpiled.usesTime && visible.current) {
+        timeRef.current += Math.min(dt, 0.1) * speed
+      }
+      built.setFrameState(timeRef.current, size.width, size.height)
+      built.applyLighting(prefs, camera)
+
+      if (!checkedCompile.current) {
+        checkedCompile.current = true
+        const rawCtx = gl.getContext()
+        if (rawCtx) {
+          const checkCompile = (type: number, src: string): string | null => {
+            const sh = rawCtx.createShader(type)
+            if (!sh) return null
+            rawCtx.shaderSource(sh, `#version 300 es\n${src}`)
+            rawCtx.compileShader(sh)
+            const ok = rawCtx.getShaderParameter(sh, rawCtx.COMPILE_STATUS)
+            const log = ok ? null : (rawCtx.getShaderInfoLog(sh) ?? 'WebGL2 shader compilation failed')
+            rawCtx.deleteShader(sh)
+            return log
+          }
+          const err =
+            checkCompile(rawCtx.VERTEX_SHADER, built.transpiled.vertexGlsl) ??
+            checkCompile(rawCtx.FRAGMENT_SHADER, built.transpiled.fragmentGlsl)
+          if (err) {
+            onCompileError(err.slice(0, 400))
+            return false
+          }
+        }
+      }
+      return playing && built.transpiled.usesTime && visible.current
     },
-    [clock, invalidate],
-  )
+  })
 
   useEffect(() => {
     built.setShape(shape)
@@ -157,60 +181,16 @@ function ShaderStage({
     checkedCompile.current = false
   }, [built])
 
-  useFrame((_, dt) => {
-    stampFrame(gl)
-    if (playing && built.transpiled.usesTime && visible.current) {
-      timeRef.current += Math.min(dt, 0.1) * speed
-    }
-    built.setFrameState(timeRef.current, size.width, size.height)
-    built.applyLighting(prefs, camera)
-
-    if (!checkedCompile.current) {
-      checkedCompile.current = true
-      const rawCtx = gl.getContext()
-      if (rawCtx) {
-        const checkCompile = (type: number, src: string): string | null => {
-          const sh = rawCtx.createShader(type)
-          if (!sh) return null
-          rawCtx.shaderSource(sh, `#version 300 es\n${src}`)
-          rawCtx.compileShader(sh)
-          const ok = rawCtx.getShaderParameter(sh, rawCtx.COMPILE_STATUS)
-          const log = ok ? null : (rawCtx.getShaderInfoLog(sh) ?? 'WebGL2 shader compilation failed')
-          rawCtx.deleteShader(sh)
-          return log
-        }
-        const err =
-          checkCompile(rawCtx.VERTEX_SHADER, built.transpiled.vertexGlsl) ??
-          checkCompile(rawCtx.FRAGMENT_SHADER, built.transpiled.fragmentGlsl)
-        if (err) {
-          onCompileError(err.slice(0, 400))
-          return
-        }
-      }
-    }
-
-    if (!drawn.current) {
-      drawn.current = true
-      onFirstFrame()
-    }
-    const animating = playing && built.transpiled.usesTime && visible.current
-    if (settle.current > 0) settle.current--
-    if (settle.current > 0 || animating) invalidate()
-  })
-
   return (
     <>
       <primitive object={built.scene} />
-      {!built.isSky && !built.is2d && prefs.grid && <gridHelper args={[built.radius * 8, 16, '#777777', '#444444']} position-y={0.002} />}
-      {!built.isSky && !built.is2d && prefs.axes && <axesHelper args={[built.radius * 1.2]} position-y={0.004} />}
+      {!built.isSky && !built.is2d && <StageGuides radius={built.radius} grid={prefs.grid} axes={prefs.axes} />}
       <OrbitControls
         ref={controls as never}
         makeDefault
         enableDamping={false}
         enableRotate={!built.is2d}
-        rotateSpeed={prefs.orbitSpeed * (prefs.invertOrbit ? -1 : 1)}
-        panSpeed={prefs.panSpeed * (prefs.invertPan ? -1 : 1)}
-        zoomSpeed={prefs.zoomSpeed * (prefs.invertZoom ? -1 : 1)}
+        {...orbitControlSpeeds(prefs)}
       />
     </>
   )

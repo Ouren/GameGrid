@@ -12,8 +12,10 @@ import { createPlaylist, deletePlaylist, getPlaylist, resolvePlaylistVersions } 
 import { loadVersionPreview } from '@/model/versionPreview'
 import { taskSettings } from '@/tasks/actions'
 
+import { getRequestProfileId, getRequestProjectId } from '@/runtime/workspaceContext'
+
 import type { NoteView } from './NoteThread'
-import { currentProfileId, currentProjectId, loadNotes } from './serverHelpers'
+import { loadNotes } from './serverHelpers'
 import type { VersionPreviewItem } from './VersionPreview'
 
 const idOf = (v: unknown): number => Number(v && typeof v === 'object' ? (v as { id: number }).id : v)
@@ -48,7 +50,7 @@ export async function loadReviewItemAction(versionId: number): Promise<{ ok: tru
     const assetProjectId =
       typeof version.asset === 'object' && version.asset
         ? idOf((version.asset as { project?: unknown }).project)
-        : await currentProjectId(payload)
+        : await getRequestProjectId(payload)
 
     const [notes, projectDoc, preview] = await Promise.all([
       loadNotes(payload, 'versions', id),
@@ -92,7 +94,7 @@ export async function createReviewPlaylistAction(input: {
 
   try {
     const payload = await getAppPayload()
-    const [projectId, profileId] = await Promise.all([currentProjectId(payload), currentProfileId(payload)])
+    const [projectId, profileId] = await Promise.all([getRequestProjectId(payload), getRequestProfileId(payload)])
     let cleanFilter = null
     if (input.kind === 'dynamic') {
       const parsed = versionFilterSchema.safeParse(input.filter ?? {})

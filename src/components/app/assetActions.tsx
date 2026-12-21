@@ -21,7 +21,7 @@ import { getActiveSchema } from '@/naming/active'
 import { suggestAsset } from '@/naming/assetFromFiles'
 import { emptySchema } from '@/naming/schema'
 
-import { currentProjectId } from './serverHelpers'
+import { getRequestProjectId } from '@/runtime/workspaceContext'
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
 
@@ -43,7 +43,7 @@ async function usableFileIds(payload: P, ids: number[]): Promise<number[]> {
 
 export async function listAssets(): Promise<{ id: number; name: string }[]> {
   const payload = await getAppPayload()
-  const res = await payload.find({ collection: 'assets', where: { project: { equals: await currentProjectId(payload) } }, sort: 'name', limit: 500, depth: 0, select: { name: true } })
+  const res = await payload.find({ collection: 'assets', where: { project: { equals: await getRequestProjectId(payload) } }, sort: 'name', limit: 500, depth: 0, select: { name: true } })
   return res.docs.map((a) => ({ id: Number(a.id), name: String(a.name) }))
 }
 
@@ -63,7 +63,7 @@ export async function suggestAssetFromFiles(fileIds: number[]): Promise<{ name: 
       .map((d) => ({ name: String(d.name), relPath: String(d.relPath), class: String(d.class) }))
     let schema = emptySchema()
     try {
-      schema = (await getActiveSchema(payload, await currentProjectId(payload))).active
+      schema = (await getActiveSchema(payload, await getRequestProjectId(payload))).active
     } catch {
       // No usable schema: the files' own names are used.
     }
@@ -83,7 +83,7 @@ export async function createAssetFromFiles(name: string, assetType: string, file
     const payload = await getAppPayload()
     const ids = await usableFileIds(payload, asIds(fileIds))
     if (!ids.length) return { ok: false, error: 'Select at least one file that is not a code file.' }
-    const projectId = await currentProjectId(payload)
+    const projectId = await getRequestProjectId(payload)
     const created = await createAssetWithV1(payload, { projectId, name: n, assetType: type, fileIds: ids })
     revalidatePath('/versions')
     revalidatePath('/files')

@@ -26,6 +26,17 @@ export const SETTLE_FRAMES = 4
 export const backgroundCss = (b: ViewportPrefs['background']): string =>
   b.mode === 'solid' ? b.color : `linear-gradient(180deg, ${b.color}, ${b.color2})`
 
+/** Shared OrbitControls speed and axis-inversion props derived from `ViewportPrefs`. */
+export function orbitControlSpeeds(
+  prefs: Pick<ViewportPrefs, 'orbitSpeed' | 'panSpeed' | 'zoomSpeed' | 'invertOrbit' | 'invertPan' | 'invertZoom'>,
+): { rotateSpeed: number; panSpeed: number; zoomSpeed: number } {
+  return {
+    rotateSpeed: prefs.orbitSpeed * (prefs.invertOrbit ? -1 : 1),
+    panSpeed: prefs.panSpeed * (prefs.invertPan ? -1 : 1),
+    zoomSpeed: prefs.zoomSpeed * (prefs.invertZoom ? -1 : 1),
+  }
+}
+
 export interface OrbitControlsHandle {
   target: THREE.Vector3
   update(): void

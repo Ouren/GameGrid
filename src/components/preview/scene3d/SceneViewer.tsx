@@ -1,7 +1,7 @@
 'use client'
 
 import { OrbitControls } from '@react-three/drei'
-import { useFrame, useThree } from '@react-three/fiber'
+import { useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 
@@ -13,12 +13,11 @@ import type { ViewportPrefs } from '@/preview/viewport'
 import { fitBounds } from '../animationFit'
 import { Lighting, RoomEnv } from '../Lighting'
 import {
-  SETTLE_FRAMES,
   applyRenderSettings,
   backgroundCss,
   linkCamera,
   makeUvChecker,
-  stampFrame,
+  orbitControlSpeeds,
   useViewportPrefsState,
   type OrbitControlsHandle as Orbit,
 } from '../r3fViewport'
@@ -26,7 +25,7 @@ import { SceneOutliner } from '../SceneOutliner'
 import { applySubjectViewMode } from '../viewModeOverride'
 import { ViewportControls } from '../ViewportControls'
 import { buildScene3d, type BuiltScene3d } from './buildScene3d'
-import { Viewport3dCanvas } from '../Viewport3dCanvas'
+import { StageGuides, useStageSettle, Viewport3dCanvas } from '../Viewport3dCanvas'
 
 function fitSceneCamera(cam: THREE.PerspectiveCamera, controls: Orbit | null, built: BuiltScene3d, fov: number): void {
   const { box } = fitBounds(built.scene)
@@ -70,19 +69,14 @@ export function SceneStage({
   onFirstFrame: () => void
   sync?: SyncBus<CameraState>
 }) {
-  const { camera, gl, invalidate } = useThree()
+  const { camera, gl } = useThree()
   const controls = useRef<Orbit | null>(null)
-  const settle = useRef(0)
-  const drawn = useRef(false)
   const fovRef = useRef(prefs.fov)
   useEffect(() => {
     fovRef.current = prefs.fov
   }, [prefs.fov])
 
-  const redraw = useCallback(() => {
-    settle.current = SETTLE_FRAMES
-    invalidate()
-  }, [invalidate])
+  const { redraw } = useStageSettle(onFirstFrame)
 
   useEffect(() => {
     fitSceneCamera(camera as THREE.PerspectiveCamera, controls.current, built, fovRef.current)
@@ -122,18 +116,6 @@ export function SceneStage({
     return linkCamera(sync, camera, controls.current, built.radius, { id: Symbol('scene-3d-camera'), onRemote: redraw })
   }, [sync, built, camera, redraw])
 
-  useFrame(() => {
-    stampFrame(gl)
-    if (!drawn.current) {
-      drawn.current = true
-      onFirstFrame()
-    }
-    if (settle.current > 0) {
-      settle.current--
-      invalidate()
-    }
-  })
-
   const lift = Math.max(built.radius * 0.001, 0.002)
 
   const envAmbientHex = environment?.ambientColor
@@ -152,15 +134,12 @@ export function SceneStage({
       ) : (
         <Lighting prefs={prefs} radius={built.radius} />
       )}
-      {prefs.grid && <gridHelper args={[built.radius * 8, 16, '#777777', '#444444']} position-y={lift} />}
-      {prefs.axes && <axesHelper args={[built.radius * 1.2]} position-y={lift * 2} />}
+      <StageGuides radius={built.radius} grid={prefs.grid} axes={prefs.axes} lift={lift} />
       <OrbitControls
         ref={controls as never}
         makeDefault
         enableDamping={false}
-        rotateSpeed={prefs.orbitSpeed * (prefs.invertOrbit ? -1 : 1)}
-        panSpeed={prefs.panSpeed * (prefs.invertPan ? -1 : 1)}
-        zoomSpeed={prefs.zoomSpeed * (prefs.invertZoom ? -1 : 1)}
+        {...orbitControlSpeeds(prefs)}
       />
     </>
   )

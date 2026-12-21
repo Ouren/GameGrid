@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { DEFAULT_VIEWPORT } from '@/prefs/constants'
 import { LIGHTING_PRESET_DATA } from '@/preview/lightingPresets'
-import { defaultViewport, LIGHTING_PRESETS, LIGHTING_SOURCES, parseViewport, viewportSchema } from '@/preview/viewport'
+import { defaultViewport, LIGHTING_PRESETS, LIGHTING_SOURCES, parseViewport } from '@/preview/viewport'
 
 describe('offline CC0 HDRI environment presets', () => {
   it('bundles valid Radiance .hdr files and CC0 credits for all 5 lighting presets', () => {
@@ -28,7 +28,7 @@ describe('offline CC0 HDRI environment presets', () => {
 
   it('keeps DEFAULT_VIEWPORT in sync with defaultViewport() and clamps HDRI viewport fields', () => {
     expect(DEFAULT_VIEWPORT).toEqual(defaultViewport())
-    expect(viewportSchema.safeParse(defaultViewport()).success).toBe(true)
+    expect(parseViewport(defaultViewport())).toEqual(defaultViewport())
     expect(defaultViewport().lighting).toMatchObject({
       preset: 'neutral',
       source: 'hdri',

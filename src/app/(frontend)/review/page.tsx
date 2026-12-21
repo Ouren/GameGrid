@@ -2,7 +2,7 @@ import React from 'react'
 
 import { PageHeader } from '@/components/app/PageHeader'
 import { ReviewQueueList, type PlaylistSummaryRow, type VersionPickOption } from '@/components/app/ReviewQueueList'
-import { currentProject } from '@/components/app/serverHelpers'
+import { getRequestProject } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { listProjectPlaylists, resolvePlaylistVersions } from '@/model/playlists'
 
@@ -11,8 +11,8 @@ export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Review Queues' }
 
 export default async function ReviewQueuesPage() {
-  const project = await currentProject()
   const payload = await getAppPayload()
+  const project = await getRequestProject(payload)
 
   const [playlists, recentRes] = await Promise.all([
     listProjectPlaylists(payload, project.id),

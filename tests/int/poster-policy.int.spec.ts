@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto'
 import type { Payload } from 'payload'
 import { describe, expect, it, vi } from 'vitest'
 
+import { parseBlenderBuffer } from '@/engine/blender/parse'
+import { parseUsdBuffer } from '@/engine/usd/parse'
 import {
   eligibleBaseHex,
   isCandidatePosterable,
@@ -12,7 +14,14 @@ import {
   POSTER_MAX_BYTES,
   posterHexForCandidate,
 } from '@/preview/posterPolicy'
-import { POSTER_RENDERER_VERSION } from '@/runtime/posters'
+import {
+  clearPosterFailure,
+  createPosterRuntimeState,
+  handlePosterFailed,
+  POSTER_MAX_TRIES,
+  POSTER_RENDERER_VERSION,
+  POSTER_RETRY_DELAYS_MS,
+} from '@/runtime/posters'
 
 const SHA_A = `sha256:${'a'.repeat(64)}`
 const SHA_B = `sha256:${'b'.repeat(64)}`
@@ -121,14 +130,66 @@ describe('engine-neutral Poster Policy', () => {
     expect(isPosterMetaEligible('mtl', { materialDefs: [{ name: 'M' }] })).toBe(true)
     expect(isPosterMetaEligible('mtl', {})).toBe(false)
     expect(isPosterMetaEligible('usda', { materials: [{ name: 'M' }] })).toBe(true)
+    expect(isPosterMetaEligible('usda', { textures: ['tex/albedo.png'] })).toBe(true)
+    expect(isPosterMetaEligible('usda', { texturePaths: ['tex/albedo.png'] })).toBe(false)
     expect(isPosterMetaEligible('usda', {})).toBe(false)
-    expect(isPosterMetaEligible('blend', { materials: ['M'] })).toBe(true)
+    expect(isPosterMetaEligible('blend', { externalImages: ['//tex/albedo.png'] })).toBe(true)
+    expect(isPosterMetaEligible('blend', { materials: ['M'], externalImages: [] })).toBe(false)
+    expect(isPosterMetaEligible('blend', { imageNames: ['albedo.png'] })).toBe(false)
     expect(isPosterMetaEligible('blend', {})).toBe(false)
+
+    // Round-trip real parser output shapes into Poster Policy eligibility.
+    const usdaBytes = new TextEncoder().encode('#usda 1.0\ndef Mesh "Crate" { asset inputs:file = @./crate_albedo.png@ }\n')
+    const usdMeta = parseUsdBuffer(usdaBytes, 'usda')
+    expect(usdMeta.textures).toContain('./crate_albedo.png')
+    expect(isPosterMetaEligible('usda', usdMeta as unknown as Record<string, unknown>)).toBe(true)
+
+    const blendEmpty = new TextEncoder().encode('BLENDER-v306ENDB\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00')
+    const blendMeta = parseBlenderBuffer(blendEmpty)
+    expect(isPosterMetaEligible('blend', blendMeta as unknown as Record<string, unknown>)).toBe(false)
 
     const expected = createHash('sha256').update('a'.repeat(64)).update('\0').update(SHA_B).digest('hex')
     const { payload: usdPayload } = mockPayload({ depChecksums: [SHA_B], depKinds: ['usd-texture'] })
     expect(await posterHexForCandidate(usdPayload, { id: 5, ext: 'usda', size: 100, checksum: SHA_A })).toBe(expected)
     const { payload: blendPayload } = mockPayload({ depChecksums: [SHA_B], depKinds: ['external-texture'] })
     expect(await posterHexForCandidate(blendPayload, { id: 6, ext: 'blend', size: 100, checksum: SHA_A })).toBe(expected)
+  })
+
+  it('tracks deterministic retry backoff, nosniff headers, and body size caps with injected clock', async () => {
+    let clock = 1_000
+    const state = createPosterRuntimeState({ now: () => clock })
+    const findByID = vi.fn(async () => ({ id: 42, ext: 'glb', size: 100, checksum: SHA_A }))
+    const payload = { findByID } as unknown as Payload
+
+    const postFailed = (body: string) =>
+      handlePosterFailed(
+        payload,
+        new Request('http://localhost/runtime/posters/failed', {
+          method: 'POST',
+          headers: { origin: 'http://localhost', host: 'localhost', 'content-type': 'application/json' },
+          body,
+        }),
+        state,
+      )
+
+    const tooBig = await postFailed(JSON.stringify({ fileRecordId: 42, reason: `poster:failed:${'x'.repeat(2100)}` }))
+    expect(tooBig.status).toBe(413)
+    expect(tooBig.headers.get('X-Content-Type-Options')).toBe('nosniff')
+
+    const r1 = await postFailed(JSON.stringify({ fileRecordId: 42, reason: 'poster:failed:timeout' }))
+    expect(r1.status).toBe(204)
+    expect(r1.headers.get('X-Content-Type-Options')).toBe('nosniff')
+    const key = `${'a'.repeat(64)}:${POSTER_RENDERER_VERSION}`
+    expect(state.failures.get(key)).toEqual({ tries: 1, retryAt: 1_000 + POSTER_RETRY_DELAYS_MS[0] })
+
+    clock += 10
+    await postFailed(JSON.stringify({ fileRecordId: 42, reason: 'poster:failed:webgl' }))
+    expect(state.failures.get(key)?.tries).toBe(2)
+
+    await postFailed(JSON.stringify({ fileRecordId: 42, reason: 'poster:failed:crash' }))
+    expect(state.failures.get(key)?.tries).toBe(POSTER_MAX_TRIES)
+
+    clearPosterFailure('a'.repeat(64), state)
+    expect(state.failures.has(key)).toBe(false)
   })
 })

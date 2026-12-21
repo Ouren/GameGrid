@@ -5,7 +5,7 @@
  */
 import type { Payload } from 'payload'
 
-import { getRequestProject } from '@/components/app/workspaceContext'
+import { getRequestProject } from '@/runtime/workspaceContext'
 import { DatabaseBusyError, DatabaseClosingError } from '@/lib/singleWriter'
 
 export const MAX_BODY_BYTES = 512 * 1024
@@ -28,10 +28,14 @@ export class HttpError extends Error {
   }
 }
 
-/** Reads the request body as UTF-8 text using a streaming byte cap (`413` when exceeded). */
-export async function readTextBody(req: Request, maxBytes = MAX_BODY_BYTES): Promise<string> {
+/** Reads the request body as bytes using a streaming byte cap (`413` when exceeded). */
+export async function readBytesBody(req: Request, maxBytes = MAX_BODY_BYTES): Promise<Uint8Array> {
+  const declared = Number(req.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new HttpError('the request is too large', 413)
+  }
   const reader = req.body?.getReader()
-  if (!reader) return ''
+  if (!reader) return new Uint8Array(0)
   const chunks: Uint8Array[] = []
   let size = 0
   while (true) {
@@ -39,12 +43,24 @@ export async function readTextBody(req: Request, maxBytes = MAX_BODY_BYTES): Pro
     if (done) break
     size += value.byteLength
     if (size > maxBytes) {
-      await reader.cancel()
+      await reader.cancel().catch(() => undefined)
       throw new HttpError('the request is too large', 413)
     }
     chunks.push(value)
   }
-  return Buffer.concat(chunks).toString('utf8')
+  const out = new Uint8Array(size)
+  let at = 0
+  for (const c of chunks) {
+    out.set(c, at)
+    at += c.byteLength
+  }
+  return out
+}
+
+/** Reads the request body as UTF-8 text using a streaming byte cap (`413` when exceeded). */
+export async function readTextBody(req: Request, maxBytes = MAX_BODY_BYTES): Promise<string> {
+  const bytes = await readBytesBody(req, maxBytes)
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8')
 }
 
 /** The request's JSON body, refused with `413` when over `maxBytes`. */

@@ -8,7 +8,7 @@ import type { PromiseFsClient } from 'isomorphic-git'
 import type { Payload } from 'payload'
 import { ZodError } from 'zod'
 
-import { getRequestProject } from '@/components/app/workspaceContext'
+import { getRequestProject } from '@/runtime/workspaceContext'
 import { commitGitLedger, detectRepos, gitHandle, gitLedgerHandle, readGitLedger } from '@/git'
 import { handleFor } from '@/git/handle'
 import type { RepoLocation } from '@/git/types'

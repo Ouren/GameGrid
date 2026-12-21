@@ -7,7 +7,7 @@
 import { sql } from 'drizzle-orm'
 import type { Payload, PayloadRequest, Where } from 'payload'
 
-import type { ProjectCounts } from '../components/app/projectView'
+import type { ProjectCounts } from './projectCounts'
 import { ASSET_TYPES, type AssetType } from './assetConstants'
 import { CHUNK, inTransaction, txDb } from './tx'
 

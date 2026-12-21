@@ -5,8 +5,8 @@
  */
 import type { NextRequest } from 'next/server'
 
-import { searchCachedFiles } from '@/components/app/browserActions'
-import { getRequestProject } from '@/components/app/workspaceContext'
+import { searchCachedFiles } from '@/model/fileBrowser'
+import { getRequestProject } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { fileRowToPaletteHit, PALETTE_QUERY_MAX, searchProjectPalette, type PaletteHit } from '@/model/palette'
 

@@ -1,5 +1,5 @@
 /**
- * Deep Task Connection module: owns per-connection `providerConfig` updates (including bounded
+ * Leaf Task Connection module: owns per-connection `providerConfig` updates (including bounded
  * `dismissedAutoImport` tracking so unlinked or deleted Tasks are never resurrected by automatic
  * import), unified health/open-importable queries shared by the sidebar summary and sync routes,
  * and serialized execution of imports alongside the sync scheduler. Server only.

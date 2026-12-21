@@ -9,7 +9,7 @@ import { revalidatePath } from 'next/cache'
 
 import { getAppPayload } from '@/lib/getAppPayload'
 
-import { getRequestProject, rememberProject } from './workspaceContext'
+import { getRequestProject, rememberProject } from '@/runtime/workspaceContext'
 
 export type ProjectResult = { ok: true; id: number } | { ok: false; error: string }
 

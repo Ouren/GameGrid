@@ -61,7 +61,7 @@ export function computeTelemetryDeltas(
   }
 }
 
-const METADATA_ANALYZERS = ['image', 'gltf', 'fbx', 'obj', 'stl', 'ply', 'dae', 'unreal']
+const METADATA_ANALYZERS = ['image', 'gltf', 'fbx', 'obj', 'stl', 'ply', 'dae', 'unreal', 'gamemaker']
 
 /** Computes live project-wide telemetry metrics in batched queries. */
 export async function computeLiveTelemetry(

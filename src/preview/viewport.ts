@@ -1,10 +1,10 @@
 /**
  * Viewport preferences for the 3D viewer (docs: .claude/plans/v1-ux-backlog.md B3, B3a). This is the
- * `viewport` part of the user preferences; UX/UI's `src/prefs/schema.ts` embeds `viewportSchema`.
- * Pure data and Zod only (no three.js), so server, client and tests can all import it.
+ * `viewport` part of the user preferences; `src/prefs/constants.ts` embeds `defaultViewport()` and
+ * `parseViewport()`. Pure data only (zero Zod, no three.js), so startup shells, server, client, and
+ * tests can all import it without pulling Zod into initial bundles.
  * Every field falls back to its default when missing or invalid, so a bad stored value never breaks the viewer.
  */
-import { z } from 'zod'
 
 export const LIGHTING_PRESETS = ['neutral', 'studio-softbox', 'outdoor', 'rim', 'dark-turntable'] as const
 export type LightingPresetId = (typeof LIGHTING_PRESETS)[number]
@@ -43,62 +43,60 @@ export type ToneMappingName = (typeof TONE_MAPPINGS)[number]
 export const SHADOW_MODES = ['none', 'contact', 'soft'] as const
 export type ShadowMode = (typeof SHADOW_MODES)[number]
 
-const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/)
-const speed = z.number().min(0.1).max(5)
+export const BACKGROUND_MODES = ['solid', 'gradient'] as const
+export type BackgroundMode = (typeof BACKGROUND_MODES)[number]
 
-const backgroundSchema = z.object({
-  mode: z.enum(['solid', 'gradient']),
-  color: hex,
+export interface ViewportBackgroundPrefs {
+  mode: BackgroundMode
+  color: string
   /** Bottom colour of the gradient. */
-  color2: hex,
-})
+  color2: string
+}
 
-const lightingSchema = z.object({
-  preset: z.enum(LIGHTING_PRESETS),
+export interface ViewportLightingPrefs {
+  preset: LightingPresetId
   /** Environment lighting source: bundled CC0 HDRI map or procedural studio Lightformers. */
-  source: z.enum(LIGHTING_SOURCES).catch('hdri'),
+  source: LightingSource
   /** Environment rotation about the vertical axis, degrees. */
-  rotationDeg: z.number().min(0).max(360),
+  rotationDeg: number
   /** Multiplier on environment (sky) intensity, leaving the directional key light unchanged. */
-  envIntensity: z.number().min(0.1).max(3).catch(1),
+  envIntensity: number
   /** Blur applied when drawing the environment as the viewport background. */
-  backgroundBlur: z.number().min(0).max(1).catch(0.15),
-  shadows: z.enum(SHADOW_MODES),
-  ground: z.boolean(),
+  backgroundBlur: number
+  shadows: ShadowMode
+  ground: boolean
   /** Draw the environment itself behind the model instead of the background colour. */
-  showEnvironment: z.boolean(),
-})
+  showEnvironment: boolean
+}
 
 /** The fly camera of the .map preview (docs/engines/quake.md §4.4), apart from the model viewer's own camera. */
-const flySchema = z.object({
+export interface ViewportFlyPrefs {
   /** Times the base speed of 320 map units a second. */
-  speed: z.number().min(0.25).max(4),
+  speed: number
   /** Mouse look. */
-  sensitivity: z.number().min(0.1).max(5),
-  invertY: z.boolean(),
+  sensitivity: number
+  invertY: boolean
   /** Vertical, degrees. */
-  fov: z.number().min(50).max(100),
-})
+  fov: number
+}
 
-export const viewportSchema = z.object({
-  orbitSpeed: speed,
-  panSpeed: speed,
-  zoomSpeed: speed,
-  invertOrbit: z.boolean(),
-  invertPan: z.boolean(),
-  invertZoom: z.boolean(),
-  grid: z.boolean(),
-  axes: z.boolean(),
-  background: backgroundSchema,
-  viewMode: z.enum(VIEW_MODES),
-  fov: z.number().min(15).max(100),
-  toneMapping: z.enum(TONE_MAPPINGS),
-  exposure: z.number().min(0.1).max(4),
-  lighting: lightingSchema,
-  fly: flySchema,
-})
-
-export type ViewportPrefs = z.infer<typeof viewportSchema>
+export interface ViewportPrefs {
+  orbitSpeed: number
+  panSpeed: number
+  zoomSpeed: number
+  invertOrbit: boolean
+  invertPan: boolean
+  invertZoom: boolean
+  grid: boolean
+  axes: boolean
+  background: ViewportBackgroundPrefs
+  viewMode: ViewMode
+  fov: number
+  toneMapping: ToneMappingName
+  exposure: number
+  lighting: ViewportLightingPrefs
+  fly: ViewportFlyPrefs
+}
 
 export function defaultViewport(): ViewportPrefs {
   return {
@@ -141,13 +139,14 @@ export function panelIsDefault(prefs: ViewportPrefs): boolean {
   return a.exposure === d.exposure && a.fov === d.fov && a.toneMapping === d.toneMapping && (Object.keys(d.lighting) as (keyof ViewportPrefs['lighting'])[]).every((k) => a.lighting[k] === d.lighting[k])
 }
 
+const HEX_RE = /^#[0-9a-fA-F]{6}$/
 const asObj = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
-
-/** Keeps `raw[key]` when it passes `schema`, else the default. */
-function field<T>(schema: z.ZodType<T>, raw: unknown, fallback: T): T {
-  const r = schema.safeParse(raw)
-  return r.success ? r.data : fallback
-}
+const boolField = (raw: unknown, fallback: boolean): boolean => (typeof raw === 'boolean' ? raw : fallback)
+const numField = (raw: unknown, min: number, max: number, fallback: number): number =>
+  typeof raw === 'number' && Number.isFinite(raw) && raw >= min && raw <= max ? raw : fallback
+const hexField = (raw: unknown, fallback: string): string => (typeof raw === 'string' && HEX_RE.test(raw) ? raw : fallback)
+const enumField = <T extends string>(raw: unknown, allowed: readonly T[], fallback: T): T =>
+  typeof raw === 'string' && (allowed as readonly string[]).includes(raw) ? (raw as T) : fallback
 
 /** Parses stored preferences field by field: unknown, missing or invalid values take their defaults. Never throws. */
 export function parseViewport(raw: unknown): ViewportPrefs {
@@ -157,38 +156,38 @@ export function parseViewport(raw: unknown): ViewportPrefs {
   const li = asObj(r.lighting)
   const fl = asObj(r.fly)
   return {
-    orbitSpeed: field(speed, r.orbitSpeed, d.orbitSpeed),
-    panSpeed: field(speed, r.panSpeed, d.panSpeed),
-    zoomSpeed: field(speed, r.zoomSpeed, d.zoomSpeed),
-    invertOrbit: field(z.boolean(), r.invertOrbit, d.invertOrbit),
-    invertPan: field(z.boolean(), r.invertPan, d.invertPan),
-    invertZoom: field(z.boolean(), r.invertZoom, d.invertZoom),
-    grid: field(z.boolean(), r.grid, d.grid),
-    axes: field(z.boolean(), r.axes, d.axes),
+    orbitSpeed: numField(r.orbitSpeed, 0.1, 5, d.orbitSpeed),
+    panSpeed: numField(r.panSpeed, 0.1, 5, d.panSpeed),
+    zoomSpeed: numField(r.zoomSpeed, 0.1, 5, d.zoomSpeed),
+    invertOrbit: boolField(r.invertOrbit, d.invertOrbit),
+    invertPan: boolField(r.invertPan, d.invertPan),
+    invertZoom: boolField(r.invertZoom, d.invertZoom),
+    grid: boolField(r.grid, d.grid),
+    axes: boolField(r.axes, d.axes),
     background: {
-      mode: field(backgroundSchema.shape.mode, bg.mode, d.background.mode),
-      color: field(hex, bg.color, d.background.color),
-      color2: field(hex, bg.color2, d.background.color2),
+      mode: enumField(bg.mode, BACKGROUND_MODES, d.background.mode),
+      color: hexField(bg.color, d.background.color),
+      color2: hexField(bg.color2, d.background.color2),
     },
-    viewMode: field(viewportSchema.shape.viewMode, r.viewMode, d.viewMode),
-    fov: field(viewportSchema.shape.fov, r.fov, d.fov),
-    toneMapping: field(viewportSchema.shape.toneMapping, r.toneMapping, d.toneMapping),
-    exposure: field(viewportSchema.shape.exposure, r.exposure, d.exposure),
+    viewMode: enumField(r.viewMode, VIEW_MODES, d.viewMode),
+    fov: numField(r.fov, 15, 100, d.fov),
+    toneMapping: enumField(r.toneMapping, TONE_MAPPINGS, d.toneMapping),
+    exposure: numField(r.exposure, 0.1, 4, d.exposure),
     lighting: {
-      preset: field(lightingSchema.shape.preset, li.preset, d.lighting.preset),
-      source: field(lightingSchema.shape.source, li.source, d.lighting.source),
-      rotationDeg: field(lightingSchema.shape.rotationDeg, li.rotationDeg, d.lighting.rotationDeg),
-      envIntensity: field(lightingSchema.shape.envIntensity, li.envIntensity, d.lighting.envIntensity),
-      backgroundBlur: field(lightingSchema.shape.backgroundBlur, li.backgroundBlur, d.lighting.backgroundBlur),
-      shadows: field(lightingSchema.shape.shadows, li.shadows, d.lighting.shadows),
-      ground: field(z.boolean(), li.ground, d.lighting.ground),
-      showEnvironment: field(z.boolean(), li.showEnvironment, d.lighting.showEnvironment),
+      preset: enumField(li.preset, LIGHTING_PRESETS, d.lighting.preset),
+      source: enumField(li.source, LIGHTING_SOURCES, d.lighting.source),
+      rotationDeg: numField(li.rotationDeg, 0, 360, d.lighting.rotationDeg),
+      envIntensity: numField(li.envIntensity, 0.1, 3, d.lighting.envIntensity),
+      backgroundBlur: numField(li.backgroundBlur, 0, 1, d.lighting.backgroundBlur),
+      shadows: enumField(li.shadows, SHADOW_MODES, d.lighting.shadows),
+      ground: boolField(li.ground, d.lighting.ground),
+      showEnvironment: boolField(li.showEnvironment, d.lighting.showEnvironment),
     },
     fly: {
-      speed: field(flySchema.shape.speed, fl.speed, d.fly.speed),
-      sensitivity: field(flySchema.shape.sensitivity, fl.sensitivity, d.fly.sensitivity),
-      invertY: field(z.boolean(), fl.invertY, d.fly.invertY),
-      fov: field(flySchema.shape.fov, fl.fov, d.fly.fov),
+      speed: numField(fl.speed, 0.25, 4, d.fly.speed),
+      sensitivity: numField(fl.sensitivity, 0.1, 5, d.fly.sensitivity),
+      invertY: boolField(fl.invertY, d.fly.invertY),
+      fov: numField(fl.fov, 50, 100, d.fly.fov),
     },
   }
 }

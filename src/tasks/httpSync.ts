@@ -12,23 +12,22 @@ import { assertSameOrigin } from '../runtime/http'
 import { HttpError, json, queryError, readBody } from '../runtime/jsonRoute'
 import { handleMilestoneProgress, handleMoveTask } from './http'
 import { mirrorBodyDoc } from './markdownBody'
-import { descriptorFor, trackerFor } from './providers/registry'
+import { descriptorFor } from './providers/registry'
 import { describeTracker } from './providers/tracker'
 import { ProviderError } from './providers/types'
 import { isRepoName } from './refs'
 import { cleanOneLine } from './remoteText'
-import { COLLECTIONS, SyncError, autoImportModeOf, connectionsOf, disconnect, fieldReadError, foldLabel, importItems, importableCounts, linkTask, readFieldDefs, repoSyncStatus, reposOf, setRepos, syncConnection, unlinkTask } from './sync/engine'
-import { runSerializedWithSync, updateProviderConfigTx } from './sync/taskConnection'
-import type { AutoImportMode, ConnectionRepo, ImportFilter, SyncResult } from './sync/engine'
+import { COLLECTIONS, SyncError, autoImportModeOf, connectionsOf, disconnect, fieldReadError, foldLabel, importItems, importableCounts, linkTask, readFieldDefs, repoSyncStatus, reposOf, syncConnection, unlinkTask } from './sync/engine'
+import { runSerializedWithSync } from './sync/taskConnection'
+import { syncConnectionAfterSave, updateTaskConnection } from './sync/updateConnection'
+import type { AutoImportMode, ConnectionRepo, ImportFilter } from './sync/engine'
 import { commitsForTask, pullsWithStatusForTask } from './sync/links'
-import { getTaskSyncRuntime, getTrackerRuntime } from './sync/runtime'
-import { forgetLogins } from './sync/forget'
-import { inTransaction } from '../model/tx'
+import { getTaskSyncRuntime, resolveConnectionRuntime } from './sync/runtime'
 import { MILESTONE_FIELDS, type MilestoneField } from './sync/milestoneEntries'
 import { resolveMilestone } from './sync/milestones'
 import { SYNC_FIELDS, issueFieldsStatus } from './sync/hybrid'
 import { versionTasks } from './sync/versionTasks'
-import { createSyncView, grantAdded, resolveConflict, revokeFor, sendTask, setEdits, syncView, writability, type WriteDeps } from './sync/writes'
+import { createSyncView, resolveConflict, revokeFor, sendTask, syncView, writability, type WriteDeps } from './sync/writes'
 import { deleteLinkedComment, ensureIssueCommentsFresh, resolveCommentChoice, setCommentOptIn } from './sync/comments'
 import { deleteMilestoneSync, resolveUnsureMilestone, sendMilestone } from './sync/milestoneWrites'
 import type { AssignableAnswer } from './sync/screenTypes'
@@ -40,28 +39,16 @@ const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/
 const query = (req: Request) => new URL(req.url).searchParams
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
-/** The sync pieces for a tracker kind, or a 503 when this build has none. */
-function runtime(kind?: string) {
-  const reg = getTrackerRuntime(kind)
-  const rt = getTaskSyncRuntime()
-  if (reg) {
-    return {
-      descriptor: reg.descriptor,
-      provider: reg.provider,
-      writer: reg.writer,
-      accounts: reg.accounts ?? rt?.accounts ?? (async () => []),
-      scheduler: rt && rt.provider.id === reg.descriptor.kind ? rt.scheduler : undefined,
-    }
-  }
-  if (!kind && rt) {
-    return {
-      descriptor: rt.provider.describe?.() ?? describeTracker(rt.provider.id),
-      provider: rt.provider,
-      writer: rt.writer,
-      accounts: rt.accounts,
-      scheduler: rt.scheduler,
-    }
-  }
+/** The sync pieces for a connection or tracker kind, or a 503 when this build has none. */
+function runtime(connOrKind?: Record<string, unknown> | string) {
+  const resolved = resolveConnectionRuntime(connOrKind)
+  if (resolved) return resolved
+  const kind =
+    typeof connOrKind === 'string'
+      ? connOrKind || undefined
+      : typeof connOrKind?.provider === 'string' && connOrKind.provider
+        ? connOrKind.provider
+        : undefined
   const desc = kind ? descriptorFor(kind) : null
   const label = desc ? `${desc.name} is not set up in this copy of GameGrid.` : kind ? 'This tracker is not available in this copy of GameGrid.' : 'GitHub is not set up in this copy of GameGrid.'
   throw new HttpError(label, 503)
@@ -118,14 +105,14 @@ async function connection(payload: Payload, id: number): Promise<Doc> {
  */
 async function connectionOut(payload: Payload, c: Doc) {
   const kind = typeof c.provider === 'string' && c.provider ? c.provider : 'github'
-  const reg = trackerFor(kind)
-  const desc = reg?.descriptor ?? descriptorFor(kind) ?? describeTracker(kind)
-  const writer = reg?.writer ?? (getTaskSyncRuntime()?.provider.id === kind ? getTaskSyncRuntime()?.writer : undefined)
+  const resolved = resolveConnectionRuntime(c)
+  const desc = resolved?.descriptor ?? descriptorFor(kind) ?? describeTracker(kind)
+  const writer = resolved?.writer
   const { edits, repos } = await writability(writer, c)
   const importable = await importableCounts(payload, c)
   return {
     ...connectionRow(c),
-    tracker: { kind: desc.kind, name: desc.name, itemNoun: desc.itemNoun, containerNoun: desc.containerNoun, capabilities: desc.capabilities, unavailable: !reg && !writer },
+    tracker: { kind: desc.kind, name: desc.name, itemNoun: desc.itemNoun, containerNoun: desc.containerNoun, capabilities: desc.capabilities, unavailable: !resolved },
     autoImport: autoImportModeOf(c),
     repos: repos.map((r) => ({ ...r, sync: repoSyncStatus(c, r.fullName) })),
     edits,
@@ -274,12 +261,12 @@ export function handleCreateConnection(payload: Payload, req: Request): Promise<
     })) as unknown as Doc
     // Connecting adds repos: they are read at once, as a save that adds repos is, and nothing is imported by itself.
     const added = repos.map((r) => r.fullName)
-    const sync = added.length ? await syncAfterSave(payload, created.id) : undefined
+    const sync = added.length ? await syncConnectionAfterSave(payload, created.id) : undefined
     return json({ connection: await connectionOut(payload, await connection(payload, created.id)), ...(added.length ? { added, sync } : {}) }, 201)
   })
 }
 
-/** PATCH /runtime/task-connections/:id { repos?, pollSec?, loginMap? } */
+/** PATCH /runtime/task-connections/:id { repos?, pollSec?, loginMap?, edits?, allowRepo?, autoImport? } */
 export function handleUpdateConnection(payload: Payload, rawId: string, req: Request): Promise<Response> {
   return guard(async () => {
     const refused = assertSameOrigin(req)
@@ -288,120 +275,31 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
     await connection(payload, id)
     const body = await readBody(req)
     if (!isObj(body)) throw new HttpError('expected { repos?, pollSec?, loginMap?, edits?, allowRepo?, autoImport? }')
-    const data: Record<string, unknown> = {}
-    let requestedAutoImport: AutoImportMode | undefined
-    if (body.autoImport !== undefined) {
-      requestedAutoImport = parseAutoImport(body.autoImport)
+    const autoImport = body.autoImport !== undefined ? parseAutoImport(body.autoImport) : undefined
+    if (body.pollSec !== undefined && (!Number.isInteger(body.pollSec) || (body.pollSec as number) < 60 || (body.pollSec as number) > 86_400)) {
+      throw new HttpError('pollSec must be 60 to 86400 seconds')
     }
-    if (body.pollSec !== undefined) {
-      if (!Number.isInteger(body.pollSec) || (body.pollSec as number) < 60 || (body.pollSec as number) > 86_400) throw new HttpError('pollSec must be 60 to 86400 seconds')
-      data.pollSec = body.pollSec
-    }
-    if (body.loginMap !== undefined) data.loginMap = await parseLoginMap(payload, body.loginMap)
-    const parsedRepos = body.repos !== undefined ? parseRepos(body.repos) : undefined
+    const loginMap = body.loginMap !== undefined ? await parseLoginMap(payload, body.loginMap) : undefined
+    const repos = body.repos !== undefined ? parseRepos(body.repos) : undefined
     if (body.allowRepo !== undefined && !Number.isInteger(body.allowRepo)) throw new HttpError('allowRepo is a repo id')
     if (body.edits !== undefined && typeof body.edits !== 'boolean') throw new HttpError('edits must be true or false')
-    const actingProfile = await profileId(payload, req)
 
-    // Persist providerConfig (re-read inside tx to prevent clobber), pollSec, and loginMap BEFORE
-    // setRepos / grantAdded / setEdits so no racing scheduler tick sees new repos with old autoImport.
-    if (requestedAutoImport !== undefined || Object.keys(data).length) {
-      await inTransaction(payload, async (txReq) => {
-        if (requestedAutoImport !== undefined) {
-          await updateProviderConfigTx(payload, txReq, id, (prev) => ({ ...prev, autoImport: requestedAutoImport }))
-        }
-        if (Object.keys(data).length) {
-          if (data.loginMap) {
-            const was = ((await payload.findByID({ collection: COLLECTIONS.connections as never, id, depth: 0, req: txReq })) as unknown as Doc).loginMap
-            const now = new Map((data.loginMap as { login: string; profile: number }[]).map((e) => [e.login.toLowerCase(), Number(e.profile)]))
-            const changed = (Array.isArray(was) ? (was as { login: string; profile: number }[]) : []).filter((e) => now.get(String(e.login).toLowerCase()) !== Number(e.profile))
-            if (changed.length) await forgetLogins(payload, txReq, id, changed.map((e) => String(e.login)))
-          }
-          await payload.update({ collection: COLLECTIONS.connections as never, id, data: data as never, depth: 0, req: txReq })
-        }
-      })
-    }
+    const result = await updateTaskConnection(payload, id, {
+      ...(autoImport !== undefined ? { autoImport } : {}),
+      ...(body.pollSec !== undefined ? { pollSec: body.pollSec as number } : {}),
+      ...(loginMap !== undefined ? { loginMap } : {}),
+      ...(repos !== undefined ? { repos } : {}),
+      ...(body.allowRepo !== undefined ? { allowRepo: body.allowRepo as number } : {}),
+      ...(body.edits !== undefined ? { edits: body.edits as boolean } : {}),
+      actingProfile: await profileId(payload, req),
+      requireWriteDeps: (conn) => writeDeps(payload, conn),
+    })
 
-    let unlinked = 0
-    let added: string[] = []
-    let grants: { granted: boolean } | undefined
-    if (parsedRepos !== undefined) {
-      const before = await connection(payload, id)
-      const had = new Map(reposOf(before).map((r) => [r.repoId, r]))
-      const twoWay = before.mode === 'two-way'
-      // A repo added while edits are on has no grant yet: it is marked so until main grants it.
-      const next = parsedRepos.map((r) => (!had.has(r.repoId) ? (twoWay ? { ...r, noGrant: true as const } : r) : had.get(r.repoId)!.noGrant ? { ...r, noGrant: true as const } : r))
-      const set = await setRepos(payload, id, next, actingProfile)
-      unlinked = set.unlinked
-      added = set.added
-      // Repos removed: main's grant for them goes too, unless another connection with edits on uses them.
-      const kept = new Set(next.map((r) => r.repoId))
-      if (getTaskSyncRuntime()?.writer) await revokeFor(writeDeps(payload), before, reposOf(before).map((r) => r.repoId).filter((r) => !kept.has(r)))
-      // Then main's grant window for the added ones (it waits for the person).
-      const addedIds = next.filter((r) => !had.has(r.repoId)).map((r) => r.repoId)
-      if (twoWay && addedIds.length && getTaskSyncRuntime()?.writer) grants = await grantAdded(writeDeps(payload), id, addedIds)
-    }
-    // "Allow edits for this repo": main's grant window for one repo it holds no grant for (added while edits were
-    // on, or lost at a sign-out).
-    if (body.allowRepo !== undefined) {
-      const conn = await connection(payload, id)
-      if (!(await writability(getTaskSyncRuntime()?.writer, conn)).repos.some((r) => r.repoId === body.allowRepo && r.noGrant)) throw new HttpError('That repo is not waiting for a grant.', 409)
-      grants = await grantAdded(writeDeps(payload), id, [body.allowRepo as number])
-    }
-    let edits: { on: boolean; granted?: boolean } | undefined
-    if (body.edits !== undefined) {
-      // Turning on opens main's grant window and waits for the person.
-      edits = await setEdits(writeDeps(payload), id, body.edits as boolean)
-    }
-
-    // A repo added: it is read at once, through the same queue as Sync now, so the page can offer its issues.
-    const sync = added.length ? await syncAfterSave(payload, id) : undefined
-    let imported: number | undefined
-    let importError: string | undefined
-    const syncRanAutoImport = Boolean(sync && 'items' in sync && sync.state === 'idle')
-    if (requestedAutoImport && requestedAutoImport !== 'off' && !syncRanAutoImport) {
-      try {
-        const imp = await runSerializedWithSync(async () => {
-          const updatedConn = await connection(payload, id)
-          const rt = getTaskSyncRuntime()
-          return importItems(
-            { payload, provider: rt?.provider ?? ({ id: String(updatedConn.provider ?? 'github') } as never), accounts: rt?.accounts },
-            id,
-            { state: requestedAutoImport },
-            false,
-            actingProfile,
-            { excludeDismissed: true, skipComments: true },
-          )
-        })
-        imported = imp.created ?? 0
-      } catch (e) {
-        importError = e instanceof SyncError ? e.message : 'Could not import existing issues.'
-      }
-    }
     return json({
       connection: await connectionOut(payload, await connection(payload, id)),
-      unlinked,
-      ...(added.length ? { added, sync } : {}),
-      ...(edits ? { edits } : {}),
-      ...(grants ? { addedGranted: grants.granted } : {}),
-      ...(imported !== undefined ? { imported } : {}),
-      ...(importError ? { importError } : {}),
+      ...result,
     })
   })
-}
-
-/**
- * The read after a save that added repos. The save already stands: a read that fails is told in the answer
- * (and on each repo's line), never as a failed save.
- */
-async function syncAfterSave(payload: Payload, id: number): Promise<SyncResult | { state: 'error'; error: string } | null> {
-  const rt = getTaskSyncRuntime()
-  if (!rt) return null
-  try {
-    return (rt.scheduler ? await rt.scheduler.syncNow(id) : await syncConnection({ payload, provider: rt.provider, accounts: rt.accounts }, id, { forceFields: true })) ?? null
-  } catch (e) {
-    return { state: 'error', error: e instanceof ProviderError ? e.kind : 'internal' }
-  }
 }
 
 /** DELETE /runtime/task-connections/:id — disconnect (§4.4). */
@@ -412,7 +310,7 @@ export function handleDeleteConnection(payload: Payload, rawId: string, req: Req
     const id = idParam(rawId, 'connection')
     const conn = await connection(payload, id)
     // Disconnecting takes main's grant for its repos too, unless another connection with edits on uses them.
-    if (getTaskSyncRuntime()?.writer) await revokeFor(writeDeps(payload), conn, reposOf(conn).map((r) => r.repoId))
+    if (resolveConnectionRuntime(conn)?.writer) await revokeFor(writeDeps(payload, conn), conn, reposOf(conn).map((r) => r.repoId))
     return json(await disconnect(payload, id, await profileId(payload, req)))
   })
 }
@@ -446,8 +344,8 @@ export function handleSyncNow(payload: Payload, rawId: string, req: Request): Pr
     const refused = assertSameOrigin(req)
     if (refused) return refused
     const id = idParam(rawId, 'connection')
-    await connection(payload, id)
-    const rt = runtime()
+    const conn = await connection(payload, id)
+    const rt = runtime(conn)
     const result = rt.scheduler ? await rt.scheduler.syncNow(id) : await syncConnection({ payload, provider: rt.provider, accounts: rt.accounts }, id, { forceFields: true })
     return json({ result: result ?? null, connection: await connectionOut(payload, await connection(payload, id)) })
   })
@@ -547,7 +445,9 @@ export function handleImport(payload: Payload, rawId: string, req: Request): Pro
     const id = idParam(rawId, 'connection')
     const body = await readBody(req)
     if (!isObj(body) || typeof body.dryRun !== 'boolean') throw new HttpError('expected { filter, dryRun: true | false }')
-    const provider = getTaskSyncRuntime()?.provider ?? (null as never)
+    const conn = await connection(payload, id)
+    const kind = typeof conn.provider === 'string' && conn.provider ? conn.provider : 'github'
+    const provider = resolveConnectionRuntime(conn)?.provider ?? ({ id: kind } as never)
     const filter = parseImportFilter(body.filter)
     const acting = await profileId(payload, req)
     const result = body.dryRun
@@ -569,7 +469,8 @@ export function handleLink(payload: Payload, rawId: string, req: Request): Promi
     if (!isObj(body) || typeof body.ref !== 'string' || !Number.isInteger(body.connection) || typeof body.dryRun !== 'boolean') {
       throw new HttpError('expected { connection, ref, dryRun: true | false }')
     }
-    const rt = runtime()
+    const conn = await connection(payload, body.connection as number)
+    const rt = runtime(conn)
     return json(
       await linkTask(
         { payload, provider: rt.provider, accounts: rt.accounts },
@@ -601,11 +502,10 @@ export function handleTaskTracker(payload: Payload, rawId: string, req?: Request
     }
     const item = (await payload.findByID({ collection: COLLECTIONS.items as never, id: Number(link.remoteItem), depth: 0 }).catch(() => null)) as unknown as Doc | null
     const conn = (await payload.findByID({ collection: COLLECTIONS.connections as never, id: Number(link.connection), depth: 0 }).catch(() => null)) as unknown as Doc | null
-    const connProvider = typeof conn?.provider === 'string' && conn.provider ? conn.provider : undefined
-    const reg = connProvider ? trackerFor(connProvider) : null
-    const writer = reg?.writer ?? getTaskSyncRuntime()?.writer
-    const provider = reg?.provider ?? getTaskSyncRuntime()?.provider
-    const accountsFn = reg?.accounts ?? getTaskSyncRuntime()?.accounts
+    const resolved = conn ? resolveConnectionRuntime(conn) : null
+    const writer = resolved?.writer
+    const provider = resolved?.provider
+    const accountsFn = resolved?.accounts
     const signedInLogin =
       conn && accountsFn
         ? ((await accountsFn().catch(() => [])).find((a) => a.accountId === String(conn.accountId))?.login ?? null)
@@ -656,9 +556,9 @@ export function handleVersionTasks(payload: Payload, rawId: string): Promise<Res
 
 // ---- GitHub issue writes (design revision 7) ------------------------------------------------------------
 
-/** The write pieces: the sync runtime's provider and main's writer. */
-function writeDeps(payload: Payload): WriteDeps {
-  const rt = runtime()
+/** The write pieces: the connection's tracker provider and main's writer. */
+function writeDeps(payload: Payload, connOrKind?: Record<string, unknown> | string): WriteDeps {
+  const rt = runtime(connOrKind)
   return { payload, provider: rt.provider, writer: rt.writer, accounts: rt.accounts }
 }
 
@@ -881,8 +781,8 @@ export function handleAssignable(payload: Payload, rawId: string, req: Request):
     const conn = await connection(payload, idParam(rawId, 'connection'))
     const repo = query(req).get('repo') ?? ''
     if (!reposOf(conn).some((r) => r.fullName.toLowerCase() === repo.toLowerCase())) throw new HttpError('That repo is not in this connection.', 404)
-    const rt = runtime()
-    if (!rt.provider.assignees) throw new HttpError('GitHub is not set up in this copy of GameGrid.', 503)
+    const rt = runtime(conn)
+    if (!rt.provider.assignees) throw new HttpError(`${rt.descriptor.name} does not provide an assignable people list.`, 503)
     const key = `${conn.id}:${repo.toLowerCase()}`
     let hit = assignableCache.get(key)
     if (!hit || query(req).get('refresh') === '1' || Date.now() - hit.at > 86_400_000) {
@@ -910,7 +810,7 @@ export function handleWriteCheck(payload: Payload, rawId: string, req: Request):
     const refused = assertOwnPage(req)
     if (refused) return refused
     const conn = await connection(payload, idParam(rawId, 'connection'))
-    const rt = runtime()
+    const rt = runtime(conn)
     const p = rt.provider
     // First, and never throws: why the fields can't be read is kept even when the checks below fail.
     await readFieldDefs({ payload, provider: p }, conn, true)
@@ -926,9 +826,9 @@ export function handleWriteCheck(payload: Payload, rawId: string, req: Request):
 
 async function labelsForConnection(conn: Doc, repo: string, refresh: boolean) {
   const kind = typeof conn.provider === 'string' && conn.provider ? conn.provider : 'github'
-  const reg = trackerFor(kind)
-  const desc = reg?.descriptor ?? descriptorFor(kind) ?? describeTracker(kind)
-  const provider = reg?.provider ?? (getTaskSyncRuntime()?.provider.id === kind ? getTaskSyncRuntime()?.provider : undefined)
+  const resolved = resolveConnectionRuntime(conn)
+  const desc = resolved?.descriptor ?? descriptorFor(kind) ?? describeTracker(kind)
+  const provider = resolved?.provider
   if (!reposOf(conn).some((r) => r.fullName.toLowerCase() === repo.toLowerCase())) throw new HttpError('That repo is not in this connection.', 404)
   if (!provider?.labels) return { labels: [], repo, capabilities: { labels: desc.capabilities.labels } }
   const labels = await provider.labels(String(conn.accountId), repo, { refresh })

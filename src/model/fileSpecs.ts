@@ -2,6 +2,7 @@
  * Unified, pure, browser-safe artist spec normalization (`FileSpecs`), engine subtype derivation,
  * VRAM estimation, and `v(n-1)` performance delta computation (`diffFileSpecs`).
  */
+import { UNITY_YAML_EXTS } from '@/engine/unity/yaml'
 import type { FileKind } from '@/lib/fileKind'
 
 export type SpecCategory = 'mesh' | 'texture' | 'audio' | 'video' | 'scene' | 'engine' | 'other'
@@ -84,6 +85,52 @@ const GM_SUBTYPES = new Map<string, EngineSubtype>([
 
 const MATERIAL_TYPE_RE = /(?:Material(2D|3D)?|VisualShader)$/
 const ANIMATION_TYPE_RE = /^(?:Animation|AnimationLibrary|SpriteFrames)$/
+
+/** Canonical analyzer ids read by `deriveEngineSubtype` (single source of truth for file-browser subtype queries). */
+export const ENGINE_SUBTYPE_ANALYZERS = [
+  'godot',
+  'godot-shader',
+  'gamemaker',
+  'unreal',
+  'unreal-project',
+  'unity',
+  'unity-project',
+  'blender',
+  'usd',
+  'audio-middleware',
+] as const
+
+/** File extensions whose `file-metadata` rows can produce an engine display subtype. */
+export const ENGINE_SUBTYPE_EXTS: ReadonlySet<string> = new Set([
+  'tres',
+  'material',
+  'gdshader',
+  'gdshaderinc',
+  'yy',
+  'yyp',
+  'uasset',
+  'umap',
+  'uproject',
+  'uplugin',
+  ...UNITY_YAML_EXTS,
+  'blend',
+  'usd',
+  'usda',
+  'usdc',
+  'usdz',
+  'wwu',
+  'bnk',
+  'fspro',
+  'bank',
+])
+
+const UNITY_PROJECT_BASENAMES = new Set(['projectversion.txt', 'manifest.json'])
+
+/** True when a file row may carry an engine display subtype without querying unrelated `.txt`/`.json` files. */
+export function isEngineSubtypeCandidate(ext: string, name?: string): boolean {
+  if (ENGINE_SUBTYPE_EXTS.has(ext.toLowerCase())) return true
+  return typeof name === 'string' && UNITY_PROJECT_BASENAMES.has(name.toLowerCase())
+}
 
 /** Derives human subtype label and icon kind hint from stored `file-metadata` analyzer blocks. */
 export function deriveEngineSubtype(metaByAnalyzer: ReadonlyMap<string, Record<string, unknown>>): EngineSubtype {

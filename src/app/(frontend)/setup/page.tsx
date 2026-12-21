@@ -2,7 +2,7 @@ import './setup.css'
 
 import React from 'react'
 
-import { getRequestProfile, getRequestProject } from '@/components/app/workspaceContext'
+import { getRequestProfile, getRequestProject } from '@/runtime/workspaceContext'
 import { SetupWizard } from '@/components/setup/SetupWizard'
 import { notifyFirstPageRendered } from '@/desktop/bootSignals'
 import { getAppPayload } from '@/lib/getAppPayload'

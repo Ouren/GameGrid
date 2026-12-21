@@ -8,7 +8,7 @@ import { revalidatePath } from 'next/cache'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { applyPipelineTemplate } from '@/model/pipeline'
 
-import { getRequestProject } from './workspaceContext'
+import { getRequestProject } from '@/runtime/workspaceContext'
 
 export async function applyPipelineTemplateAction(
   assetId: number,

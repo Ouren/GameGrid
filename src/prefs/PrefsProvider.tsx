@@ -3,11 +3,18 @@
 import { MantineProvider } from '@mantine/core'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
-import { runFlushHooks } from './flushRegistry'
 import { getDesktopBridge } from '@/lib/desktopBridge'
-import { DEFAULT_PREFS, mergeInitialPrefs } from './constants'
+import {
+  cleanColumnMap,
+  mergeInitialPrefs,
+  needsZodValidation,
+  resetSectionFast,
+  setPrefFast,
+  type Prefs,
+  type PrefsSection,
+} from './constants'
+import { runFlushHooks } from './flushRegistry'
 import { createSaveQueue, type SaveQueue } from './saveQueue'
-import type { Prefs, PrefsSection } from './schema'
 import { savePrefs } from './storage'
 import { themeForStyle } from './theme'
 
@@ -35,6 +42,10 @@ interface PrefsApi {
 
 const Ctx = createContext<PrefsApi | null>(null)
 
+export function useOptionalPrefs(): PrefsApi | null {
+  return useContext(Ctx)
+}
+
 export function usePrefs(): PrefsApi {
   const v = useContext(Ctx)
   if (!v) throw new Error('usePrefs must be used inside PrefsProvider')
@@ -44,7 +55,9 @@ export function usePrefs(): PrefsApi {
 /**
  * Preferences for the current profile. The server renders the layout with the stored document
  * (`initialPrefs`), so there is no flash of the wrong theme and nothing depends on browser storage.
- * Also owns the Mantine provider, so an explicit light or dark choice is applied in the same render.
+ * All 15 zero-Zod sections validate and commit synchronously; the 3 Zod-backed rule/view sections
+ * (`highlights`, `naming.presets`, `fileBrowser.savedViews`) and `replaceAll` lazily load `schema.ts`
+ * with sequence guards so older async completions never overwrite newer writes.
  */
 export function PrefsProvider({ initialPrefs, profileId, children }: { initialPrefs: unknown; profileId: string; children: React.ReactNode }) {
   const [prefs, setPrefs] = useState<Prefs>(() => mergeInitialPrefs(initialPrefs))
@@ -52,14 +65,9 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
   const latest = useRef(prefs)
   const schemaRef = useRef<SchemaMod | null>(null)
   const pendingSchemaRef = useRef<Promise<void>>(Promise.resolve())
-  useEffect(() => {
-    const t = setTimeout(() => {
-      void loadSchema().then((m) => {
-        schemaRef.current = m
-      })
-    }, 400)
-    return () => clearTimeout(t)
-  }, [])
+  const replaceSeqRef = useRef(0)
+  const sectionSeqRef = useRef<Partial<Record<PrefsSection, number>>>({})
+
   // One save queue per profile, made on first use.
   const queueRef = useRef<{ profileId: string; queue: SaveQueue } | null>(null)
   const saveQueue = useCallback((): SaveQueue => {
@@ -122,25 +130,36 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
       profileId,
       saveError,
       set: (section, value) => {
+        const nextSectionSeq = (sectionSeqRef.current[section] ?? 0) + 1
+        sectionSeqRef.current[section] = nextSectionSeq
+        if (!needsZodValidation(section, value)) {
+          commit(setPrefFast(latest.current, section, value))
+          return
+        }
         const mod = schemaRef.current
         if (mod) {
           commit(mod.setPref(latest.current, section, value))
           return
         }
-        const cur = latest.current[section]
-        const nextVal = typeof cur === 'object' && cur !== null && !Array.isArray(cur) ? { ...cur, ...(value as object) } : value
-        const optimistic = { ...latest.current, [section]: nextVal } as Prefs
+        const replaceSeq = replaceSeqRef.current
+        const optimistic = setPrefFast(latest.current, section, value)
         latest.current = optimistic
         setPrefs(optimistic)
         pendingSchemaRef.current = pendingSchemaRef.current.then(() =>
           loadSchema().then((m) => {
             schemaRef.current = m
+            if (replaceSeqRef.current !== replaceSeq || sectionSeqRef.current[section] !== nextSectionSeq) return
             commit(m.setPref(latest.current, section, value))
           }),
         )
       },
-      reset: (section) => commit({ ...latest.current, [section]: DEFAULT_PREFS[section] }),
+      reset: (section) => {
+        sectionSeqRef.current[section] = (sectionSeqRef.current[section] ?? 0) + 1
+        commit(resetSectionFast(latest.current, section))
+      },
       replaceAll: (raw) => {
+        const nextReplaceSeq = replaceSeqRef.current + 1
+        replaceSeqRef.current = nextReplaceSeq
         const mod = schemaRef.current
         if (mod) {
           commit(mod.parsePrefs(raw))
@@ -152,25 +171,14 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
         pendingSchemaRef.current = pendingSchemaRef.current.then(() =>
           loadSchema().then((m) => {
             schemaRef.current = m
+            if (replaceSeqRef.current !== nextReplaceSeq) return
             commit(m.parsePrefs(raw))
           }),
         )
       },
       setColumns: (columns) => {
-        const mod = schemaRef.current
-        if (mod) {
-          commit(mod.parsePrefs({ ...latest.current, columns }))
-          return
-        }
-        const optimistic = { ...latest.current, columns }
-        latest.current = optimistic
-        setPrefs(optimistic)
-        pendingSchemaRef.current = pendingSchemaRef.current.then(() =>
-          loadSchema().then((m) => {
-            schemaRef.current = m
-            commit(m.parsePrefs({ ...latest.current, columns }))
-          }),
-        )
+        sectionSeqRef.current.columns = (sectionSeqRef.current.columns ?? 0) + 1
+        commit({ ...latest.current, columns: cleanColumnMap(columns) })
       },
       syncCurrentProject,
     }),

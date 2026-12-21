@@ -2,7 +2,7 @@ import React from 'react'
 
 import { PageHeader } from '@/components/app/PageHeader'
 import { SettingsForm } from '@/components/app/SettingsForm'
-import { getRequestProject, projectHasFolders } from '@/components/app/workspaceContext'
+import { getRequestProject, projectHasFolders } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { debugState } from '@/runtime/logs'
 

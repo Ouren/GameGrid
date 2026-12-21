@@ -9,7 +9,7 @@ import { deleteProject, onboardProject, selectProject } from '@/components/app/p
 import { announceProjectsChange, projectNameProblem, syncProjectSelection } from '@/components/app/projectView'
 import { useGithubStatus } from '@/components/app/useGithubStatus'
 import { usePrefs } from '@/prefs/PrefsProvider'
-import type { Prefs } from '@/prefs/schema'
+import type { Prefs } from '@/prefs/constants'
 import { savePrefs } from '@/prefs/storage'
 
 import { FinishStep, type WizardSummary } from './FinishStep'

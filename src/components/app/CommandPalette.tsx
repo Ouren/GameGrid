@@ -11,7 +11,7 @@ import { PALETTE_GROUP_ORDER, PALETTE_QUERY_MAX, STATIC_PALETTE_ROUTES, type Pal
 import { cleanPaletteRecentList, PALETTE_RECENTS_PER_PROJECT, type PaletteRecentEntry } from '@/prefs/constants'
 import { THEMES, TOURNAMENT_PALETTES, UI_STYLES } from '@/prefs/appearance'
 import { usePrefs } from '@/prefs/PrefsProvider'
-import type { Prefs } from '@/prefs/schema'
+import type { Prefs } from '@/prefs/constants'
 
 import { onProfileChange } from './profileApi'
 import { listProjects, selectProject } from './projectSelectActions'

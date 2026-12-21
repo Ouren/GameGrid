@@ -17,8 +17,7 @@ import {
 
 import { listProjects as selectListProjects, selectProject as selectSelectProject, type ProjectResult } from './projectSelectActions'
 import type { ProjectCounts } from './projectView'
-import { currentProjectId } from './serverHelpers'
-import { rememberProject } from './workspaceContext'
+import { getRequestProjectId, rememberProject } from '@/runtime/workspaceContext'
 
 export type { OnboardProjectInput, OnboardProjectResult, ProjectResult }
 export type DeleteProjectResult = ReallyDeleteProjectResult
@@ -69,7 +68,7 @@ export async function onboardProject(input: OnboardProjectInput): Promise<Onboar
 /** Every project with what belongs to it, for Settings > Local projects. */
 export async function projectOverview(): Promise<{ projects: { id: number; name: string; counts: ProjectCounts }[]; current: number }> {
   const payload = await getAppPayload()
-  return projectOverviewData(payload, await currentProjectId(payload))
+  return projectOverviewData(payload, await getRequestProjectId(payload))
 }
 
 export async function updateProjectDetails(id: number, input: { name?: string; description?: string }): Promise<ProjectResult> {

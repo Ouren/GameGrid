@@ -29,7 +29,7 @@ describe('preferences schema', () => {
   })
 
   it('strips unknown keys and ignores prototype pollution', () => {
-    const p = parsePrefs('{"__proto__":{"admin":true},"secret":"x","density":"compact"}') as Record<string, unknown>
+    const p = parsePrefs('{"__proto__":{"admin":true},"secret":"x","density":"compact"}') as unknown as Record<string, unknown>
     expect(p.secret).toBeUndefined()
     expect(({} as Record<string, unknown>).admin).toBeUndefined()
     expect(p.density).toBe('compact')
@@ -175,7 +175,7 @@ describe('palette recents preference', () => {
     expect(mergeInitialPrefs({ density: 'compact' }).paletteRecents).toEqual({})
     expect(mergeInitialPrefs({ paletteRecents: { 3: [entry(1), { ...entry(2), href: '//evil' }] } }).paletteRecents).toEqual({ 3: [entry(1)] })
     const full = parsePrefs({ paletteRecents: { 3: [entry(1)] } })
-    expect(mergeInitialPrefs(full)).toBe(full)
+    expect(mergeInitialPrefs(full)).toEqual(full)
   })
 })
 

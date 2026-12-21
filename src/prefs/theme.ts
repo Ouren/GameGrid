@@ -77,7 +77,7 @@ export const classicTheme = createTheme({
   },
 })
 
-import type { UiStyle } from './schema'
+import type { UiStyle } from './constants'
 
 const tournament: MantineColorsTuple = ['#fbf4de', '#f3e0ad', '#e7c268', '#d49b1a', '#2b63a3', '#855805', '#6c4700', '#553800', '#3d2800', '#261800']
 

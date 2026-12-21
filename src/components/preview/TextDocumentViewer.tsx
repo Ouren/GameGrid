@@ -4,7 +4,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 
 import { formatSize } from '@/components/app/format'
-import { SYNTAX_THEMES, SYNTAX_THEME_LABELS, type SyntaxTheme, type TextPreviewPrefs } from '@/prefs/textPreview'
+import { SYNTAX_THEMES, SYNTAX_THEME_LABELS, type SyntaxTheme, type TextPreviewPrefs } from '@/prefs/constants'
 import {
   TEXT_LANGUAGES,
   TEXT_LANGUAGE_LABELS,

@@ -1,7 +1,7 @@
 /** Display formatting shared by server pages and client components (a plain module: no 'use client'). */
 export function formatSize(n: number, mode: 'iec' | 'si' = 'iec'): string {
   const base = mode === 'si' ? 1000 : 1024
-  const units = mode === 'si' ? ['B', 'kB', 'MB', 'GB'] : ['B', 'KiB', 'MiB', 'GiB']
+  const units = mode === 'si' ? ['B', 'kB', 'MB', 'GB', 'TB'] : ['B', 'KiB', 'MiB', 'GiB', 'TiB']
   let v = n
   let i = 0
   while (v >= base && i < units.length - 1) {

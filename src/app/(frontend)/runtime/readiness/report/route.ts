@@ -1,6 +1,6 @@
 import { type NextRequest } from 'next/server'
 
-import { getRequestProject } from '@/components/app/workspaceContext'
+import { getRequestProject } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { evaluateProjectBuildGate, formatBuildGateMarkdown } from '@/model/buildGate'
 

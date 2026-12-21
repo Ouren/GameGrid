@@ -3,7 +3,7 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 
 import { Hint } from '@/components/app/PageHeader'
-import { usePrefs } from '@/prefs/PrefsProvider'
+import { useOptionalPrefs } from '@/prefs/PrefsProvider'
 import { audioFactRows, type AudioSource } from '@/preview/audio'
 import { clampVolume, keySeek, loopJump, spokenPosition } from '@/preview/audioPlayback'
 import {
@@ -34,14 +34,9 @@ const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, overf
  * provider (tests, posters) it is the quiet default and is not saved.
  */
 function useAudioVolume(): { saved: number; save: ((v: number) => void) | undefined } {
-  try {
-    // usePrefs reads a context and throws when there is no provider; the hook order stays the same either way.
-    // eslint-disable-next-line react-hooks/rules-of-hooks -- a try/catch around one context read; see above
-    const { prefs, set } = usePrefs()
-    return { saved: clampVolume(prefs.audio?.volume), save: (volume) => set('audio', { volume }) }
-  } catch {
-    return { saved: clampVolume(undefined), save: undefined }
-  }
+  const ctx = useOptionalPrefs()
+  if (!ctx) return { saved: clampVolume(undefined), save: undefined }
+  return { saved: clampVolume(ctx.prefs.audio?.volume), save: (volume) => ctx.set('audio', { volume }) }
 }
 
 function applyPlayState(el: HTMLAudioElement, state: PlayState): void {

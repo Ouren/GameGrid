@@ -50,17 +50,8 @@ const listCols = (w: number[] | null) => (w ? `${LEAD_COLS} ${w.map((x) => `minm
 const EDGE = { paddingInline: 10, boxSizing: 'border-box' } as const
 const CHECK_STYLE: React.CSSProperties = { width: 20, height: 20, margin: 2, cursor: 'pointer' }
 
-export function formatSize(n: number, mode: 'iec' | 'si'): string {
-  const base = mode === 'iec' ? 1024 : 1000
-  const units = mode === 'iec' ? ['B', 'KiB', 'MiB', 'GiB', 'TiB'] : ['B', 'kB', 'MB', 'GB', 'TB']
-  let v = n
-  let i = 0
-  while (v >= base && i < units.length - 1) {
-    v /= base
-    i++
-  }
-  return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`
-}
+import { formatSize } from './format'
+export { formatSize }
 
 /** Thumbnail from /files/:id/thumbnail; a text placeholder until the route exists or when it fails. */
 function Thumb({ id, ext, size, type, name, hint }: { id: number; ext: string; size: number; type: string; name: string; hint?: FileKind }) {
@@ -331,6 +322,7 @@ export function FileBrowser() {
   const count = total === null ? 0 : entries ? entries.length : fb.layout === 'grid' ? Math.ceil(total / cols) : total
   const HEADER_H = 40
 
+  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual returns non-memoizable helper functions
   const virt = useVirtualizer({
     count,
     getScrollElement: () => scroller.current,

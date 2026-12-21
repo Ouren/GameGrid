@@ -37,10 +37,12 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('next/link', () => ({ default: (p: React.ComponentProps<'a'>) => React.createElement('a', p) }))
 vi.mock('@/lib/getAppPayload', () => ({ getAppPayload: (...a: unknown[]) => mocks.getAppPayload(...a) }))
-vi.mock('@/components/app/serverHelpers', () => ({
-  currentProject: (...a: unknown[]) => mocks.currentProject(...a),
-  currentProjectId: (...a: unknown[]) => mocks.currentProjectId(...a),
+vi.mock('@/runtime/workspaceContext', () => ({
+  getRequestProject: (...a: unknown[]) => mocks.currentProject(...a),
+  getRequestProjectId: (...a: unknown[]) => mocks.currentProjectId(...a),
   projectHasFolders: (...a: unknown[]) => mocks.projectHasFolders(...a),
+}))
+vi.mock('@/components/app/serverHelpers', () => ({
   fieldDefsFor: (...a: unknown[]) => mocks.fieldDefsFor(...a),
   loadNotes: (...a: unknown[]) => mocks.loadNotes(...a),
   loadTaskData: (...a: unknown[]) => mocks.loadTaskData(...a),

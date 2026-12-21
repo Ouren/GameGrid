@@ -5,7 +5,7 @@ import { EmptyState } from '@/components/app/EmptyState'
 import { NoProjectFolders } from '@/components/app/NoProjectFolders'
 import { PageHeader } from '@/components/app/PageHeader'
 import { WorkspaceGraphClient } from '@/components/app/WorkspaceGraphClient'
-import { getRequestProject } from '@/components/app/workspaceContext'
+import { getRequestProject } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { loadWorkspaceGraphIndex } from '@/model/dependencyGraph'
 

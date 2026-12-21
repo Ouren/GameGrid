@@ -6,7 +6,7 @@ import { PageHeader } from '@/components/app/PageHeader'
 import { ProjectBuildGateCard } from '@/components/app/ProjectBuildGateCard'
 import { ReadinessView } from '@/components/app/ReadinessView'
 import { TelemetryCard } from '@/components/app/TelemetryCard'
-import { currentProject, projectHasFolders } from '@/components/app/serverHelpers'
+import { getRequestProject, projectHasFolders } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { evaluateProjectBuildGate } from '@/model/buildGate'
 import { evaluateLevelReadiness, listProjectLevels } from '@/model/readiness'
@@ -21,8 +21,8 @@ export default async function ReadinessPage({
   searchParams: Promise<{ level?: string }>
 }) {
   const sp = await searchParams
-  const project = await currentProject()
   const payload = await getAppPayload()
+  const project = await getRequestProject(payload)
   const hasFolders = await projectHasFolders(payload, project.id)
   if (!hasFolders) {
     return (

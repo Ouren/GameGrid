@@ -4,7 +4,7 @@ import { PageHeader } from '@/components/app/PageHeader'
 import { TasksWorkspace } from '@/components/app/TaskBrowser'
 import { loadTaskOptions } from '@/components/app/loadTaskDetail'
 import { fieldDefsFor, loadProjectTrackerInfo } from '@/components/app/serverHelpers'
-import { getRequestProject } from '@/components/app/workspaceContext'
+import { getRequestProject } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 
 export const dynamic = 'force-dynamic'

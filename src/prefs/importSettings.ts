@@ -3,8 +3,8 @@
  * `parsePrefs` answers anything it cannot use with the defaults. So text that is not a settings document
  * is refused here, before it can reset them. Pure module, like the schema.
  */
-import { MAX_PREFS_BYTES, parsePrefs, prefsSchema } from './schema'
-import type { Prefs } from './schema'
+import { MAX_PREFS_BYTES, PREFS_SECTION_KEYS, type Prefs } from './constants'
+import { parsePrefs } from './schema'
 
 export const MAX_IMPORT_CHARS = 200_000
 
@@ -23,8 +23,7 @@ export function readSettingsImport(text: string): SettingsImport {
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return refuse(NOT_SETTINGS)
   // `version` alone says nothing: other kinds of JSON have it too.
-  const known = Object.keys(prefsSchema.shape).filter((k) => k !== 'version')
-  if (!known.some((k) => Object.hasOwn(value, k))) return refuse(NOT_SETTINGS)
+  if (!PREFS_SECTION_KEYS.some((k) => Object.hasOwn(value, k))) return refuse(NOT_SETTINGS)
   const prefs = parsePrefs(value)
   // More than the profile can store would apply now and be lost at the next launch.
   if (JSON.stringify(prefs).length > MAX_PREFS_BYTES) return refuse('These settings are too large to be saved (64 KB at most).')

@@ -6,28 +6,14 @@
  * Next.js checks the request origin for server actions, which is the same-origin guard.
  */
 import { revalidatePath } from 'next/cache'
-import { cookies } from 'next/headers'
 
 import { getAppPayload } from '@/lib/getAppPayload'
 import { ExportLimitError, MAX_EXPORT_VERSIONS, PublishError, ReviewError, buildReviewSummary, isReviewStatus, publishFile, reviewStatusForFiles, setReviewStatus } from '@/model'
 import { buildVersionsWhere } from '@/model/versionQuery'
-
-import { currentProjectId } from './serverHelpers'
-import { PROFILE_COOKIE, getCurrentProfile } from '@/profiles'
+import { getRequestProfileId, getRequestProjectId } from '@/runtime/workspaceContext'
 
 /** `taskId`: the task this review created. `openLinkedTasks`: on approval, the unfinished tasks linked to the version. */
 export type ActionResult = { ok: true; changed: boolean; taskId?: number; openLinkedTasks?: number[] } | { ok: false; error: string }
-
-async function currentProfileId(payload: Awaited<ReturnType<typeof getAppPayload>>): Promise<number | string | null> {
-  try {
-    const jar = await cookies()
-    const wanted = jar.get(PROFILE_COOKIE)?.value
-    const profile = await getCurrentProfile({ headers: new Headers(wanted ? { cookie: `${PROFILE_COOKIE}=${encodeURIComponent(wanted)}` } : {}) }, payload)
-    return profile.id
-  } catch {
-    return null
-  }
-}
 
 const asId = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? v : null)
 
@@ -37,7 +23,7 @@ export async function changeReview(versionId: number, status: string, note: stri
   if (!isReviewStatus(status)) return { ok: false, error: 'Choose pending, needs changes or approved.' }
   try {
     const payload = await getAppPayload()
-    const r = await setReviewStatus(payload, id, status, { note: String(note ?? ''), profileId: await currentProfileId(payload), createTask: createTask === true && status === 'needs-changes' })
+    const r = await setReviewStatus(payload, id, status, { note: String(note ?? ''), profileId: await getRequestProfileId(payload), createTask: createTask === true && status === 'needs-changes' })
     revalidatePath(`/versions/${id}`)
     revalidatePath('/tasks')
     revalidatePath('/versions')
@@ -54,7 +40,7 @@ export async function markPublished(versionId: number, fileId: number, note: str
   if (v === null || f === null) return { ok: false, error: 'Pick a file from this version.' }
   try {
     const payload = await getAppPayload()
-    await publishFile(payload, { versionId: v, fileId: f, note: String(note ?? ''), profileId: await currentProfileId(payload) })
+    await publishFile(payload, { versionId: v, fileId: f, note: String(note ?? ''), profileId: await getRequestProfileId(payload) })
     revalidatePath(`/versions/${v}`)
     revalidatePath('/files')
     return { ok: true, changed: true }
@@ -72,7 +58,7 @@ export type SummaryResult = { ok: true; markdown: string; filename: string; coun
 export async function exportSummary(opts: { review?: string; q?: string; includeHistory?: boolean; includeNotes?: boolean }): Promise<SummaryResult> {
   try {
     const payload = await getAppPayload()
-    const projectId = await currentProjectId(payload)
+    const projectId = await getRequestProjectId(payload)
     const built = await buildVersionsWhere(payload, { projectId, review: opts.review, q: opts.q })
     if (built.error) return { ok: false, error: built.error }
     if (built.empty || !built.where) return { ok: false, error: 'No versions match this view.' }
@@ -104,7 +90,7 @@ export async function bulkReviewFiles(fileIds: number[], status: string, note: s
 
   try {
     const payload = await getAppPayload()
-    const profileId = await currentProfileId(payload)
+    const profileId = await getRequestProfileId(payload)
     const reviews = await reviewStatusForFiles(payload, uniqueIds)
     const versionIds = new Set<number>()
     let skippedUnversioned = 0

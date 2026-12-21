@@ -8,7 +8,7 @@ import { ExportSummary } from '@/components/app/ExportSummary'
 import { FileThumb, firstFileId } from '@/components/app/FileThumb'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
-import { currentProjectId } from '@/components/app/serverHelpers'
+import { getRequestProjectId } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { buildVersionsWhere, VERSION_REVIEW_VALUES } from '@/model/versionQuery'
 
@@ -25,7 +25,7 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
   const q = first(sp.q).trim().slice(0, 100)
   const hasFilters = Boolean(q || review)
   const payload = await getAppPayload()
-  const projectId = await currentProjectId(payload)
+  const projectId = await getRequestProjectId(payload)
   const built = await buildVersionsWhere(payload, { projectId, review, q })
   const res =
     built.empty || !built.where
