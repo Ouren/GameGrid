@@ -11,6 +11,7 @@ import { OverviewRefresh } from '@/components/app/OverviewRefresh'
 import { auditSignature, auditsMayChange, scanSignature } from '@/components/app/overviewSignature'
 import { Hint, PageHeader } from '@/components/app/PageHeader'
 import { RuntimeStatus } from '@/components/app/RuntimeStatus'
+import { VcsLocksCard } from '@/components/app/VcsLocksCard'
 import { WorkingOnCard } from '@/components/app/WorkingOnCard'
 import { localDay } from '@/components/app/tasksView'
 import { getRequestProfile, getRequestProject } from '@/components/app/workspaceContext'
@@ -197,6 +198,7 @@ export default async function OverviewPage() {
           </>
         )}
       </section>
+      <VcsLocksCard projectId={Number(project.id)} />
     </>
   )
 }

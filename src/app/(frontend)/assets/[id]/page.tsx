@@ -1,4 +1,4 @@
-import { Group, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
+import { Alert, Group, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { AssetActivityFeed } from '@/components/app/AssetActivityFeed'
@@ -12,11 +12,14 @@ import { Hint } from '@/components/app/PageHeader'
 import { PinWorkButton } from '@/components/app/PinWorkButton'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { TaskList } from '@/components/app/TaskList'
+import { VcsLockBadge } from '@/components/app/VcsLockBadge'
 import { VersionProgressionCard } from '@/components/app/VersionProgressionCard'
 import { fieldDefsFor, loadNotes, loadTaskData } from '@/components/app/serverHelpers'
 import { SplitPane } from '@/components/app/SplitPane'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { loadAssetActivity } from '@/model/assetActivity'
+import type { VcsLockEntry } from '@/model/vcsLocks'
+import { getLocksForFiles } from '@/model/vcsLocksService'
 import { loadAssetVersionProgression } from '@/model/versionProgression'
 import React from 'react'
 
@@ -51,6 +54,14 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
     : { docs: [] }
   const fileById = new Map(loadedFiles.docs.map((f) => [Number(f.id), f]))
   const files = { docs: assetFileIds.map((fid) => fileById.get(fid)).filter((f): f is NonNullable<typeof f> => Boolean(f)) }
+  const vcsLocks = files.docs.length
+    ? await getLocksForFiles(
+        payload,
+        files.docs.map((f) => ({ id: Number(f.id), sourceId: String(f.sourceId), relPath: String(f.relPath) })),
+      ).catch(() => new Map<number, VcsLockEntry>())
+    : new Map<number, VcsLockEntry>()
+  const otherLocks = [...vcsLocks.values()].filter((l) => !l.isMine)
+  const otherLockOwners = [...new Set(otherLocks.map((l) => l.owner))]
   const toQuick = (ids: number[]): NewVersionQuickFile[] =>
     ids
       .map((fid) => fileById.get(fid))
@@ -167,21 +178,34 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
         <Title order={2} size="h3" id="af-h" mb="xs">
           Files
         </Title>
+        {otherLocks.length > 0 ? (
+          <Alert color="orange" variant="light" mb="xs" data-testid="asset-vcs-lock-banner">
+            {otherLocks.length} file{otherLocks.length === 1 ? '' : 's'} locked or checked out by {otherLockOwners.join(', ')}.
+          </Alert>
+        ) : null}
         {files.docs.length === 0 ? (
           <Text size="sm">No files.</Text>
         ) : (
           <ul style={{ margin: 0, paddingLeft: 18 }} data-testid="asset-files">
-            {files.docs.map((f) => (
-              <li key={f.id}>
-                <Link className="gg-link" href={`/files/${f.id}`}>
-                  {f.name}
-                </Link>{' '}
-                <Text span size="xs" c="dimmed">
-                  {f.relPath}
-                </Text>{' '}
-                <RemoveAssetFile assetId={id} fileId={Number(f.id)} name={f.name} />
-              </li>
-            ))}
+            {files.docs.map((f) => {
+              const lock = vcsLocks.get(Number(f.id))
+              return (
+                <li key={f.id}>
+                  <Link className="gg-link" href={`/files/${f.id}`}>
+                    {f.name}
+                  </Link>{' '}
+                  {lock ? (
+                    <>
+                      <VcsLockBadge lock={lock} />{' '}
+                    </>
+                  ) : null}
+                  <Text span size="xs" c="dimmed">
+                    {f.relPath}
+                  </Text>{' '}
+                  <RemoveAssetFile assetId={id} fileId={Number(f.id)} name={f.name} />
+                </li>
+              )
+            })}
           </ul>
         )}
       </section>

@@ -21,6 +21,7 @@ import { FilterBar } from './FilterBar'
 import { FileBrowserInspector } from './FileBrowserInspector'
 import { HighlightBadge } from './HighlightBadge'
 import { PublishBadge, ReviewBadge } from './ReviewBadge'
+import { VcsLockBadge } from './VcsLockBadge'
 import { SavedViews } from './SavedViews'
 import { useListMemory } from './BackLink'
 import { consumeRestore, rememberList } from './listMemory'
@@ -626,6 +627,7 @@ export function FileBrowser() {
             {r.review ? <ReviewBadge status={r.review.status} testId="file-review-badge" /> : null}
             <FileNamingBadge tags={r.tags} />
             {r.publish ? <PublishBadge state={r.publish} /> : null}
+            {r.vcsLock ? <VcsLockBadge lock={r.vcsLock} /> : null}
           </Group>
         </div>
       )
@@ -721,6 +723,7 @@ export function FileBrowser() {
           {r.review ? <ReviewBadge status={r.review.status} testId="file-review-badge" /> : null}
           <FileNamingBadge tags={r.tags} />
           {r.publish ? <PublishBadge state={r.publish} /> : null}
+          {r.vcsLock ? <VcsLockBadge lock={r.vcsLock} /> : null}
           <TagChips tags={r.tags} max={2} />
         </span>
       </div>

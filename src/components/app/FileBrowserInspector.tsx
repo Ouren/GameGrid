@@ -9,12 +9,14 @@ import type { EnginePathHint } from '@/lib/enginePaths'
 import type { FileKind } from '@/lib/fileKind'
 import type { BudgetEvaluation } from '@/model/budgets'
 import type { FileSpecs } from '@/model/fileSpecs'
+import type { VcsLockEntry } from '@/model/vcsLocks'
 
 import { BudgetStrip } from './BudgetStrip'
 import { FactsCard, type FactsBlock } from './FactsCard'
 import { formatSize } from './format'
 import { OpenReveal } from './OpenReveal'
 import { REVIEW_ORDER, REVIEW_UI, ReviewBadge, type ReviewStatusUi } from './ReviewBadge'
+import { VcsLockBadge } from './VcsLockBadge'
 import { changeReview } from './reviewActions'
 import { useFocusFile } from './runtimeActivity'
 import { SpecCard } from './SpecCard'
@@ -58,6 +60,7 @@ export interface FileInspectorData {
   specs: FileSpecs
   budgetEval: BudgetEvaluation | null
   facts: FactsBlock[]
+  vcsLock?: VcsLockEntry | null
 }
 
 export interface FileInspectorRowHint {
@@ -419,6 +422,7 @@ export function FileBrowserInspector({
               >
                 Open full preview &rarr;
               </Link>
+              {data?.vcsLock ? <VcsLockBadge lock={data.vcsLock} /> : null}
               {data && data.status !== 'present' ? (
                 <Text size="xs" c="dimmed">
                   {data.status}

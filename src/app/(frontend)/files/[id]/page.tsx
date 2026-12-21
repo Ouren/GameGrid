@@ -40,6 +40,9 @@ import { PbrSetCard } from '@/components/app/PbrSetCard'
 import { SceneBreakdownCard } from '@/components/app/SceneBreakdownCard'
 import { SplitPane } from '@/components/app/SplitPane'
 import { detectPbrTextureSet } from '@/model/pbrSets'
+import type { VcsLockEntry } from '@/model/vcsLocks'
+import { getLocksForFiles } from '@/model/vcsLocksService'
+import { VcsLockBadge } from '@/components/app/VcsLockBadge'
 import { STALE_TAG } from '@/indexer/exportLinks'
 import { getFilePageWithLinks } from '@/preview/filePage'
 
@@ -61,7 +64,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const sizeUnits = (await getRequestProfile(payload).catch(() => null))?.prefs.units.fileSize ?? 'iec'
   const isCode = file.class === 'code'
 
-  const [versions, tags, hiddenOverrides, metadata, { source, links }, uses, used, importOf, unityMetaOf] = await Promise.all([
+  const [versions, tags, hiddenOverrides, metadata, { source, links }, uses, used, importOf, unityMetaOf, vcsLocks] = await Promise.all([
     versionsForFile(payload, id),
     effectiveTags(payload, { relationTo: 'files', value: id }),
     payload.find({
@@ -78,7 +81,11 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
     usedBy(payload, String(id), { excludeKinds: SIDECAR_KINDS, limit: 50 }),
     usedBy(payload, String(id), { kinds: ['import-of'], limit: 1 }),
     usedBy(payload, String(id), { kinds: ['meta-of'], limit: 1 }),
+    getLocksForFiles(payload, [{ id, sourceId: String(file.sourceId), relPath: String(file.relPath) }]).catch(
+      () => new Map<number, VcsLockEntry>(),
+    ),
   ])
+  const vcsLock = vcsLocks.get(id) ?? null
   const assetIds = [...new Set(versions.map((v) => Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)))]
   const assetNames = new Map((assetIds.length ? (await payload.find({ collection: 'assets', where: { id: { in: assetIds } }, limit: 0, pagination: false, depth: 0, select: { name: true } })).docs : []).map((a) => [Number(a.id), String(a.name)]))
   const inspection = await loadFileInspection(
@@ -322,6 +329,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
           <Title order={1} data-testid="file-title" style={{ minWidth: 0, overflowWrap: 'anywhere', flex: 1 }}>
             {file.name}
           </Title>
+          {vcsLock ? <VcsLockBadge lock={vcsLock} /> : null}
           <PinWorkButton kind="file" id={id} label={file.name} href={`/files/${id}`} />
         </Group>
         <Text c="dimmed">{file.relPath}</Text>

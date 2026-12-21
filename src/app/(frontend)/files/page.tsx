@@ -2,6 +2,7 @@ import { Skeleton, Stack } from '@mantine/core'
 import Link from 'next/link'
 import React, { Suspense } from 'react'
 
+import { AutoGroupButton } from '@/components/app/AutoGroupModal'
 import { FileBrowser } from '@/components/app/FileBrowser'
 import { PageHeader } from '@/components/app/PageHeader'
 
@@ -23,6 +24,7 @@ export default function FilesPage() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - var(--gg-chrome, 32px) - var(--gg-drawer-row, 0px))', minHeight: 420 }}>
       <PageHeader icon="files" title="Files" hint="Search and filter what is in your folders. Tick files to make an asset or a new version from them; tick exactly two to compare them.">
+        <AutoGroupButton />
         <Link className="gg-link" href="/graph" data-testid="files-graph-link">
           Dependency graph
         </Link>

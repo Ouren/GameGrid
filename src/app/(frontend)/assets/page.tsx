@@ -2,6 +2,7 @@ import React from 'react'
 
 import { AssetMatrix, AssetsViewToggle, type MatrixAssetRow, type MatrixTaskCell, type MatrixVersionCell } from '@/components/app/AssetMatrix'
 import { AssetsTable, type AssetCatalogRow } from '@/components/app/AssetsTable'
+import { AutoGroupButton } from '@/components/app/AutoGroupModal'
 import { EmptyState } from '@/components/app/EmptyState'
 import { firstFileId } from '@/components/app/FileThumb'
 import { PageHeader } from '@/components/app/PageHeader'
@@ -120,11 +121,15 @@ export default async function AssetsPage({
 
   return (
     <>
-      <PageHeader icon="asset" title="Assets" hint="The assets of the current project. An asset collects files into numbered versions that can be reviewed." />
+      <PageHeader icon="asset" title="Assets" hint="The assets of the current project. An asset collects files into numbered versions that can be reviewed.">
+        <AutoGroupButton />
+      </PageHeader>
       <AssetsViewToggle view={view} />
 
       {res.docs.length === 0 ? (
-        <EmptyState icon="asset">No assets yet. Select files in Files and choose &ldquo;Create asset&hellip;&rdquo;.</EmptyState>
+        <EmptyState icon="asset" action={<AutoGroupButton testId="auto-group-empty-open" />}>
+          No assets yet. Select files in Files and choose &ldquo;Create asset&hellip;&rdquo;, or auto-group matching files.
+        </EmptyState>
       ) : view === 'matrix' && matrixProps ? (
         <AssetMatrix
           assets={matrixProps.assets}

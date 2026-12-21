@@ -9,6 +9,8 @@ import { effectiveTags, versionsForFile } from '@/model'
 import type { BudgetEvaluation } from '@/model/budgets'
 import { loadFileInspection } from '@/model/fileInspection'
 import type { FileSpecs } from '@/model/fileSpecs'
+import type { VcsLockEntry } from '@/model/vcsLocks'
+import { getLocksForFiles } from '@/model/vcsLocksService'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,6 +45,7 @@ interface InspectorPayload {
   specs: FileSpecs
   budgetEval: BudgetEvaluation | null
   facts: FactsBlock[]
+  vcsLock: VcsLockEntry | null
 }
 
 const NO_STORE = { 'Cache-Control': 'no-store' } as const
@@ -71,7 +74,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 
     const isCode = file.class === 'code'
 
-    const [versions, tags, hiddenOverrides, inspection] = await Promise.all([
+    const [versions, tags, hiddenOverrides, inspection, vcsLocks] = await Promise.all([
       versionsForFile(payload, id),
       effectiveTags(payload, { relationTo: 'files', value: id }),
       payload.find({
@@ -93,6 +96,9 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
           size: file.size,
         },
         { respectCodeRefusal: true, fallbackDefaultBudgets: true },
+      ),
+      getLocksForFiles(payload, [{ id, sourceId: String(file.sourceId), relPath: String(file.relPath) }]).catch(
+        () => new Map<number, VcsLockEntry>(),
       ),
     ])
 
@@ -148,6 +154,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       specs: inspection.specs,
       budgetEval: inspection.budgetEval,
       facts: inspection.facts,
+      vcsLock: vcsLocks.get(id) ?? null,
     }
 
     return json(body, 200)

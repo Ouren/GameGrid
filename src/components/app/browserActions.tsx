@@ -13,6 +13,8 @@ import { gmIdeTreePaths } from '@/lib/gamemakerView'
 import { groupSpriteSets, type SpriteSetSummary } from '@/lib/spriteSets'
 import { deriveEngineSubtype } from '@/model/fileSpecs'
 import { PALETTE_FILE_HITS_MAX, PALETTE_QUERY_MAX } from '@/model/palette'
+import type { VcsLockEntry } from '@/model/vcsLocks'
+import { getLocksForFiles } from '@/model/vcsLocksService'
 import { effectiveTagsMany, engineHiddenIds, filterFiles, filterGroupSchema, getPublishState, highlightFiles, loadFilterFacts, parseHighlightRules, reviewStatusForFiles, targetKeyOf } from '@/model'
 import type { Highlight } from '@/model'
 import { GROUP_BYS } from '@/prefs/filterState'
@@ -86,6 +88,8 @@ export interface BrowserPage {
     review?: { status: string; versionId: number | string }
     highlight?: Highlight
     publish?: 'published' | 'changed'
+    /** Active binary lock or checkout from Git LFS, Perforce, or Unity VCS. */
+    vcsLock?: VcsLockEntry
     /** Engine-derived display subtype (e.g. "StandardMaterial3D", "spatial shader"). */
     typeLabel?: string
     /** Engine-derived icon hint (e.g. "material" for a .tres holding a Godot material). */
@@ -338,12 +342,13 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
   } catch {
     rules = []
   }
-  const [tagMap, reviews, publishes, marks, engineSubtypes] = await Promise.all([
+  const [tagMap, reviews, publishes, marks, engineSubtypes, vcsLocks] = await Promise.all([
     effectiveTagsMany(payload, slice.map((r) => ({ relationTo: 'files' as const, value: r.id }))),
     reviewStatusForFiles(payload, slice.map((r) => r.id)),
     getPublishState(payload, slice.map((r) => r.id)),
     highlightFiles(payload, slice, rules),
     loadEngineSubtypes(payload, slice),
+    getLocksForFiles(payload, slice).catch(() => new Map<number, VcsLockEntry>()),
   ])
 
   return {
@@ -353,11 +358,13 @@ export async function browserQuery(query: BrowserQuery): Promise<BrowserPage> {
     offset,
     rows: slice.map((r) => {
       const sub = engineSubtypes.get(r.id)
+      const vcsLock = vcsLocks.get(r.id)
       return {
         ...r,
         review: reviews.get(String(r.id)),
         highlight: marks.get(String(r.id)),
         publish: publishes.get(String(r.id))?.published ? (publishes.get(String(r.id))?.changedSincePublish ? ('changed' as const) : ('published' as const)) : undefined,
+        ...(vcsLock ? { vcsLock } : {}),
         tags: (tagMap.get(targetKeyOf({ relationTo: 'files', value: r.id })) ?? []).map((t) => ({ name: t.name, source: t.source, overridden: t.overridden })),
         ...(sub?.typeLabel ? { typeLabel: sub.typeLabel } : {}),
         ...(sub?.kindHint ? { kindHint: sub.kindHint } : {}),
