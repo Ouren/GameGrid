@@ -180,15 +180,29 @@ export async function mtlMaterialSource(
   // Also include fileRecordIds stored directly by mtlAnalyzer (v1/v2).
   const byId = new Map<string, FileRow>(usedFiles.map((f) => [String(f.id), f]))
   if (Array.isArray(meta.textures)) {
-    const missingIds = meta.textures
-      .filter((t): t is { ref?: string; fileRecordId: Id } => isObj(t) && t.fileRecordId !== null && t.fileRecordId !== undefined)
-      .map((t) => t.fileRecordId)
-      .filter((id) => !byId.has(String(id)))
-    for (const id of missingIds.slice(0, 16)) {
-      const doc = (await payload
-        .findByID({ collection: 'files', id, depth: 0, disableErrors: true, overrideAccess: true })
-        .catch(() => null)) as unknown as FileRow | null
-      if (doc && doc.status === 'present' && doc.class !== 'code') byId.set(String(doc.id), doc)
+    const missingIds = [
+      ...new Set(
+        meta.textures
+          .filter((t): t is { ref?: string; fileRecordId: Id } => isObj(t) && t.fileRecordId !== null && t.fileRecordId !== undefined)
+          .map((t) => t.fileRecordId)
+          .filter((id) => !byId.has(String(id))),
+      ),
+    ].slice(0, 16)
+    if (missingIds.length > 0) {
+      const found = await payload
+        .find({
+          collection: 'files',
+          where: { id: { in: missingIds } },
+          limit: missingIds.length,
+          pagination: false,
+          depth: 0,
+          overrideAccess: true,
+        })
+        .catch(() => null)
+      for (const rawDoc of found?.docs ?? []) {
+        const doc = rawDoc as unknown as FileRow
+        if (doc.status === 'present' && doc.class !== 'code') byId.set(String(doc.id), doc)
+      }
     }
   }
   const allFiles = [...byId.values()]

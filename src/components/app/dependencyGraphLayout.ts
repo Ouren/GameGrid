@@ -56,36 +56,58 @@ export function dependencyEdgeKey(edge: DependencyGraphEdge): string {
   return `${edge.id}:${edge.from}:${edge.to}:${edge.kind}`
 }
 
+export interface IndexedGraphEdge {
+  edge: DependencyGraphEdge
+  key: string
+}
+
+export interface GraphAdjacency {
+  incomingByTo: Map<string, IndexedGraphEdge[]>
+  outgoingByFrom: Map<string, IndexedGraphEdge[]>
+}
+
+/** Precomputes incoming and outgoing edge adjacency lists (with cached edge keys) once per graph snapshot. */
+export function buildGraphAdjacency(edges: readonly DependencyGraphEdge[]): GraphAdjacency {
+  const incomingByTo = new Map<string, IndexedGraphEdge[]>()
+  const outgoingByFrom = new Map<string, IndexedGraphEdge[]>()
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i]!
+    const entry: IndexedGraphEdge = { edge, key: dependencyEdgeKey(edge) }
+    const inList = incomingByTo.get(edge.to)
+    if (inList) inList.push(entry)
+    else incomingByTo.set(edge.to, [entry])
+
+    const outList = outgoingByFrom.get(edge.from)
+    if (outList) outList.push(entry)
+    else outgoingByFrom.set(edge.from, [entry])
+  }
+  return { incomingByTo, outgoingByFrom }
+}
+
 /**
  * Computes the cycle-safe transitive upstream blast radius (consumers reaching `focusId`)
  * and downstream dependency chain (nodes reachable from `focusId`).
  */
-export function computeImpactChain(graph: DependencyGraphResult, focusId: string): ImpactChainResult {
-  const incomingByTo = new Map<string, DependencyGraphEdge[]>()
-  const outgoingByFrom = new Map<string, DependencyGraphEdge[]>()
-
-  for (const edge of graph.edges) {
-    const inList = incomingByTo.get(edge.to)
-    if (inList) inList.push(edge)
-    else incomingByTo.set(edge.to, [edge])
-
-    const outList = outgoingByFrom.get(edge.from)
-    if (outList) outList.push(edge)
-    else outgoingByFrom.set(edge.from, [edge])
-  }
+export function computeImpactChain(
+  graph: DependencyGraphResult,
+  focusId: string,
+  adjacency?: GraphAdjacency,
+): ImpactChainResult {
+  const { incomingByTo, outgoingByFrom } = adjacency ?? buildGraphAdjacency(graph.edges)
 
   const upstreamNodes = new Set<string>()
   const upstreamEdges = new Set<string>()
   const upVisited = new Set<string>([focusId])
   const upQueue: string[] = [focusId]
 
-  while (upQueue.length > 0) {
-    const curr = upQueue.shift()!
+  for (let head = 0; head < upQueue.length; head++) {
+    const curr = upQueue[head]!
     const incoming = incomingByTo.get(curr)
     if (!incoming) continue
-    for (const edge of incoming) {
+    for (let i = 0; i < incoming.length; i++) {
+      const { edge, key } = incoming[i]!
       if (edge.from !== focusId) {
-        upstreamEdges.add(dependencyEdgeKey(edge))
+        upstreamEdges.add(key)
       }
       if (!upVisited.has(edge.from)) {
         upVisited.add(edge.from)
@@ -100,13 +122,14 @@ export function computeImpactChain(graph: DependencyGraphResult, focusId: string
   const downVisited = new Set<string>([focusId])
   const downQueue: string[] = [focusId]
 
-  while (downQueue.length > 0) {
-    const curr = downQueue.shift()!
+  for (let head = 0; head < downQueue.length; head++) {
+    const curr = downQueue[head]!
     const outgoing = outgoingByFrom.get(curr)
     if (!outgoing) continue
-    for (const edge of outgoing) {
+    for (let i = 0; i < outgoing.length; i++) {
+      const { edge, key } = outgoing[i]!
       if (edge.to !== focusId) {
-        downstreamEdges.add(dependencyEdgeKey(edge))
+        downstreamEdges.add(key)
       }
       if (!downVisited.has(edge.to)) {
         downVisited.add(edge.to)

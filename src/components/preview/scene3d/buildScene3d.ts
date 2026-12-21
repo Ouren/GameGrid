@@ -126,7 +126,9 @@ export function makePrimitiveGeometry(prim: ScenePrimitiveMesh): THREE.BufferGeo
   return g
 }
 
-function makeThreeLight(def: SceneLight, forwardZ: 1 | -1 = -1): THREE.Light {
+const MAX_SHADOW_LIGHTS = 3
+
+function makeThreeLight(def: SceneLight, forwardZ: 1 | -1 = -1, shadowCounter?: { count: number }): THREE.Light {
   const color = new THREE.Color().setRGB(def.color[0], def.color[1], def.color[2], THREE.SRGBColorSpace)
   let light: THREE.Light
   if (def.kind === 'directional') {
@@ -143,7 +145,10 @@ function makeThreeLight(def: SceneLight, forwardZ: 1 | -1 = -1): THREE.Light {
   } else {
     light = new THREE.PointLight(color, def.energy, def.range ?? 5, 1)
   }
-  if (def.shadow) light.castShadow = true
+  if (def.shadow && (!shadowCounter || shadowCounter.count < MAX_SHADOW_LIGHTS)) {
+    light.castShadow = true
+    if (shadowCounter) shadowCounter.count++
+  }
   light.visible = false // Studio lighting is on by default; user toggle reveals scene lights.
   return light
 }
@@ -440,6 +445,17 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
     // 3. Assemble hierarchy.
     const content = new THREE.Group()
     const objects: THREE.Object3D[] = []
+    const shadowCounter = { count: 0 }
+    const primitiveGeoCache = new Map<string, THREE.BufferGeometry>()
+    const getPrimitiveGeo = (prim: ScenePrimitiveMesh): THREE.BufferGeometry => {
+      const key = JSON.stringify(prim)
+      const existing = primitiveGeoCache.get(key)
+      if (existing) return existing
+      const created = makePrimitiveGeometry(prim)
+      primitiveGeoCache.set(key, created)
+      ownedGeometries.push(created)
+      return created
+    }
     const nodeModels = new Map<number, THREE.Object3D>()
     const sceneLights: THREE.Light[] = []
     const colliderObjects: THREE.Object3D[] = []
@@ -530,8 +546,7 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
         ownedMaterials.push(mat)
         group.add(new THREE.Mesh(geo, mat))
       } else if (node.primitive) {
-        const geo = makePrimitiveGeometry(node.primitive)
-        ownedGeometries.push(geo)
+        const geo = getPrimitiveGeo(node.primitive)
         const mat = node.collider ? colliderMat : (overrideMat ?? defaultMat)
         if (node.instances && node.instances.length > 0) {
           // GPU instancing: collapse N identical primitive meshes (MultiMesh / GridMap) into 1 draw call.
@@ -563,13 +578,14 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
       } else if (node.model) {
         const tpl = templates.get(`${node.model.kind}:${node.model.url}`)
         if (tpl) {
+          const tplSkeletons = new Set<THREE.Skeleton>()
+          tpl.traverse((o) => {
+            if ((o as THREE.SkinnedMesh).isSkinnedMesh && (o as THREE.SkinnedMesh).skeleton) {
+              tplSkeletons.add((o as THREE.SkinnedMesh).skeleton)
+            }
+          })
+          const surfaceMats = resolveSurfaceBuiltMats(node.surfaceMaterialKeys, preferGltf)
           const attachClone = (tr?: SceneNodeTransform) => {
-            const tplSkeletons = new Set<THREE.Skeleton>()
-            tpl.traverse((o) => {
-              if ((o as THREE.SkinnedMesh).isSkinnedMesh && (o as THREE.SkinnedMesh).skeleton) {
-                tplSkeletons.add((o as THREE.SkinnedMesh).skeleton)
-              }
-            })
             const clone = SkeletonUtils.clone(tpl)
             clone.traverse((o) => {
               const sk = (o as THREE.SkinnedMesh).isSkinnedMesh ? (o as THREE.SkinnedMesh).skeleton : undefined
@@ -577,7 +593,6 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
             })
             if (!tr) nodeModels.set(i, clone)
             else applySceneNodeTransform(clone, tr)
-            const surfaceMats = resolveSurfaceBuiltMats(node.surfaceMaterialKeys, preferGltf)
             clone.traverse((o) => {
               const m = o as THREE.Mesh
               if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false
@@ -612,7 +627,7 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
       }
 
       if (node.light) {
-        const l = makeThreeLight(node.light, source.engine === 'unity' ? 1 : -1)
+        const l = makeThreeLight(node.light, source.engine === 'unity' ? 1 : -1, shadowCounter)
         sceneLights.push(l)
         group.add(l)
       }

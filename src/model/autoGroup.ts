@@ -780,6 +780,25 @@ export async function applyAutoGroupProposals(
   const sanitizeIds = (ids: readonly number[]) =>
     [...new Set(ids.filter((id) => validFileSource.has(id)))].slice(0, MAX_FILES_PER_ASSET)
 
+  const existingAssetIds = [
+    ...new Set(
+      capped
+        .filter((p) => p.action === 'append-versions' && p.existingAssetId)
+        .map((p) => Number(p.existingAssetId)),
+    ),
+  ]
+  const existingAssetById = new Map<number, { id: number | string; project: unknown; files?: unknown[] | null }>()
+  for (const part of chunked(existingAssetIds, 400)) {
+    const found = await payload.find({
+      collection: 'assets',
+      where: { id: { in: part } },
+      depth: 0,
+      limit: part.length,
+      pagination: false,
+    })
+    for (const doc of found.docs) existingAssetById.set(Number(doc.id), doc)
+  }
+
   for (const proposal of capped) {
     const cleanName = proposal.name.trim().slice(0, 120)
     if (!cleanName) {
@@ -808,9 +827,7 @@ export async function applyAutoGroupProposals(
 
     try {
       if (proposal.action === 'append-versions' && proposal.existingAssetId) {
-        const existing = await payload
-          .findByID({ collection: 'assets', id: proposal.existingAssetId, depth: 0 })
-          .catch(() => null)
+        const existing = existingAssetById.get(Number(proposal.existingAssetId)) ?? null
         if (!existing || idOf(existing.project) !== pid) {
           result.errors.push(`Skipped "${cleanName}": target asset not found in this project.`)
           continue

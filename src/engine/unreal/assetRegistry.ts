@@ -79,8 +79,10 @@ function readFStringAt(bytes: Uint8Array, dv: DataView, state: { pos: number }, 
   return out
 }
 
+const CONTROL_CHARS_G = new RegExp(CONTROL_CHARS.source, 'g')
+
 const cleanStr = (s: string, maxLen = MAX_TAG_VALUE): string =>
-  s.replace(new RegExp(CONTROL_CHARS.source, 'g'), '').trim().slice(0, maxLen)
+  s.replace(CONTROL_CHARS_G, '').trim().slice(0, maxLen)
 
 function parseIntSpec(v: string): number | undefined {
   const cleaned = v.replace(/,/g, '').trim()

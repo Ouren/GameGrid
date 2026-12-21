@@ -36,8 +36,10 @@ export function computeAudioBufferMetrics(
   let sumSq = 0
   let sampleCount = 0
 
-  // Single pass over frames so short buffers (totalFrames < bins) never double-count samples.
-  for (let i = 0; i < totalFrames; i++) {
+  // Stride-sample very long buffers (> 4,096 frames per bin) so 20-minute compressed audio stays responsive.
+  const framesPerBin = totalFrames / bins
+  const step = framesPerBin > 4096 ? Math.max(1, Math.floor(framesPerBin / 4096)) : 1
+  for (let i = 0; i < totalFrames; i += step) {
     const bin = Math.min(bins - 1, Math.floor((i * bins) / totalFrames))
     for (let ch = 0; ch < numChannels; ch++) {
       const s = channels[ch]![i]!

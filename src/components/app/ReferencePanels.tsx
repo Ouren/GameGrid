@@ -47,7 +47,11 @@ function UseItem({ row }: { row: UsesRow }) {
 export function UsesPanel({ rows }: { rows: UsesRow[] }) {
   if (rows.length === 0) return null
   const groups = new Map<string, UsesRow[]>()
-  for (const r of rows) groups.set(r.kind, [...(groups.get(r.kind) ?? []), r])
+  for (const r of rows) {
+    const bucket = groups.get(r.kind)
+    if (bucket) bucket.push(r)
+    else groups.set(r.kind, [r])
+  }
   return (
     <section aria-labelledby="uses-h" data-testid="uses-panel">
       <Title order={2} size="h3" id="uses-h" mb="xs">

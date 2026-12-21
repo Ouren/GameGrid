@@ -3,7 +3,7 @@
 import { Button, Group, NativeSelect, SegmentedControl, Skeleton, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text } from '@mantine/core'
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
-import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { MINE_BOARD_BYS, PROJECT_BOARD_BYS, TASK_BOARD_BYS, TASK_GROUP_BYS, TASK_SORT_KEYS, isTaskView, readTaskFilter, taskFilterGroupSchema, updateUrlParams, writeTaskFilter } from '@/prefs/filterState'
 import type { TaskFilterClause, TaskFilterGroup, TaskView } from '@/prefs/filterState'
@@ -203,8 +203,21 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
     }
   }, [base, round])
 
-  // A task added elsewhere on the page (the quick form) refreshes the server page; read the list again.
-  const reload = useCallback(() => setRound((n) => n + 1), [])
+  // Coalesce burst reload triggers (e.g. manual sync event + SSE taskSync) into one query.
+  const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const reload = useCallback(() => {
+    if (reloadTimerRef.current !== null) return
+    reloadTimerRef.current = setTimeout(() => {
+      reloadTimerRef.current = null
+      setRound((n) => n + 1)
+    }, 150)
+  }, [])
+  useEffect(
+    () => () => {
+      if (reloadTimerRef.current !== null) clearTimeout(reloadTimerRef.current)
+    },
+    [],
+  )
   useEffect(() => {
     window.addEventListener('gg:tasks-changed', reload)
     return () => window.removeEventListener('gg:tasks-changed', reload)
@@ -266,7 +279,31 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
   const showTracker = Boolean(hasConnection || fresh?.rows.some((r) => Boolean(r.sync)))
   const baseCols = mine ? MINE_COLUMNS : COLUMNS
   const activeCols = showTracker ? [...baseCols.slice(0, 2), { title: 'Tracker' }, ...baseCols.slice(2)] : baseCols
-  const name = (list: { id: number; name: string }[], id: number) => list.find((x) => x.id === id)?.name ?? `#${id}`
+
+  const statusOptions = useMemo(
+    () => TASK_STATUSES.map((s) => ({ value: s, label: `${STATUS_GLYPH[s]} ${statusWord(s)}` })),
+    [],
+  )
+  const profileOptions = useMemo(
+    () => options.profiles.map((p) => ({ value: String(p.id), label: p.name })),
+    [options.profiles],
+  )
+  const profileNameById = useMemo(
+    () => new Map(options.profiles.map((p) => [p.id, p.name])),
+    [options.profiles],
+  )
+  const milestoneNameById = useMemo(
+    () => new Map(options.milestones.map((m) => [m.id, m.name])),
+    [options.milestones],
+  )
+  const labelById = useMemo(
+    () => new Map(options.labels.map((l) => [l.id, l])),
+    [options.labels],
+  )
+  const projectNameById = useMemo(
+    () => new Map(options.projects.map((p) => [p.id, p.name])),
+    [options.projects],
+  )
 
   const updateRow = async (id: number, patch: { status?: string; assignees?: number[] }) => {
     setRowError(null)
@@ -316,7 +353,7 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
               disabled={savingRow === r.id}
               value={r.status}
               onChange={(e) => void updateRow(r.id, { status: e.currentTarget.value })}
-              data={TASK_STATUSES.map((s) => ({ value: s, label: `${STATUS_GLYPH[s]} ${statusWord(s)}` }))}
+              data={statusOptions}
               styles={{ input: { paddingInline: 6, minHeight: 24, height: 24, lineHeight: '22px', fontSize: 12, fontWeight: 600 } }}
             />
           </span>
@@ -328,7 +365,7 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
         ) : null}
         {mine ? (
           <TableTd data-testid="task-project" style={{ whiteSpace: 'nowrap' }}>
-            {r.projectName || (r.project ? name(options.projects, r.project) : '')}
+            {r.projectName || (r.project ? (projectNameById.get(r.project) ?? '') : '')}
           </TableTd>
         ) : null}
         <TableTd>
@@ -348,15 +385,15 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
                 }}
                 data={[
                   { value: '', label: 'Unassigned' },
-                  ...(r.assignees.length > 1 ? [{ value: 'multi', label: r.assignees.map((a) => name(options.profiles, a)).join(', ') }] : []),
-                  ...options.profiles.map((p) => ({ value: String(p.id), label: p.name })),
+                  ...(r.assignees.length > 1 ? [{ value: 'multi', label: r.assignees.map((a) => profileNameById.get(a) ?? '').filter(Boolean).join(', ') }] : []),
+                  ...profileOptions,
                 ]}
                 styles={{ input: { minHeight: 28, height: 28, lineHeight: '22px', fontSize: 12 } }}
               />
             ) : r.people ? (
               <AssigneePeople people={r.people} />
             ) : (
-              r.assignees.map((a) => name(options.profiles, a)).join(', ')
+              r.assignees.map((a) => profileNameById.get(a) ?? '').filter(Boolean).join(', ')
             )}
           </Group>
         </TableTd>
@@ -371,15 +408,18 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
       <TableTd style={{ whiteSpace: 'nowrap' }}>
         <span className={`gg-due-${dueState(r.dueDate, r.status)}`}>{dueText(r.dueDate, r.status)}</span>
       </TableTd>
-      {mine ? null : <TableTd>{r.milestone === null ? '' : name(options.milestones, r.milestone)}</TableTd>}
+      {mine ? null : <TableTd>{r.milestone === null ? '' : (milestoneNameById.get(r.milestone) ?? '')}</TableTd>}
       {mine ? null : (
       <TableTd>
-        {r.labels.map((id) => (
-          <span key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginRight: 8, whiteSpace: 'nowrap' }}>
-            <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 2, background: safeColor(options.labels.find((l) => l.id === id)?.color) ?? 'transparent', border: '1px solid var(--mantine-color-default-border)' }} />
-            {name(options.labels, id)}
-          </span>
-        ))}
+        {r.labels.map((id) => {
+          const lbl = labelById.get(id)
+          return (
+            <span key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginRight: 8, whiteSpace: 'nowrap' }}>
+              <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 2, background: safeColor(lbl?.color) ?? 'transparent', border: '1px solid var(--mantine-color-default-border)' }} />
+              {lbl?.name ?? ''}
+            </span>
+          )
+        })}
       </TableTd>
       )}
       <TableTd style={{ whiteSpace: 'nowrap' }}>{new Date(r.updatedAt).toLocaleDateString()}</TableTd>

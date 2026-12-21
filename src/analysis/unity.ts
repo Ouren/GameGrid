@@ -50,7 +50,8 @@ export const unityAnalyzer: Analyzer = {
 
     const bytes = await access.readBytes(file.id, UNITY_YAML_MAX_BYTES)
     const yamlText = new TextDecoder('utf-8').decode(bytes)
-    const info = parseUnityYaml(yamlText, ext)
+    const yamlLines = yamlText.split(/\r?\n/)
+    const info = parseUnityYaml(yamlText, ext, yamlLines)
 
     const metadata: Record<string, unknown> = {
       assetKind: info.assetKind,
@@ -74,7 +75,7 @@ export const unityAnalyzer: Analyzer = {
     if (info.truncated) metadata.truncated = true
 
     if (ext === 'unity' || ext === 'prefab') {
-      const scene3d = parseUnityScene3dYaml(yamlText)
+      const scene3d = parseUnityScene3dYaml(yamlText, yamlLines)
       if (scene3d) metadata.scene3d = scene3d
     } else if (ext === 'mat') {
       const pbrMaterial = parseUnityMaterialYaml(yamlText)

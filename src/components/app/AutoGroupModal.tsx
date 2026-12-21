@@ -15,7 +15,7 @@ import {
   TextInput,
 } from '@mantine/core'
 import { useRouter } from 'next/navigation'
-import React, { useCallback, useState } from 'react'
+import React, { useCallback, useMemo, useState } from 'react'
 
 import type { ApplyAutoGroupResult, AutoGroupPlan, AutoGroupProposal } from '@/model/autoGroup'
 import { ASSET_TYPES, type AssetType } from '@/naming/assetFromFiles'
@@ -26,6 +26,108 @@ interface DraftEdit {
   name: string
   assetType: AssetType
 }
+
+const AutoGroupProposalRow = React.memo(function AutoGroupProposalRow({
+  proposal: p,
+  checked,
+  edit,
+  applying,
+  onToggle,
+  onEdit,
+}: {
+  proposal: AutoGroupProposal
+  checked: boolean
+  edit: DraftEdit
+  applying: boolean
+  onToggle: (key: string) => void
+  onEdit: (key: string, patch: Partial<DraftEdit>, proposal: AutoGroupProposal) => void
+}) {
+  const pbrFiles = useMemo(
+    () => [
+      ...p.sharedFiles.filter((f) => f.role === 'pbr'),
+      ...p.versions.flatMap((v) => v.files.filter((f) => f.role === 'pbr')),
+    ],
+    [p],
+  )
+  return (
+    <Stack
+      gap={6}
+      p="xs"
+      data-testid="auto-group-row"
+      style={{
+        border: '1px solid var(--mantine-color-default-border)',
+        borderRadius: 'var(--mantine-radius-sm)',
+        opacity: checked ? 1 : 0.72,
+      }}
+    >
+      <Group gap="sm" align="center" wrap="wrap">
+        <Checkbox
+          checked={checked}
+          aria-label={`Select group ${p.name}`}
+          onChange={() => onToggle(p.key)}
+          disabled={applying}
+        />
+        <TextInput
+          size="xs"
+          aria-label={`Asset name for ${p.name}`}
+          value={edit.name}
+          onChange={(e) => onEdit(p.key, { name: e.currentTarget.value }, p)}
+          disabled={applying || p.action === 'append-versions'}
+          style={{ flex: '1 1 180px', minWidth: 160 }}
+        />
+        <NativeSelect
+          size="xs"
+          aria-label={`Asset type for ${p.name}`}
+          data={TYPE_OPTIONS}
+          value={edit.assetType}
+          onChange={(e) => onEdit(p.key, { assetType: e.currentTarget.value as AssetType }, p)}
+          disabled={applying || p.action === 'append-versions'}
+          style={{ width: 140 }}
+        />
+        <Badge
+          size="xs"
+          variant="light"
+          color={p.action === 'append-versions' ? 'blue' : 'gray'}
+        >
+          {p.action === 'append-versions' ? 'Add versions' : 'New asset'}
+        </Badge>
+      </Group>
+
+      <Group gap="xs" wrap="wrap">
+        <Text size="xs" c="dimmed">
+          {p.folder || '(root)'}
+        </Text>
+        <Text size="xs" c="dimmed">
+          · {p.allFileIds.length} file{p.allFileIds.length === 1 ? '' : 's'}
+        </Text>
+        <Text size="xs" c="dimmed">
+          · {p.reasons.join(', ')}
+        </Text>
+      </Group>
+
+      <Stack gap={2}>
+        <Text size="xs">
+          Versions: {p.versions.map((v) => v.label).join(' → ')}
+        </Text>
+        {pbrFiles.length > 0 ? (
+          <Text size="xs" c="dimmed">
+            PBR maps: {pbrFiles.map((f) => f.channel ?? f.name).join(', ')}
+          </Text>
+        ) : null}
+        {p.sourceLinks.length > 0 ? (
+          <Text size="xs" c="dimmed">
+            Source links:{' '}
+            {p.sourceLinks
+              .slice(0, 3)
+              .map((l) => `${l.sourceName} → ${l.exportName}`)
+              .join(', ')}
+            {p.sourceLinks.length > 3 ? ` (+${p.sourceLinks.length - 3} more)` : ''}
+          </Text>
+        ) : null}
+      </Stack>
+    </Stack>
+  )
+})
 
 export function AutoGroupButton({
   label = 'Auto-group files',
@@ -241,95 +343,17 @@ export function AutoGroupButton({
               ) : (
                 <ScrollArea.Autosize mah={420} type="auto" data-testid="auto-group-list">
                   <Stack gap="xs" pr="xs">
-                    {(plan?.proposals ?? []).map((p) => {
-                      const checked = selected.has(p.key)
-                      const edit = edits[p.key] ?? { name: p.name, assetType: p.assetType }
-                      const pbrFiles = [
-                        ...p.sharedFiles.filter((f) => f.role === 'pbr'),
-                        ...p.versions.flatMap((v) => v.files.filter((f) => f.role === 'pbr')),
-                      ]
-                      return (
-                        <Stack
-                          key={p.key}
-                          gap={6}
-                          p="xs"
-                          data-testid="auto-group-row"
-                          style={{
-                            border: '1px solid var(--mantine-color-default-border)',
-                            borderRadius: 'var(--mantine-radius-sm)',
-                            opacity: checked ? 1 : 0.72,
-                          }}
-                        >
-                          <Group gap="sm" align="center" wrap="wrap">
-                            <Checkbox
-                              checked={checked}
-                              aria-label={`Select group ${p.name}`}
-                              onChange={() => toggleKey(p.key)}
-                              disabled={applying}
-                            />
-                            <TextInput
-                              size="xs"
-                              aria-label={`Asset name for ${p.name}`}
-                              value={edit.name}
-                              onChange={(e) => updateEdit(p.key, { name: e.currentTarget.value }, p)}
-                              disabled={applying || p.action === 'append-versions'}
-                              style={{ flex: '1 1 180px', minWidth: 160 }}
-                            />
-                            <NativeSelect
-                              size="xs"
-                              aria-label={`Asset type for ${p.name}`}
-                              data={TYPE_OPTIONS}
-                              value={edit.assetType}
-                              onChange={(e) =>
-                                updateEdit(p.key, { assetType: e.currentTarget.value as AssetType }, p)
-                              }
-                              disabled={applying || p.action === 'append-versions'}
-                              style={{ width: 140 }}
-                            />
-                            <Badge
-                              size="xs"
-                              variant="light"
-                              color={p.action === 'append-versions' ? 'blue' : 'gray'}
-                            >
-                              {p.action === 'append-versions' ? 'Add versions' : 'New asset'}
-                            </Badge>
-                          </Group>
-
-                          <Group gap="xs" wrap="wrap">
-                            <Text size="xs" c="dimmed">
-                              {p.folder || '(root)'}
-                            </Text>
-                            <Text size="xs" c="dimmed">
-                              · {p.allFileIds.length} file{p.allFileIds.length === 1 ? '' : 's'}
-                            </Text>
-                            <Text size="xs" c="dimmed">
-                              · {p.reasons.join(', ')}
-                            </Text>
-                          </Group>
-
-                          <Stack gap={2}>
-                            <Text size="xs">
-                              Versions: {p.versions.map((v) => v.label).join(' → ')}
-                            </Text>
-                            {pbrFiles.length > 0 ? (
-                              <Text size="xs" c="dimmed">
-                                PBR maps: {pbrFiles.map((f) => f.channel ?? f.name).join(', ')}
-                              </Text>
-                            ) : null}
-                            {p.sourceLinks.length > 0 ? (
-                              <Text size="xs" c="dimmed">
-                                Source links:{' '}
-                                {p.sourceLinks
-                                  .slice(0, 3)
-                                  .map((l) => `${l.sourceName} → ${l.exportName}`)
-                                  .join(', ')}
-                                {p.sourceLinks.length > 3 ? ` (+${p.sourceLinks.length - 3} more)` : ''}
-                              </Text>
-                            ) : null}
-                          </Stack>
-                        </Stack>
-                      )
-                    })}
+                    {(plan?.proposals ?? []).map((p) => (
+                      <AutoGroupProposalRow
+                        key={p.key}
+                        proposal={p}
+                        checked={selected.has(p.key)}
+                        edit={edits[p.key] ?? { name: p.name, assetType: p.assetType }}
+                        applying={applying}
+                        onToggle={toggleKey}
+                        onEdit={updateEdit}
+                      />
+                    ))}
                   </Stack>
                 </ScrollArea.Autosize>
               )}

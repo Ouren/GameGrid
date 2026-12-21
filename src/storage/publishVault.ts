@@ -279,8 +279,8 @@ export function captureVaultBlob(input: CaptureVaultInput, userDataDir?: string)
     return { captured: false, reason: 'write-failed' }
   }
 
-  const computedSha = createHash('sha256').update(input.bytes).digest('hex')
-  const sha256 = input.sha256 ? (normalizeSha256(input.sha256) ?? computedSha) : computedSha
+  const providedSha = input.sha256 ? normalizeSha256(input.sha256) : null
+  const sha256 = providedSha ?? createHash('sha256').update(input.bytes).digest('hex')
   const bp = blobPath(sha256, userDataDir)
   if (!bp) return { captured: false, reason: 'no-vault-dir' }
 
@@ -308,26 +308,50 @@ export function captureVaultBlob(input: CaptureVaultInput, userDataDir?: string)
   const entries = index.entries.filter((e) => e.publishId !== entry.publishId)
   entries.push(entry)
 
-  // Evict least-recently-accessed entries until unique blob usage fits within `maxBytes`.
+  // Evict least-recently-accessed entries in O(N log N) memory before running one orphan sweep.
   let evicted = 0
-  let usage = computeBlobUsage(entries, userDataDir)
-  if (usage.usedBytes > config.maxBytes) {
+  let finalEntries = entries
+  const sizeBySha = new Map<string, number>()
+  const refCountBySha = new Map<string, number>()
+  let usedBytes = 0
+  for (const e of entries) {
+    refCountBySha.set(e.sha256, (refCountBySha.get(e.sha256) ?? 0) + 1)
+    if (!sizeBySha.has(e.sha256)) {
+      const bpExisting = blobPath(e.sha256, userDataDir)
+      let actual = e.sizeBytes
+      if (bpExisting) {
+        try {
+          actual = fs.statSync(bpExisting).size
+        } catch {
+          actual = 0
+        }
+      }
+      sizeBySha.set(e.sha256, actual)
+      usedBytes += actual
+    }
+  }
+  if (usedBytes > config.maxBytes) {
+    const evictedIds = new Set<string>()
     const sorted = [...entries].sort((a, b) => a.lastAccessedAt.localeCompare(b.lastAccessedAt))
     for (const candidate of sorted) {
       if (candidate.publishId === entry.publishId) continue
-      const idx = entries.findIndex((e) => e.publishId === candidate.publishId)
-      if (idx >= 0) {
-        entries.splice(idx, 1)
-        evicted++
+      evictedIds.add(candidate.publishId)
+      evicted++
+      const nextCount = (refCountBySha.get(candidate.sha256) ?? 1) - 1
+      refCountBySha.set(candidate.sha256, nextCount)
+      if (nextCount <= 0) {
+        usedBytes -= sizeBySha.get(candidate.sha256) ?? 0
       }
-      const refSet = new Set(entries.map((e) => e.sha256))
+      if (usedBytes <= config.maxBytes) break
+    }
+    if (evictedIds.size > 0) {
+      finalEntries = entries.filter((e) => !evictedIds.has(e.publishId))
+      const refSet = new Set(finalEntries.map((e) => e.sha256))
       removeOrphanedBlobs(refSet, userDataDir)
-      usage = computeBlobUsage(entries, userDataDir)
-      if (usage.usedBytes <= config.maxBytes) break
     }
   }
 
-  writeIndex({ version: 1, entries }, userDataDir)
+  writeIndex({ version: 1, entries: finalEntries }, userDataDir)
   return { captured: true, entry, evicted }
 }
 

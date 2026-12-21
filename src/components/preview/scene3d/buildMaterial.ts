@@ -629,7 +629,6 @@ export async function buildMaterialScene(
     setTiling: (mult: number) => {
       for (const t of uvScaledTextures) {
         t.repeat.set(baseUvScale[0] * mult, baseUvScale[1] * mult)
-        t.needsUpdate = true
       }
       if (detailUniforms) {
         detailUniforms.uBaseUvScale.value.set(baseUvScale[0] * mult, baseUvScale[1] * mult)
@@ -639,7 +638,6 @@ export async function buildMaterialScene(
     setNormalFormat: (format: 'gl' | 'dx') => {
       if (threeMat instanceof THREE.MeshPhysicalMaterial && threeMat.normalMap) {
         threeMat.normalScale.set(pbr.normalScale, format === 'dx' ? -pbr.normalScale : pbr.normalScale)
-        threeMat.needsUpdate = true
       }
       if (detailUniforms) {
         const dScale = pbr.detailNormalScale ?? 1

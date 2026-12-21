@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import {
+  buildGraphAdjacency,
   computeImpactChain,
   dependencyEdgeKey,
   filterDependencyGraph,
@@ -57,7 +58,7 @@ function nodeStatus(node: DependencyGraphNode): { label: string; color: string }
 }
 
 /** Lazy-loaded interactive multi-hop upstream/downstream reference explorer. */
-export function DependencyGraph({
+export const DependencyGraph = React.memo(function DependencyGraph({
   fileId,
   defaultOpen = false,
   fullScreen = false,
@@ -69,6 +70,15 @@ export function DependencyGraph({
   const router = useRouter()
   const markerId = useId().replace(/:/g, '')
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  const svgRef = useRef<SVGSVGElement | null>(null)
+  const panRafRef = useRef<number | null>(null)
+  const pendingPanRef = useRef<{ x: number; y: number } | null>(null)
+  useEffect(
+    () => () => {
+      if (panRafRef.current !== null) cancelAnimationFrame(panRafRef.current)
+    },
+    [],
+  )
   const dragRef = useRef<{
     pointerId: number
     startX: number
@@ -182,9 +192,14 @@ export function DependencyGraph({
     return null
   }, [graph, selectedId, hoveredId])
 
+  const adjacency = useMemo(
+    () => (graph ? buildGraphAdjacency(graph.edges) : null),
+    [graph],
+  )
+
   const impact = useMemo(
-    () => (graph && focusNodeId ? computeImpactChain(graph, focusNodeId) : null),
-    [graph, focusNodeId],
+    () => (graph && focusNodeId && adjacency ? computeImpactChain(graph, focusNodeId, adjacency) : null),
+    [graph, focusNodeId, adjacency],
   )
 
   const selectedNode = useMemo(
@@ -284,13 +299,32 @@ export function DependencyGraph({
         // Ignore if environment does not support pointer capture.
       }
     }
-    setView((prev) => ({ ...prev, x: drag.startPanX + dx, y: drag.startPanY + dy }))
+    const nextX = drag.startPanX + dx
+    const nextY = drag.startPanY + dy
+    pendingPanRef.current = { x: nextX, y: nextY }
+    if (panRafRef.current === null) {
+      panRafRef.current = requestAnimationFrame(() => {
+        panRafRef.current = null
+        const p = pendingPanRef.current
+        if (!p || !svgRef.current) return
+        svgRef.current.style.transform = `translate(${p.x}px, ${p.y}px) scale(${view.zoom})`
+      })
+    }
   }
 
   const endDrag = (e: React.PointerEvent<HTMLDivElement>, cancel = false) => {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== e.pointerId) return
     suppressClickRef.current = !cancel && drag.moved
+    if (panRafRef.current !== null) {
+      cancelAnimationFrame(panRafRef.current)
+      panRafRef.current = null
+    }
+    const finalPan = pendingPanRef.current
+    pendingPanRef.current = null
+    if (finalPan && drag.moved) {
+      setView((prev) => ({ ...prev, x: finalPan.x, y: finalPan.y }))
+    }
     if (drag.captured) {
       try {
         e.currentTarget.releasePointerCapture?.(e.pointerId)
@@ -561,6 +595,7 @@ export function DependencyGraph({
             )}
             {layout && layout.nodes.length > 0 && (
               <svg
+                ref={svgRef}
                 width={layout.width}
                 height={layout.height}
                 viewBox={`0 0 ${layout.width} ${layout.height}`}
@@ -754,8 +789,12 @@ export function DependencyGraph({
                       data-highlight={highlightKind}
                       data-dimmed={dimmed ? 'true' : 'false'}
                       aria-pressed={isSelected}
-                      onMouseEnter={() => setHoveredId(node.id)}
-                      onMouseLeave={() => setHoveredId((prev) => (prev === node.id ? null : prev))}
+                      onMouseEnter={() => {
+                        if (!selectedId) setHoveredId(node.id)
+                      }}
+                      onMouseLeave={() => {
+                        if (!selectedId) setHoveredId((prev) => (prev === node.id ? null : prev))
+                      }}
                       onClick={(e) => {
                         e.stopPropagation()
                         if (suppressClickRef.current) {
@@ -941,4 +980,4 @@ export function DependencyGraph({
       )}
     </Stack>
   )
-}
+})

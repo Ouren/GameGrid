@@ -59,40 +59,56 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
   const file = await payload.findByID({ collection: 'files', id, depth: 0 }).catch(() => null)
   if (!file) notFound()
 
-  const tasks = await loadTaskData(payload, { fileId: id })
-  // The profile's chosen file-size units (KiB/MiB or kB/MB), same as the Files list.
-  const sizeUnits = (await getRequestProfile(payload).catch(() => null))?.prefs.units.fileSize ?? 'iec'
   const isCode = file.class === 'code'
 
-  const [versions, tagData, metadata, { source, links }, uses, used, importOf, unityMetaOf, vcsLocks] = await Promise.all([
-    versionsForFile(payload, id),
-    effectiveTagsWithHidden(payload, { relationTo: 'files', value: id }),
-    payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: String(id) } }, limit: 0, pagination: false, depth: 0 }),
-    getFilePageWithLinks(payload, file),
-    // Index lookups only: nothing is read from the file, so code files get them too.
-    usesOf(payload, String(id), { limit: USES_LIMIT }),
-    usedBy(payload, String(id), { excludeKinds: SIDECAR_KINDS, limit: 50 }),
-    usedBy(payload, String(id), { kinds: ['import-of'], limit: 1 }),
-    usedBy(payload, String(id), { kinds: ['meta-of'], limit: 1 }),
-    getLocksForFiles(payload, [{ id, sourceId: String(file.sourceId), relPath: String(file.relPath) }]).catch(
-      () => new Map<number, VcsLockEntry>(),
-    ),
-  ])
+  const [tasks, reqProfile, pbrSet, versions, tagData, metadata, { source, links }, uses, used, importOf, unityMetaOf, vcsLocks] =
+    await Promise.all([
+      loadTaskData(payload, { fileId: id }),
+      // The profile's chosen file-size units (KiB/MiB or kB/MB), same as the Files list.
+      getRequestProfile(payload).catch(() => null),
+      !isCode
+        ? detectPbrTextureSet(payload, {
+            id,
+            sourceId: String(file.sourceId),
+            relPath: String(file.relPath),
+            name: String(file.name),
+          }).catch(() => null)
+        : Promise.resolve(null),
+      versionsForFile(payload, id),
+      effectiveTagsWithHidden(payload, { relationTo: 'files', value: id }),
+      payload.find({ collection: 'file-metadata', where: { fileRecordId: { equals: String(id) } }, limit: 0, pagination: false, depth: 0 }),
+      getFilePageWithLinks(payload, file),
+      // Index lookups only: nothing is read from the file, so code files get them too.
+      usesOf(payload, String(id), { limit: USES_LIMIT }),
+      usedBy(payload, String(id), { excludeKinds: SIDECAR_KINDS, limit: 50 }),
+      usedBy(payload, String(id), { kinds: ['import-of'], limit: 1 }),
+      usedBy(payload, String(id), { kinds: ['meta-of'], limit: 1 }),
+      getLocksForFiles(payload, [{ id, sourceId: String(file.sourceId), relPath: String(file.relPath) }]).catch(
+        () => new Map<number, VcsLockEntry>(),
+      ),
+    ])
+  const sizeUnits = reqProfile?.prefs.units.fileSize ?? 'iec'
   const vcsLock = vcsLocks.get(id) ?? null
   const assetIds = [...new Set(versions.map((v) => Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)))]
-  const assetNames = new Map((assetIds.length ? (await payload.find({ collection: 'assets', where: { id: { in: assetIds } }, limit: 0, pagination: false, depth: 0, select: { name: true } })).docs : []).map((a) => [Number(a.id), String(a.name)]))
-  const inspection = await loadFileInspection(
-    payload,
-    { id, sourceId: file.sourceId, relPath: file.relPath, ext: file.ext, assetType: file.assetType, class: file.class, size: file.size },
-    {
-      respectCodeRefusal: false,
-      projectId: tasks.projectId,
-      fallbackDefaultBudgets: false,
-      preloadedMetadata: metadata.docs,
-      preloadedGodotImportId: importOf.rows[0]?.source.id ?? '',
-      preloadedUnityMetaId: unityMetaOf.rows[0]?.source.id ?? '',
-    },
-  )
+  const [assetDocsRes, inspection, breakdown] = await Promise.all([
+    assetIds.length
+      ? payload.find({ collection: 'assets', where: { id: { in: assetIds } }, limit: 0, pagination: false, depth: 0, select: { name: true } })
+      : Promise.resolve({ docs: [] }),
+    loadFileInspection(
+      payload,
+      { id, sourceId: file.sourceId, relPath: file.relPath, ext: file.ext, assetType: file.assetType, class: file.class, size: file.size },
+      {
+        respectCodeRefusal: false,
+        projectId: tasks.projectId,
+        fallbackDefaultBudgets: false,
+        preloadedMetadata: metadata.docs,
+        preloadedGodotImportId: importOf.rows[0]?.source.id ?? '',
+        preloadedUnityMetaId: unityMetaOf.rows[0]?.source.id ?? '',
+      },
+    ),
+    !isCode && uses.length > 0 ? evaluateSceneBreakdown(payload, id) : Promise.resolve(null),
+  ])
+  const assetNames = new Map(assetDocsRes.docs.map((a) => [Number(a.id), String(a.name)]))
   const {
     subtype: subtypeLabel,
     kindHint,
@@ -106,11 +122,11 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
     namingRow,
   } = inspection
   // Used by is shown when something refers to the file, or when the file is itself an engine file that emits references (so "nothing refers to it" can be said).
-  const breakdown = !isCode && uses.length > 0 ? await evaluateSceneBreakdown(payload, id) : null
-  const pbrSet = !isCode ? await detectPbrTextureSet(payload, { id, sourceId: String(file.sourceId), relPath: String(file.relPath), name: String(file.name) }).catch(() => null) : null
   const showUsedBy = used.rows.length > 0 || uses.length > 0 || inspection.emitsReferences
-  const linked = await loadLinkedFiles(payload, id, file.relPath, linksRow?.data)
-  const naming = await loadNamingView(payload, file.sourceId, namingRow?.data)
+  const [linked, naming] = await Promise.all([
+    loadLinkedFiles(payload, id, file.relPath, linksRow?.data),
+    loadNamingView(payload, file.sourceId, namingRow?.data),
+  ])
   const { tags, hidden } = tagData
   const isStale = tags.some((t) => t.name === STALE_TAG)
   const linksCount = versions.length + linked.madeFrom.length + linked.exportsTotal + uses.length + used.total

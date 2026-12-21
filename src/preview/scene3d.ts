@@ -204,7 +204,28 @@ export function createPreviewLoader(payload: Payload) {
     return data
   }
 
-  return { getFile, getMeta }
+  const preloadFiles = async (ids: readonly PreviewId[]): Promise<void> => {
+    const missing = [...new Set(ids.map(String))].filter((k) => !fileCache.has(k))
+    for (let i = 0; i < missing.length; i += 400) {
+      const chunk = missing.slice(i, i + 400)
+      const res = await payload
+        .find({
+          collection: 'files',
+          where: { id: { in: chunk } },
+          depth: 0,
+          limit: chunk.length,
+          pagination: false,
+          overrideAccess: true,
+        })
+        .catch(() => null)
+      for (const k of chunk) fileCache.set(k, null)
+      for (const d of res?.docs ?? []) {
+        fileCache.set(String(d.id), d as unknown as SceneFileRow)
+      }
+    }
+  }
+
+  return { getFile, getMeta, preloadFiles }
 }
 
 const keyId = (id: PreviewId) => (typeof id === 'string' || typeof id === 'number' ? String(id) : id)

@@ -112,8 +112,8 @@ function convertLeftToRightTransform(t: UnityNodeTransform): UnityNodeTransform 
   return out.position || out.quaternion || out.scale ? out : undefined
 }
 
-export function parseUnityScene3dYaml(text: string): UnityScene3dData | null {
-  const lines = text.split(/\r?\n/)
+export function parseUnityScene3dYaml(text: string, preSplitLines?: string[]): UnityScene3dData | null {
+  const lines = preSplitLines ?? text.split(/\r?\n/)
   const limit = Math.min(lines.length, MAX_UNITY_YAML_LINES)
   let truncated = lines.length > limit
 
@@ -314,16 +314,18 @@ export function parseUnityScene3dYaml(text: string): UnityScene3dData | null {
 
   // Topologically emit Transform nodes so parents precede children cleanly
   const emitted = new Set<string>()
-  const emitTf = (tfId: string, visiting = new Set<string>()) => {
+  const visiting = new Set<string>()
+  const emitTf = (tfId: string) => {
     if (emitted.has(tfId) || visiting.has(tfId) || nodes.length >= MAX_UNITY_SCENE_NODES) return
     const tf = transforms.get(tfId)
     if (!tf) return
     visiting.add(tfId)
     let parentIdx = -1
     if (tf.fatherId && tf.fatherId !== '0' && transforms.has(tf.fatherId)) {
-      emitTf(tf.fatherId, visiting)
+      emitTf(tf.fatherId)
       parentIdx = tfIdToNodeIdx.get(tf.fatherId) ?? -1
     }
+    visiting.delete(tfId)
     if (nodes.length >= MAX_UNITY_SCENE_NODES) {
       truncated = true
       return
@@ -348,7 +350,13 @@ export function parseUnityScene3dYaml(text: string): UnityScene3dData | null {
     emitted.add(tfId)
   }
 
-  for (const tfId of transforms.keys()) emitTf(tfId)
+  for (const tfId of transforms.keys()) {
+    if (nodes.length >= MAX_UNITY_SCENE_NODES) {
+      truncated = true
+      break
+    }
+    emitTf(tfId)
+  }
 
   for (const pf of prefabs) {
     if (nodes.length >= MAX_UNITY_SCENE_NODES) {

@@ -218,6 +218,9 @@ export function parseGettextPo(text: string, format: 'po' | 'pot'): Localization
   }
 }
 
+const UTF8_DECODER = new TextDecoder('utf-8')
+const UTF16LE_DECODER = new TextDecoder('utf-16le')
+
 function readFString(bytes: Uint8Array, dv: DataView, state: { pos: number }): string | null {
   if (state.pos + 4 > bytes.byteLength) return null
   const len = dv.getInt32(state.pos, true)
@@ -225,16 +228,13 @@ function readFString(bytes: Uint8Array, dv: DataView, state: { pos: number }): s
   if (len === 0) return ''
   if (len > 0) {
     if (len > 65_536 || state.pos + len > bytes.byteLength) return null
-    const end = state.pos + len - 1
-    let out = ''
-    for (let i = state.pos; i < end; i++) out += String.fromCharCode(bytes[i]!)
+    const out = UTF8_DECODER.decode(bytes.subarray(state.pos, state.pos + len - 1))
     state.pos += len
     return out
   }
   const units = -len
   if (units > 65_536 || units * 2 > bytes.byteLength - state.pos) return null
-  let out = ''
-  for (let i = 0; i < units - 1; i++) out += String.fromCharCode(dv.getUint16(state.pos + i * 2, true))
+  const out = UTF16LE_DECODER.decode(bytes.subarray(state.pos, state.pos + (units - 1) * 2))
   state.pos += units * 2
   return out
 }
@@ -286,7 +286,7 @@ export function parseUnrealLocres(bytes: Uint8Array): LocalizationMetadata {
   let translatedKeys = 0
   let missingKeys = 0
   let longestValueLength = 0
-  const strings: string[] = []
+  let strReadCount = 0
   for (let i = 0; i < strCount; i++) {
     const val = readFString(bytes, dv, strState)
     if (val === null) break
@@ -294,7 +294,7 @@ export function parseUnrealLocres(bytes: Uint8Array): LocalizationMetadata {
       if (strState.pos + 4 > bytes.byteLength) break
       strState.pos += 4 // refCount
     }
-    strings.push(val)
+    strReadCount++
     if (val.trim()) translatedKeys++
     else missingKeys++
     if (val.length > longestValueLength) longestValueLength = val.length
@@ -339,7 +339,7 @@ export function parseUnrealLocres(bytes: Uint8Array): LocalizationMetadata {
     }
   }
 
-  const totalKeys = totalEntries > 0 ? totalEntries : strings.length
+  const totalKeys = totalEntries > 0 ? totalEntries : strReadCount
   const warnings: string[] = []
   if (missingKeys > 0) warnings.push(`${missingKeys} localized string${missingKeys === 1 ? ' is' : 's are'} empty.`)
 

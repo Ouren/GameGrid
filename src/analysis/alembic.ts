@@ -4,6 +4,7 @@
  * Extracts format metadata, root child count (Ogawa), and bounded ASCII schema/metadata hits
  * without loading full geometry caches or any external SDK.
  */
+import { readRange } from './readRange'
 import type { AnalysisResult, Analyzer, FileDoc } from './types'
 
 export const ALEMBIC_MAX_BYTES = 2 * 1024 * 1024
@@ -208,8 +209,25 @@ export const alembicAnalyzer: Analyzer = {
   },
   async analyze({ file, access, signal }): Promise<AnalysisResult> {
     if (signal?.aborted) throw new Error('Alembic analysis aborted')
-    const bytes = await access.readBytes(file.id, ALEMBIC_MAX_BYTES)
+    const bytes = await access.readBytes(file.id, SCAN_BYTES)
     const meta = parseAlembicHeader(bytes, typeof file.size === 'number' ? file.size : undefined)
+    if (meta.container === 'ogawa' && meta.rootChildren === undefined && bytes.byteLength >= 16) {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      const rootOffset = dv.getUint32(12, true) * 0x1_0000_0000 + dv.getUint32(8, true)
+      if (
+        Number.isSafeInteger(rootOffset) &&
+        rootOffset >= SCAN_BYTES &&
+        rootOffset + 8 <= ALEMBIC_MAX_BYTES &&
+        typeof access.openRead === 'function'
+      ) {
+        const tail = await readRange(access, file.id, rootOffset, 8, signal).catch(() => null)
+        if (tail && tail.byteLength >= 8) {
+          const tdv = new DataView(tail.buffer, tail.byteOffset, tail.byteLength)
+          const count = tdv.getUint32(4, true) * 0x1_0000_0000 + tdv.getUint32(0, true)
+          if (Number.isSafeInteger(count) && count <= 1_000_000) meta.rootChildren = count
+        }
+      }
+    }
     const tags = ['alembic']
     if (meta.container === 'ogawa') tags.push('abc-ogawa')
     else if (meta.container === 'hdf5') tags.push('abc-hdf5')

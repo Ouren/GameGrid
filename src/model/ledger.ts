@@ -148,7 +148,14 @@ export async function exportProjectLedger(payload: Payload, projectId: number): 
 
   const sourceIds = sourcesRes.docs.map((s) => Number(s.id))
   const filesRes = sourceIds.length
-    ? await payload.find({ collection: 'files', where: { sourceId: { in: sourceIds.map(String) } }, limit: 0, pagination: false, depth: 0 })
+    ? await payload.find({
+        collection: 'files',
+        where: { sourceId: { in: sourceIds.map(String) } },
+        select: { relPath: true },
+        limit: 0,
+        pagination: false,
+        depth: 0,
+      })
     : { docs: [] }
   const filePathById = new Map<number, string>()
   for (const f of filesRes.docs) {
@@ -188,45 +195,94 @@ export async function exportProjectLedger(payload: Payload, projectId: number): 
   }
   versions.sort((a, b) => a.key.localeCompare(b.key))
 
-  // Version reviews
+  // Version reviews (depth: 0 + single batched profiles lookup)
   const versionIds = [...versionById.keys()]
+  const rawReviews: { versionId: number; status: ReviewStatus; note?: string; at: string; profileId: number }[] = []
+  const profileIds = new Set<number>()
   for (let i = 0; i < versionIds.length; i += CHUNK) {
     const revRes = await payload.find({
       collection: 'version-reviews',
       where: { version: { in: versionIds.slice(i, i + CHUNK) } },
       limit: 0,
       pagination: false,
-      depth: 1,
+      depth: 0,
     })
     for (const r of revRes.docs) {
-      const lv = versionById.get(idNum(r.version))
-      if (!lv) continue
-      const author =
-        r.profile && typeof r.profile === 'object' && 'name' in r.profile
-          ? String((r.profile as { name?: unknown }).name ?? '')
-          : undefined
-      lv.reviews.push({
+      const pid = idNum(r.profile)
+      if (pid > 0) profileIds.add(pid)
+      rawReviews.push({
+        versionId: idNum(r.version),
         status: (REVIEW_STATUSES as readonly string[]).includes(String(r.status)) ? (r.status as ReviewStatus) : 'pending',
         ...(typeof r.note === 'string' && r.note ? { note: r.note } : {}),
         at: String(r.at ?? ''),
-        ...(author ? { author } : {}),
+        profileId: pid,
       })
     }
+  }
+
+  // Notes scoped to project assets & versions (depth: 0)
+  const rawNotes: Record<string, unknown>[] = []
+  for (const [relTo, ids] of [
+    ['assets', assetIds] as const,
+    ['versions', versionIds] as const,
+  ]) {
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const slice = ids.slice(i, i + CHUNK)
+      const notesRes = await payload.find({
+        collection: 'notes',
+        where: {
+          and: [
+            { deleted: { not_equals: true } },
+            { 'target.relationTo': { equals: relTo } },
+            { 'target.value': { in: slice } },
+          ],
+        },
+        limit: 0,
+        pagination: false,
+        depth: 0,
+      })
+      for (const n of notesRes.docs) {
+        const pid = idNum(n.profile)
+        if (pid > 0) profileIds.add(pid)
+        rawNotes.push(n as unknown as Record<string, unknown>)
+      }
+    }
+  }
+
+  const profileNameById = new Map<number, string>()
+  const profileIdList = [...profileIds]
+  for (let i = 0; i < profileIdList.length; i += CHUNK) {
+    const pRes = await payload.find({
+      collection: 'profiles',
+      where: { id: { in: profileIdList.slice(i, i + CHUNK) } },
+      select: { name: true },
+      limit: CHUNK,
+      pagination: false,
+      depth: 0,
+    })
+    for (const p of pRes.docs) {
+      const name = String((p as { name?: unknown }).name ?? '')
+      if (name) profileNameById.set(Number(p.id), name)
+    }
+  }
+
+  for (const r of rawReviews) {
+    const lv = versionById.get(r.versionId)
+    if (!lv) continue
+    const author = r.profileId > 0 ? profileNameById.get(r.profileId) : undefined
+    lv.reviews.push({
+      status: r.status,
+      ...(r.note ? { note: r.note } : {}),
+      at: r.at,
+      ...(author ? { author } : {}),
+    })
   }
   for (const lv of versions) {
     lv.reviews.sort((a, b) => a.at.localeCompare(b.at) || a.status.localeCompare(b.status))
   }
 
-  // Notes on project assets & versions
   const notes: LedgerNote[] = []
-  const notesRes = await payload.find({
-    collection: 'notes',
-    where: { deleted: { not_equals: true } },
-    limit: 0,
-    pagination: false,
-    depth: 1,
-  })
-  for (const n of notesRes.docs) {
+  for (const n of rawNotes) {
     const t = n.target as { relationTo?: string; value?: unknown } | undefined
     if (!t || (t.relationTo !== 'assets' && t.relationTo !== 'versions')) continue
     const tid = idNum(t.value)
@@ -235,10 +291,8 @@ export async function exportProjectLedger(payload: Payload, projectId: number): 
     const targetKind = t.relationTo === 'assets' ? 'asset' : 'version'
     const plainText = noteDocToPlainText(n.body)
     const annParsed = n.annotation ? noteAnnotationSchema.safeParse(n.annotation) : null
-    const author =
-      n.profile && typeof n.profile === 'object' && 'name' in n.profile
-        ? String((n.profile as { name?: unknown }).name ?? 'Team')
-        : 'Team'
+    const pid = idNum(n.profile)
+    const author = (pid > 0 ? profileNameById.get(pid) : undefined) ?? 'Team'
     const createdAt = String(n.createdAt ?? '')
     const key = stableKey(`${targetKind}|${targetKey}|${plainText}`)
     const portableAnn = annParsed?.success
@@ -336,6 +390,76 @@ export async function exportProjectLedger(payload: Payload, projectId: number): 
     waivers,
     tagOverrides,
   }
+}
+
+/** Fast project ledger item counts for `teamLedger.inspectStatus` without full export/hashing. */
+export async function countProjectLedger(
+  payload: Payload,
+  projectId: number,
+): Promise<{ assets: number; versions: number; reviews: number; notes: number; waivers: number; tagOverrides: number }> {
+  const [assetsRes, sourcesRes] = await Promise.all([
+    payload.find({ collection: 'assets', where: { project: { equals: projectId } }, select: { project: true }, limit: 0, pagination: false, depth: 0 }),
+    payload.find({ collection: 'folder-sources', where: { project: { equals: projectId } }, select: { project: true }, limit: 0, pagination: false, depth: 0 }),
+  ])
+  const assetIds = assetsRes.docs.map((a) => Number(a.id))
+  const sourceIds = sourcesRes.docs.map((s) => String(s.id))
+  const versionIds: number[] = []
+  for (let i = 0; i < assetIds.length; i += CHUNK) {
+    const res = await payload.find({
+      collection: 'versions',
+      where: { asset: { in: assetIds.slice(i, i + CHUNK) } },
+      select: { number: true },
+      limit: 0,
+      pagination: false,
+      depth: 0,
+    })
+    for (const v of res.docs) versionIds.push(Number(v.id))
+  }
+  const fileIds: number[] = []
+  for (let i = 0; i < sourceIds.length; i += CHUNK) {
+    const res = await payload.find({
+      collection: 'files',
+      where: { sourceId: { in: sourceIds.slice(i, i + CHUNK) } },
+      select: { sourceId: true },
+      limit: 0,
+      pagination: false,
+      depth: 0,
+    })
+    for (const f of res.docs) fileIds.push(Number(f.id))
+  }
+
+  let reviews = 0
+  for (let i = 0; i < versionIds.length; i += CHUNK) {
+    const c = await payload.count({ collection: 'version-reviews', where: { version: { in: versionIds.slice(i, i + CHUNK) } } })
+    reviews += c.totalDocs
+  }
+  let notes = 0
+  for (const [relTo, ids] of [['assets', assetIds] as const, ['versions', versionIds] as const]) {
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const c = await payload.count({
+        collection: 'notes',
+        where: { and: [{ deleted: { not_equals: true } }, { 'target.relationTo': { equals: relTo } }, { 'target.value': { in: ids.slice(i, i + CHUNK) } }] },
+      })
+      notes += c.totalDocs
+    }
+  }
+  let waivers = 0
+  for (let i = 0; i < fileIds.length; i += CHUNK) {
+    const c = await payload.count({ collection: 'audit-waivers', where: { fileId: { in: fileIds.slice(i, i + CHUNK) } } })
+    waivers += c.totalDocs
+  }
+  let tagOverrides = 0
+  for (const [relTo, ids] of [['assets', assetIds] as const, ['versions', versionIds] as const, ['files', fileIds] as const]) {
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const c = await payload.count({
+        collection: 'tag-overrides',
+        where: { and: [{ 'target.relationTo': { equals: relTo } }, { 'target.value': { in: ids.slice(i, i + CHUNK) } }] },
+      })
+      tagOverrides += c.totalDocs
+    }
+  }
+
+  return { assets: assetIds.length, versions: versionIds.length, reviews, notes, waivers, tagOverrides }
 }
 
 /** Splits a ledger into deterministic Git-friendly JSON + JSONL files. */
@@ -545,16 +669,20 @@ export async function applyLedgerImport(
     }
   }
 
-  // 2. Versions & reviews
-  const existingVersionsRes = assetIdByKey.size
-    ? await payload.find({
-        collection: 'versions',
-        where: { asset: { in: [...assetIdByKey.values()] } },
-        limit: 0,
-        pagination: false,
-        depth: 0,
-      })
-    : { docs: [] }
+  // 2. Versions & reviews (chunked)
+  const existingVersionsDocs: Record<string, unknown>[] = []
+  const allAssetIdsForImport = [...assetIdByKey.values()]
+  for (let i = 0; i < allAssetIdsForImport.length; i += CHUNK) {
+    const vRes = await payload.find({
+      collection: 'versions',
+      where: { asset: { in: allAssetIdsForImport.slice(i, i + CHUNK) } },
+      limit: 0,
+      pagination: false,
+      depth: 0,
+    })
+    existingVersionsDocs.push(...(vRes.docs as unknown as Record<string, unknown>[]))
+  }
+  const existingVersionsRes = { docs: existingVersionsDocs }
 
   const versionIdByKey = new Map<string, number>()
   const versionReviewByKey = new Map<string, ReviewStatus>()
@@ -651,9 +779,43 @@ export async function applyLedgerImport(
     result.createdWaivers++
   }
 
-  // 5. Tag overrides
+  // 5. Tag overrides (pre-indexed to avoid N+1 lookups inside the loop)
   const tagIdByName = new Map<string, number>()
   for (const t of tagsRes.docs) tagIdByName.set(String(t.name), Number(t.id))
+  const existingOverrideByKey = new Map<string, { id: number | string; action?: unknown }>()
+  if (incoming.tagOverrides.length > 0) {
+    const neededTargetKeys = [
+      ...new Set(
+        incoming.tagOverrides
+          .map((o) => {
+            const relationTo = o.targetKind === 'asset' ? 'assets' : o.targetKind === 'version' ? 'versions' : 'files'
+            const targetId =
+              o.targetKind === 'asset'
+                ? assetIdByKey.get(o.targetKey)
+                : o.targetKind === 'version'
+                  ? versionIdByKey.get(o.targetKey)
+                  : fileIdByRelPath.get(o.targetKey)
+            return targetId ? `${relationTo}:${targetId}` : ''
+          })
+          .filter(Boolean),
+      ),
+    ]
+    for (let i = 0; i < neededTargetKeys.length; i += CHUNK) {
+      const oRes = await payload.find({
+        collection: 'tag-overrides',
+        where: { targetKey: { in: neededTargetKeys.slice(i, i + CHUNK) } },
+        select: { tag: true, targetKey: true, action: true },
+        limit: 0,
+        pagination: false,
+        depth: 0,
+      })
+      for (const row of oRes.docs) {
+        const tid = idNum(row.tag)
+        const tk = String((row as { targetKey?: unknown }).targetKey ?? '')
+        if (tid && tk) existingOverrideByKey.set(`${tid}:${tk}`, row)
+      }
+    }
+  }
   for (const o of incoming.tagOverrides) {
     const relationTo = o.targetKind === 'asset' ? 'assets' : o.targetKind === 'version' ? 'versions' : 'files'
     const targetId =
@@ -673,28 +835,25 @@ export async function applyLedgerImport(
       tagId = Number(createdTag.id)
       tagIdByName.set(o.tagName, tagId)
     }
-    const existing = await payload.find({
-      collection: 'tag-overrides',
-      where: { and: [{ tag: { equals: tagId } }, { targetKey: { equals: `${relationTo}:${targetId}` } }] },
-      limit: 1,
-      depth: 0,
-    })
-    if (existing.docs.length === 0) {
-      await payload.create({
+    const targetKey = `${relationTo}:${targetId}`
+    const lookupKey = `${tagId}:${targetKey}`
+    const cur = existingOverrideByKey.get(lookupKey)
+    if (!cur) {
+      const created = await payload.create({
         collection: 'tag-overrides',
         data: {
           tag: tagId,
           target: { relationTo, value: targetId },
-          targetKey: `${relationTo}:${targetId}`,
+          targetKey,
           action: o.action,
           ...(o.reason ? { reason: o.reason } : {}),
           at: o.at || new Date().toISOString(),
         },
         depth: 0,
       })
+      existingOverrideByKey.set(lookupKey, created)
       result.appliedTagOverrides++
     } else {
-      const cur = existing.docs[0]!
       if (cur.action !== o.action) {
         if (strategy === 'prefer-incoming') {
           await payload.update({

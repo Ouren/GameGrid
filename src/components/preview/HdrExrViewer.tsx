@@ -95,29 +95,43 @@ function HdrExrCanvas({ source, onRendered }: { source: HdrImageSource; onRender
     }
   }, [source.format, source.url])
 
+  const imageDataRef = useRef<{ w: number; h: number; data: ImageData } | null>(null)
+
   useEffect(() => {
     if (!decoded) return
     const canvas = canvasRef.current
     if (!canvas) return
-    if (canvas.width !== decoded.width) canvas.width = decoded.width
-    if (canvas.height !== decoded.height) canvas.height = decoded.height
     const ctx = canvas.getContext('2d')
     if (!ctx) {
       setError('2D canvas is unavailable in this browser.')
       return
     }
-    const rgba = tonemapHdrToRgba(decoded.data, decoded.width, decoded.height, decoded.channels, {
-      exposureEv,
-      mode,
-      flipY: decoded.flipY,
-    })
-    const imageData = ctx.createImageData(decoded.width, decoded.height)
-    imageData.data.set(rgba)
-    ctx.putImageData(imageData, 0, 0)
-    if (!renderedOnceRef.current) {
-      renderedOnceRef.current = true
-      onRenderedRef.current()
+    const draw = () => {
+      if (canvas.width !== decoded.width) canvas.width = decoded.width
+      if (canvas.height !== decoded.height) canvas.height = decoded.height
+      let cached = imageDataRef.current
+      if (!cached || cached.w !== decoded.width || cached.h !== decoded.height) {
+        cached = { w: decoded.width, h: decoded.height, data: ctx.createImageData(decoded.width, decoded.height) }
+        imageDataRef.current = cached
+      }
+      tonemapHdrToRgba(decoded.data, decoded.width, decoded.height, decoded.channels, {
+        exposureEv,
+        mode,
+        flipY: decoded.flipY,
+        out: cached.data.data,
+      })
+      ctx.putImageData(cached.data, 0, 0)
+      if (!renderedOnceRef.current) {
+        renderedOnceRef.current = true
+        onRenderedRef.current()
+      }
     }
+    if (!renderedOnceRef.current) {
+      draw()
+      return
+    }
+    const raf = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(raf)
   }, [decoded, exposureEv, mode])
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {

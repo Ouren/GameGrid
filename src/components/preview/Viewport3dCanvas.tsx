@@ -80,6 +80,7 @@ export function Viewport3dCanvas({
     <Canvas
       key={canvasKey}
       frameloop="demand"
+      resize={{ scroll: false, debounce: { scroll: 50, resize: 0 } }}
       shadows={shadows}
       camera={{ fov, position: cameraPosition }}
       gl={{ preserveDrawingBuffer: true, antialias: true, alpha: true }}

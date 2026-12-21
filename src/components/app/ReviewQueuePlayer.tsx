@@ -115,8 +115,9 @@ export function ReviewQueuePlayer({
     initialItem?.previewItems[0] ?? null,
   )
   const [sync, setSync] = useState(() => createViewSync())
-  const [liveCamera, setLiveCamera] = useState<Camera3DPose | null>(null)
+  const [cameraMatchesPose, setCameraMatchesPose] = useState(true)
   const liveCameraRef = useRef<Camera3DPose | null>(null)
+  const targetPoseRef = useRef<Camera3DPose | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLDivElement>(null)
   const replyInputRef = useRef<HTMLInputElement>(null)
@@ -136,7 +137,10 @@ export function ReviewQueuePlayer({
   useEffect(() => {
     const unsubCam = sync.camera.subscribe(PLAYER_SYNC_ID, (pose) => {
       liveCameraRef.current = pose
-      setLiveCamera(pose)
+      const target = targetPoseRef.current
+      if (!target) return
+      const next = cameraPoseClose(pose, target, 0.04)
+      setCameraMatchesPose((prev) => (prev === next ? prev : next))
     })
     return () => unsubCam()
   }, [sync])
@@ -149,7 +153,7 @@ export function ReviewQueuePlayer({
     setDraftFrame(undefined)
     setActiveNote(null)
     liveCameraRef.current = null
-    setLiveCamera(null)
+    setCameraMatchesPose(true)
     setSync(createViewSync())
   }, [])
 
@@ -248,7 +252,7 @@ export function ReviewQueuePlayer({
     if (ann.camera3d) {
       sync.camera.publish(PLAYER_SYNC_ID, ann.camera3d)
       liveCameraRef.current = ann.camera3d
-      setLiveCamera(ann.camera3d)
+      setCameraMatchesPose(true)
     }
     if (ann.timeS !== undefined) {
       sync.play.publish(PLAYER_SYNC_ID, { playing: false, time: ann.timeS })
@@ -448,6 +452,14 @@ export function ReviewQueuePlayer({
 
   const shownStrokes = activeNote ? (activeNote.ann.strokes ?? []) : draftStrokes
   const targetPose = activeNote ? activeNote.ann.camera3d : draftCamera3d
+  useEffect(() => {
+    targetPoseRef.current = targetPose ?? null
+    if (!targetPose || !liveCameraRef.current) {
+      setCameraMatchesPose(true)
+      return
+    }
+    setCameraMatchesPose(cameraPoseClose(liveCameraRef.current, targetPose, 0.04))
+  }, [targetPose])
   const is3D = is3DPreviewKind(activeFile?.source?.kind)
 
   // Video / sprite marks belong to the pinned time or frame: show them only on or near it.
@@ -472,9 +484,7 @@ export function ReviewQueuePlayer({
     }
   }, [pinTimeS, pinFrame, stageItemId, stageFileId])
 
-  const spatialOk = is3D
-    ? !targetPose || !liveCamera || cameraPoseClose(liveCamera, targetPose, 0.04)
-    : pinInRange
+  const spatialOk = is3D ? !targetPose || cameraMatchesPose : pinInRange
   const overlayVisible = drawing || (shownStrokes.length > 0 && spatialOk)
 
   if (queueIds.length === 0 || !item) {

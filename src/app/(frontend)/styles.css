@@ -4047,22 +4047,28 @@ button.gg-quake-tile {
 }
 
 .gg-textdoc-lines {
-  display: table;
-  min-width: 100%;
-  border-collapse: collapse;
+  display: flex;
+  flex-direction: column;
+  min-width: max-content;
+}
+
+.gg-textdoc[data-wrap='true'] .gg-textdoc-lines {
+  min-width: 0;
+  width: 100%;
 }
 
 .gg-textdoc-line {
-  display: table-row;
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
 }
 
 .gg-textdoc-gutter {
-  display: table-cell;
+  flex: 0 0 auto;
   user-select: none;
   text-align: right;
-  vertical-align: top;
   padding: 0 10px 0 8px;
-  min-width: 36px;
+  min-width: 44px;
   color: var(--gg-syn-gutter);
   background: var(--gg-syn-gutter-bg);
   border-right: 1px solid var(--gg-syn-line);
@@ -4070,13 +4076,14 @@ button.gg-quake-tile {
 }
 
 .gg-textdoc-code {
-  display: table-cell;
+  flex: 1 0 auto;
   padding: 0 12px;
   white-space: pre;
-  vertical-align: top;
 }
 
 .gg-textdoc[data-wrap='true'] .gg-textdoc-code {
+  flex: 1 1 0;
+  min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

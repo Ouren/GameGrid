@@ -2,7 +2,7 @@
 
 import { Button, Group, NativeSelect, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, TextInput } from '@mantine/core'
 import Link from 'next/link'
-import React, { useMemo, useState } from 'react'
+import React, { useDeferredValue, useMemo, useState } from 'react'
 
 import { FileThumb } from './FileThumb'
 
@@ -84,9 +84,11 @@ export function AssetsTable({
     [rows],
   )
 
+  const deferredQuery = useDeferredValue(query)
+
   const visible = useMemo(
-    () => filterAndSortAssets(rows, { query, type: typeFilter, status: statusFilter, sort }),
-    [rows, query, typeFilter, statusFilter, sort],
+    () => filterAndSortAssets(rows, { query: deferredQuery, type: typeFilter, status: statusFilter, sort }),
+    [rows, deferredQuery, typeFilter, statusFilter, sort],
   )
 
   const exportCsv = () => {

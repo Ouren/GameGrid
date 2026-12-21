@@ -16,6 +16,7 @@ import { toStorageSource } from '@/model/folderSources'
 import {
   applyLedgerImport,
   canonicalJson,
+  countProjectLedger,
   diffLedgers,
   exportProjectLedger,
   gameGridLedgerSchema,
@@ -189,8 +190,8 @@ export function createTeamLedger({ payload, git = createRealLedgerGitAdapter() }
     ): Promise<LedgerResult<{ project: LedgerProjectRef; localCounts: LedgerCounts; repos: GitRepoLedgerStatus[] }>> {
       try {
         const project = await resolveProject(payload, requestedProjectId)
-        const [localLedger, foundRepos] = await Promise.all([
-          exportProjectLedger(payload, project.id),
+        const [localCounts, foundRepos] = await Promise.all([
+          countProjectLedger(payload, project.id),
           git.listProjectRepos(payload, project.id),
         ])
         const repos: GitRepoLedgerStatus[] = []
@@ -206,7 +207,7 @@ export function createTeamLedger({ payload, git = createRealLedgerGitAdapter() }
             ...(read.ledger ? { remoteCounts: countsOf(read.ledger) } : {}),
           })
         }
-        return { ok: true, project, localCounts: countsOf(localLedger), repos }
+        return { ok: true, project, localCounts, repos }
       } catch {
         return fail('internal', 'Could not inspect team ledger.')
       }

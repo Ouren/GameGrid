@@ -474,7 +474,72 @@ export function detectVcsLockMarkers(
   return { gitLfsRoots, perforce, plastic }
 }
 
-/** Scans a single folder source for read-only binary locks across detected VCS providers. */
+async function existsSafeAsync(p: string): Promise<boolean> {
+  try {
+    await fs.promises.lstat(/* turbopackIgnore: true */ p)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function isDirSafeAsync(p: string): Promise<boolean> {
+  try {
+    return (await fs.promises.stat(/* turbopackIgnore: true */ p)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+async function gitAttributesUsesLfsAsync(dirAbs: string): Promise<boolean> {
+  const attrPath = path.join(/* turbopackIgnore: true */ dirAbs, '.gitattributes')
+  try {
+    const st = await fs.promises.stat(/* turbopackIgnore: true */ attrPath)
+    if (!st.isFile() || st.size > MAX_GITATTRIBUTES_BYTES) return false
+    const text = await fs.promises.readFile(/* turbopackIgnore: true */ attrPath, 'utf8')
+    return /\bfilter=lfs\b/i.test(text)
+  } catch {
+    return false
+  }
+}
+
+async function detectVcsLockMarkersAsync(
+  rootAbs: string,
+  gitSubRoots: readonly string[] = [],
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<VcsLockMarkers> {
+  const candidates = new Set<string>([''])
+  for (const sub of gitSubRoots) {
+    const norm = sub.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    if (!norm) continue
+    if (norm.includes('\u0000') || norm.split('/').some((seg) => seg === '..')) continue
+    candidates.add(norm)
+  }
+
+  const checkSub = async (rel: string): Promise<string | null> => {
+    const workDir = rel ? path.join(/* turbopackIgnore: true */ rootAbs, ...rel.split('/')) : rootAbs
+    if (!isInsideRoot(rootAbs, workDir) || !(await isDirSafeAsync(workDir))) return null
+    const dotGit = path.join(/* turbopackIgnore: true */ workDir, '.git')
+    if (!(await existsSafeAsync(dotGit))) return null
+    const lfsDir = path.join(/* turbopackIgnore: true */ dotGit, 'lfs')
+    if ((await isDirSafeAsync(lfsDir)) || (await gitAttributesUsesLfsAsync(workDir))) return rel
+    return null
+  }
+
+  const [gitHits, p4c, p4i, p4t, plastic] = await Promise.all([
+    Promise.all([...candidates].map(checkSub)),
+    existsSafeAsync(path.join(/* turbopackIgnore: true */ rootAbs, '.p4config')),
+    existsSafeAsync(path.join(/* turbopackIgnore: true */ rootAbs, '.p4ignore')),
+    existsSafeAsync(path.join(/* turbopackIgnore: true */ rootAbs, 'p4config.txt')),
+    isDirSafeAsync(path.join(/* turbopackIgnore: true */ rootAbs, '.plastic')),
+  ])
+
+  const gitLfsRoots = gitHits.filter((r): r is string => r !== null)
+  const perforce = p4c || p4i || p4t || Boolean(env.P4CLIENT && env.P4CLIENT.trim())
+  return { gitLfsRoots, perforce, plastic }
+}
+
+/** Scans a single folder source for read-only binary locks across detected VCS providers concurrently. */
 export async function scanSourceVcsLocks(
   source: FolderSource,
   opts?: {
@@ -490,13 +555,13 @@ export async function scanSourceVcsLocks(
   } catch {
     return { locks: [], providers: [] }
   }
-  if (!isDirSafe(rootAbs)) {
+  if (!(await isDirSafeAsync(rootAbs))) {
     return { locks: [], providers: [] }
   }
 
   const env = opts?.env ?? process.env
   const runCmd = opts?.runCmd ?? defaultVcsCommandRunner
-  const markers = detectVcsLockMarkers(rootAbs, opts?.gitSubRoots, env)
+  const markers = await detectVcsLockMarkersAsync(rootAbs, opts?.gitSubRoots, env)
   if (!markers.gitLfsRoots.length && !markers.perforce && !markers.plastic) {
     return { locks: [], providers: [] }
   }
@@ -505,115 +570,137 @@ export async function scanSourceVcsLocks(
   const providers: VcsProviderStatus[] = []
   const cmdOpts = { cwd: rootAbs, timeoutMs: DEFAULT_TIMEOUT_MS, maxBuffer: DEFAULT_MAX_BUFFER }
 
+  const tasks: Promise<void>[] = []
+
   if (markers.gitLfsRoots.length > 0) {
-    const lfsLocks: VcsLockEntry[] = []
-    let available = true
-    let error: string | undefined
+    tasks.push(
+      (async () => {
+        const lfsLocks: VcsLockEntry[] = []
+        let available = true
+        let error: string | undefined
+        let missingCli = false
 
-    for (const rel of markers.gitLfsRoots) {
-      const workDir = rel ? path.join(/* turbopackIgnore: true */ rootAbs, ...rel.split('/')) : rootAbs
-      const optsHere = { ...cmdOpts, cwd: workDir }
-      let res = await runCmd('git', ['lfs', 'locks', '--verify', '--json'], optsHere)
-      if (!res.ok) {
-        if (res.code === 'ENOENT' || /not a git command/i.test(res.stderr)) {
-          available = false
-          error = 'git-lfs not installed'
-          break
-        }
-        // Offline / unreachable remote: fall back once to local cache of locks.
-        res = await runCmd('git', ['lfs', 'locks', '--local', '--json'], optsHere)
-        if (!res.ok) {
-          if (res.code === 'ENOENT' || /not a git command/i.test(res.stderr)) {
-            available = false
-            error = 'git-lfs not installed'
-          } else {
-            available = false
-            error = cleanVcsText(res.stderr || 'Could not read Git LFS locks', 120)
+        const scanOneRoot = async (rel: string): Promise<void> => {
+          if (missingCli) return
+          const workDir = rel ? path.join(/* turbopackIgnore: true */ rootAbs, ...rel.split('/')) : rootAbs
+          const optsHere = { ...cmdOpts, cwd: workDir }
+          let res = await runCmd('git', ['lfs', 'locks', '--verify', '--json'], optsHere)
+          if (!res.ok) {
+            if (res.code === 'ENOENT' || /not a git command/i.test(res.stderr)) {
+              available = false
+              missingCli = true
+              error = 'git-lfs not installed'
+              return
+            }
+            res = await runCmd('git', ['lfs', 'locks', '--local', '--json'], optsHere)
+            if (!res.ok) {
+              available = false
+              if (res.code === 'ENOENT' || /not a git command/i.test(res.stderr)) {
+                missingCli = true
+                error = 'git-lfs not installed'
+              } else {
+                error = cleanVcsText(res.stderr || 'Could not read Git LFS locks', 120)
+              }
+              return
+            }
           }
-          continue
+          lfsLocks.push(...parseGitLfsLocks(res.stdout, source.id, rel))
         }
-      }
-      lfsLocks.push(...parseGitLfsLocks(res.stdout, source.id, rel))
-    }
 
-    locks.push(...lfsLocks)
-    providers.push({
-      provider: 'git-lfs',
-      sourceId: source.id,
-      sourceName: source.name,
-      detected: true,
-      available,
-      lockCount: lfsLocks.length,
-      ...(error ? { error } : {}),
-    })
+        const LFS_CONCURRENCY = 4
+        for (let i = 0; i < markers.gitLfsRoots.length && !missingCli; i += LFS_CONCURRENCY) {
+          await Promise.all(markers.gitLfsRoots.slice(i, i + LFS_CONCURRENCY).map(scanOneRoot))
+        }
+
+        locks.push(...lfsLocks)
+        providers.push({
+          provider: 'git-lfs',
+          sourceId: source.id,
+          sourceName: source.name,
+          detected: true,
+          available,
+          lockCount: lfsLocks.length,
+          ...(error ? { error } : {}),
+        })
+      })(),
+    )
   }
 
   if (markers.perforce) {
-    const res = await runCmd('p4', ['-ztag', 'opened', '-a', '...'], cmdOpts)
-    if (!res.ok) {
-      const error =
-        res.code === 'ENOENT'
-          ? 'p4 CLI not installed'
-          : res.code === 'ETIMEDOUT'
-            ? 'Perforce query timed out'
-            : cleanVcsText(res.stderr || 'Could not read Perforce opened files', 120)
-      providers.push({
-        provider: 'perforce',
-        sourceId: source.id,
-        sourceName: source.name,
-        detected: true,
-        available: false,
-        lockCount: 0,
-        error,
-      })
-    } else {
-      const p4Locks = parsePerforceZtagOpened(res.stdout, source.id, rootAbs, os, env.P4USER)
-      locks.push(...p4Locks)
-      providers.push({
-        provider: 'perforce',
-        sourceId: source.id,
-        sourceName: source.name,
-        detected: true,
-        available: true,
-        lockCount: p4Locks.length,
-      })
-    }
+    tasks.push(
+      (async () => {
+        const res = await runCmd('p4', ['-ztag', 'opened', '-a', '...'], cmdOpts)
+        if (!res.ok) {
+          const error =
+            res.code === 'ENOENT'
+              ? 'p4 CLI not installed'
+              : res.code === 'ETIMEDOUT'
+                ? 'Perforce query timed out'
+                : cleanVcsText(res.stderr || 'Could not read Perforce opened files', 120)
+          providers.push({
+            provider: 'perforce',
+            sourceId: source.id,
+            sourceName: source.name,
+            detected: true,
+            available: false,
+            lockCount: 0,
+            error,
+          })
+        } else {
+          const p4Locks = parsePerforceZtagOpened(res.stdout, source.id, rootAbs, os, env.P4USER)
+          locks.push(...p4Locks)
+          providers.push({
+            provider: 'perforce',
+            sourceId: source.id,
+            sourceName: source.name,
+            detected: true,
+            available: true,
+            lockCount: p4Locks.length,
+          })
+        }
+      })(),
+    )
   }
 
   if (markers.plastic) {
-    let res = await runCmd('cm', ['lock', 'list', '--format={owner}\t{status}\t{item}'], cmdOpts)
-    if (!res.ok && res.code !== 'ENOENT' && /format|unknown option|invalid option/i.test(res.stderr)) {
-      res = await runCmd('cm', ['lock', 'list'], cmdOpts)
-    }
-    if (!res.ok) {
-      const error =
-        res.code === 'ENOENT'
-          ? 'Unity VCS (cm) CLI not installed'
-          : res.code === 'ETIMEDOUT'
-            ? 'Unity VCS query timed out'
-            : cleanVcsText(res.stderr || 'Could not read Unity VCS locks', 120)
-      providers.push({
-        provider: 'plastic',
-        sourceId: source.id,
-        sourceName: source.name,
-        detected: true,
-        available: false,
-        lockCount: 0,
-        error,
-      })
-    } else {
-      const plasticLocks = parsePlasticLocks(res.stdout, source.id, '', env.PLASTIC_USER)
-      locks.push(...plasticLocks)
-      providers.push({
-        provider: 'plastic',
-        sourceId: source.id,
-        sourceName: source.name,
-        detected: true,
-        available: true,
-        lockCount: plasticLocks.length,
-      })
-    }
+    tasks.push(
+      (async () => {
+        let res = await runCmd('cm', ['lock', 'list', '--format={owner}\t{status}\t{item}'], cmdOpts)
+        if (!res.ok && res.code !== 'ENOENT' && /format|unknown option|invalid option/i.test(res.stderr)) {
+          res = await runCmd('cm', ['lock', 'list'], cmdOpts)
+        }
+        if (!res.ok) {
+          const error =
+            res.code === 'ENOENT'
+              ? 'Unity VCS (cm) CLI not installed'
+              : res.code === 'ETIMEDOUT'
+                ? 'Unity VCS query timed out'
+                : cleanVcsText(res.stderr || 'Could not read Unity VCS locks', 120)
+          providers.push({
+            provider: 'plastic',
+            sourceId: source.id,
+            sourceName: source.name,
+            detected: true,
+            available: false,
+            lockCount: 0,
+            error,
+          })
+        } else {
+          const plasticLocks = parsePlasticLocks(res.stdout, source.id, '', env.PLASTIC_USER)
+          locks.push(...plasticLocks)
+          providers.push({
+            provider: 'plastic',
+            sourceId: source.id,
+            sourceName: source.name,
+            detected: true,
+            available: true,
+            lockCount: plasticLocks.length,
+          })
+        }
+      })(),
+    )
   }
 
+  await Promise.all(tasks)
   return { locks, providers }
 }

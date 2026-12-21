@@ -146,7 +146,11 @@ function ShaderStage({
 
   useEffect(() => {
     redraw(true)
-  }, [built, prefs, playing, speed, uniformTick, redraw])
+  }, [built, prefs, playing, speed, redraw])
+
+  useEffect(() => {
+    if (uniformTick > 0) invalidate()
+  }, [uniformTick, invalidate])
 
   // Verify WebGL2 compilation diagnostics cleanly once rendered
   useEffect(() => {

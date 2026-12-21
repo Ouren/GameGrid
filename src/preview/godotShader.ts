@@ -159,6 +159,7 @@ export async function godotShaderMaterialSource(
     file.id,
     extResources,
     texSlots,
+    refs,
   )
 
   // Case 1: External `.gdshader` referenced via `ext_resource` (resolved by path or uid://)

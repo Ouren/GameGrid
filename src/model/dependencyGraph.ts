@@ -380,8 +380,7 @@ export async function loadWorkspaceGraphIndex(
       client.execute({
         sql: `SELECT r.source_file_id AS fid, COUNT(*) AS n
               FROM file_references r
-              JOIN files f ON f.id = CAST(r.source_file_id AS INTEGER)
-                AND r.source_file_id NOT GLOB '*[^0-9]*' AND r.source_file_id != ''
+              JOIN files f ON r.source_file_id = CAST(f.id AS TEXT)
               WHERE f.source_id IN (${srcPlaceholders})
                 AND f.status = 'present'
                 AND f.class != 'code'
@@ -392,8 +391,7 @@ export async function loadWorkspaceGraphIndex(
       client.execute({
         sql: `SELECT r.target_file_id AS fid, COUNT(*) AS n
               FROM file_references r
-              JOIN files f ON f.id = CAST(r.target_file_id AS INTEGER)
-                AND r.target_file_id NOT GLOB '*[^0-9]*' AND r.target_file_id != ''
+              JOIN files f ON r.target_file_id = CAST(f.id AS TEXT)
               WHERE f.source_id IN (${srcPlaceholders})
                 AND f.status = 'present'
                 AND f.class != 'code'

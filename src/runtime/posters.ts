@@ -10,10 +10,11 @@ import { getJobQueue } from '../jobs'
 import { posterCacheKey } from '../preview/poster'
 import {
   eligibleBaseHex,
-  isCandidatePosterable,
   POSTER_MAX_BYTES,
   posterHexForCandidate,
+  resolvePosterPage,
   type PosterCandidate,
+  type ResolvedPosterCandidate,
 } from '../preview/posterPolicy'
 import type { CacheStore } from '../storage'
 import { parseId } from './fileResponse'
@@ -99,12 +100,10 @@ export async function handlePosterFailed(payload: Payload, req: Request): Promis
 
 export const posterHexFor = posterHexForCandidate
 
-async function needsPoster(payload: Payload, cache: CacheStore, f: Candidate): Promise<boolean> {
-  const baseHex = eligible(f)
-  if (!baseHex) return false
-  if (!(await isCandidatePosterable(payload, f))) return false
-  const hex = await posterHexFor(payload, f)
-  if (!hex || isDone(hex) || isHeldBack(hex)) return false
+async function needsPoster(cache: CacheStore, resolved: ResolvedPosterCandidate | undefined): Promise<boolean> {
+  if (!resolved || !resolved.posterable || !resolved.hex) return false
+  const hex = resolved.hex
+  if (isDone(hex) || isHeldBack(hex)) return false
   const key = posterCacheKey(hex)
   if (!key) return false
   if (await cache.has(key)) {
@@ -147,11 +146,21 @@ export async function handlePostersPending(payload: Payload, req: Request): Prom
   if (!cache) return Response.json({ items: [] }, { headers })
   const items: { fileRecordId: number | string }[] = []
   const seen = new Set<string>()
-  const take = async (f: Candidate): Promise<boolean> => {
-    const key = String(f.id)
-    if (seen.has(key)) return items.length >= limit
-    seen.add(key)
-    if (await needsPoster(payload, cache, f)) items.push({ fileRecordId: f.id })
+  const takeBatch = async (docs: readonly Candidate[]): Promise<boolean> => {
+    const fresh = docs.filter((d) => {
+      const k = String(d.id)
+      if (seen.has(k)) return false
+      seen.add(k)
+      return eligible(d) !== null
+    })
+    if (fresh.length === 0) return items.length >= limit
+    const resolvedMap = await resolvePosterPage(payload, fresh)
+    for (const d of fresh) {
+      if (await needsPoster(cache, resolvedMap.get(String(d.id)))) {
+        items.push({ fileRecordId: d.id })
+        if (items.length >= limit) return true
+      }
+    }
     return items.length >= limit
   }
 
@@ -168,15 +177,13 @@ export async function handlePostersPending(payload: Payload, req: Request): Prom
         depth: 0,
       })
       const byId = new Map(found.docs.map((d) => [String(d.id), d]))
-      for (const id of priority) {
-        const d = byId.get(id)
-        if (d && (await take(d))) return Response.json({ items }, { headers })
-      }
+      const ordered = priority.map((id) => byId.get(id)).filter((d): d is NonNullable<typeof d> => Boolean(d))
+      if (await takeBatch(ordered)) return Response.json({ items }, { headers })
     }
     // 2. Everything else, most recently added first, stopping as soon as there are enough.
     for (let page = 1; page <= MAX_PAGES; page++) {
       const r = await payload.find({ collection: 'files', where: BASE, sort: '-id', limit: PAGE, page, depth: 0, pagination: true })
-      for (const d of r.docs) if (await take(d)) return Response.json({ items }, { headers })
+      if (await takeBatch(r.docs)) return Response.json({ items }, { headers })
       if (!r.hasNextPage) break
     }
   } catch {

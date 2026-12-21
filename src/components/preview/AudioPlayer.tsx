@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 
 import { Hint } from '@/components/app/PageHeader'
 import { usePrefs } from '@/prefs/PrefsProvider'
@@ -86,8 +86,8 @@ function cacheWaveform(url: string, metrics: ClientAudioMetrics): void {
   clientWaveformCache.set(url, metrics)
 }
 
-/** The analyzer's peaks as bars, the played part and the loop region marked. Click to seek when duration is known. */
-function Waveform({
+/** Static waveform paths clipped cleanly by progress (2–3 SVG paths instead of 128–256 rect nodes per frame). */
+const Waveform = memo(function Waveform({
   peaks,
   progress,
   loop,
@@ -101,6 +101,22 @@ function Waveform({
   onSeek?: (fraction: number) => void
 }) {
   const n = peaks.length
+  const clipId = useId()
+  const { allPath, clippedPath } = useMemo(() => {
+    const allParts: string[] = []
+    const clipParts: string[] = []
+    for (let i = 0; i < n; i++) {
+      const h = Math.max(1, (peaks[i]! / 255) * 30)
+      const x = (i + 0.1).toFixed(2)
+      const y = (32 - h).toFixed(2)
+      const d = `M${x},${y}h0.8v${(h * 2).toFixed(2)}h-0.8z`
+      allParts.push(d)
+      if (clippedBins?.has(i)) clipParts.push(d)
+    }
+    return { allPath: allParts.join(''), clippedPath: clipParts.join('') }
+  }, [peaks, n, clippedBins])
+
+  const playedW = progress * n
   return (
     <svg
       aria-hidden="true"
@@ -120,27 +136,19 @@ function Waveform({
       }
       style={{ display: 'block', width: '100%', height: 64, cursor: onSeek ? 'pointer' : undefined }}
     >
+      <defs>
+        <clipPath id={clipId}>
+          <rect x={0} y={0} width={playedW} height={64} />
+        </clipPath>
+      </defs>
       {loop ? <rect x={loop.from * n} y={0} width={(loop.to - loop.from) * n} height={64} fill="currentColor" opacity={0.1} /> : null}
-      {peaks.map((p, i) => {
-        const h = Math.max(1, (p / 255) * 30)
-        const played = i / n < progress
-        const clipped = clippedBins?.has(i) ?? false
-        return (
-          <rect
-            key={i}
-            x={i + 0.1}
-            y={32 - h}
-            width={0.8}
-            height={h * 2}
-            fill={clipped ? '#dc2626' : played ? 'var(--mantine-primary-color-filled, #3b6fd6)' : 'currentColor'}
-            opacity={clipped || played ? 1 : 0.45}
-          />
-        )
-      })}
-      <line x1={progress * n} y1={0} x2={progress * n} y2={64} stroke="var(--mantine-primary-color-filled, #3b6fd6)" strokeWidth={0.8} opacity={0.85} />
+      <path d={allPath} fill="currentColor" opacity={0.45} />
+      {playedW > 0 ? <path d={allPath} fill="var(--mantine-primary-color-filled, #3b6fd6)" clipPath={`url(#${clipId})`} /> : null}
+      {clippedPath ? <path d={clippedPath} fill="#dc2626" /> : null}
+      <line x1={playedW} y1={0} x2={playedW} y2={64} stroke="var(--mantine-primary-color-filled, #3b6fd6)" strokeWidth={0.8} opacity={0.85} />
     </svg>
   )
-}
+})
 
 /**
  * The browser's own <audio>, with our controls: play/pause, a scrubber, a time readout, loop, a loop
@@ -243,15 +251,20 @@ export function AudioPlayer({
     else if (el.readyState >= 1) queueMicrotask(loaded)
   }, [loaded])
 
-  // While playing: follow the position every frame, and keep to the loop region.
+  // While playing: keep to the loop region every frame and throttle React state updates to ~15 Hz.
   useEffect(() => {
     const el = ref.current
     if (!el || !playing) return
     let handle = 0
+    let lastReported = -1
     const tick = () => {
       const back = loopJump(el.currentTime, source.loop, loopRegion)
       if (back !== undefined) el.currentTime = back
-      setTime(el.currentTime)
+      const cur = el.currentTime
+      if (Math.abs(cur - lastReported) >= 0.06 || lastReported < 0) {
+        lastReported = cur
+        setTime(cur)
+      }
       handle = requestAnimationFrame(tick)
     }
     handle = requestAnimationFrame(tick)
@@ -319,6 +332,19 @@ export function AudioPlayer({
     seek(to)
   }
 
+  const serverSummary = useMemo(
+    () => (source.peaks ? summarizeServerPeaks(source.peaks) : null),
+    [source.peaks],
+  )
+  const clippedSet = useMemo(
+    () => new Set(clientMetrics ? clientMetrics.clippedBins : (serverSummary?.clippedBins ?? [])),
+    [clientMetrics, serverSummary],
+  )
+  const handleWaveformSeek = useCallback(
+    (frac: number) => seek(frac * duration),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seek only closes over stable refs/state setters
+    [duration],
+  )
   if (failed)
     return (
       <div data-testid="audio-player" data-failed="true">
@@ -329,8 +355,6 @@ export function AudioPlayer({
   const progress = duration > 0 ? Math.min(1, time / duration) : 0
   const loopMark = source.loop && duration > 0 ? { from: source.loop.startS / duration, to: Math.min(1, source.loop.endS / duration) } : undefined
   const effectivePeaks = source.peaks ?? clientMetrics?.peaks
-  const serverSummary = source.peaks ? summarizeServerPeaks(source.peaks) : null
-  const clippedSet = new Set(clientMetrics ? clientMetrics.clippedBins : (serverSummary?.clippedBins ?? []))
   const peakDbfs = clientMetrics ? clientMetrics.peakDbfs : (serverSummary?.peakDbfs ?? null)
   const rmsDbfs = clientMetrics?.rmsDbfs ?? null
   const clippedSamples = clientMetrics?.clippedSamples ?? 0
@@ -362,7 +386,7 @@ export function AudioPlayer({
           progress={progress}
           loop={loopMark}
           clippedBins={clippedSet}
-          onSeek={duration > 0 ? (frac) => seek(frac * duration) : undefined}
+          onSeek={duration > 0 ? handleWaveformSeek : undefined}
         />
       ) : null}
       {peakDbfs !== null ? (

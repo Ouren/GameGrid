@@ -90,16 +90,35 @@ export async function buildPortableReviewPack(
   const versionsRes = await payload.find({
     collection: 'versions',
     where: { id: { in: versionIds } },
-    depth: 1,
+    depth: 0,
     limit: versionIds.length,
     pagination: false,
   })
   const versionById = new Map<number, Record<string, unknown>>()
+  const assetIds = new Set<number>()
   for (const v of versionsRes.docs) {
     versionById.set(Number(v.id), v as unknown as Record<string, unknown>)
+    const aid = idNum(v.asset)
+    if (Number.isSafeInteger(aid) && aid > 0) assetIds.add(aid)
   }
 
-  // Collect primary file per version + profile names cache
+  const assetById = new Map<number, { name: string; assetType: string }>()
+  const assetIdArr = [...assetIds]
+  for (let i = 0; i < assetIdArr.length; i += CHUNK) {
+    const res = await payload.find({
+      collection: 'assets',
+      where: { id: { in: assetIdArr.slice(i, i + CHUNK) } },
+      select: { name: true, assetType: true },
+      depth: 0,
+      limit: CHUNK,
+      pagination: false,
+    })
+    for (const a of res.docs) {
+      assetById.set(Number(a.id), { name: String(a.name ?? ''), assetType: String(a.assetType ?? 'other') })
+    }
+  }
+
+  // Collect file IDs across versions, then narrow `file-metadata` strictly to primary files.
   const allFileIds = new Set<number>()
   for (const v of versionsRes.docs) {
     for (const f of v.files ?? []) {
@@ -114,6 +133,7 @@ export async function buildPortableReviewPack(
     const res = await payload.find({
       collection: 'files',
       where: { id: { in: fileIdArr.slice(i, i + CHUNK) } },
+      select: { name: true, ext: true, assetType: true, size: true, status: true, class: true, checksum: true },
       depth: 0,
       limit: CHUNK,
       pagination: false,
@@ -121,12 +141,27 @@ export async function buildPortableReviewPack(
     for (const f of res.docs) fileById.set(Number(f.id), f as unknown as Record<string, unknown>)
   }
 
+  const primaryByVersionId = new Map<number, Record<string, unknown>>()
+  const primaryFileIds = new Set<string>()
+  for (const vid of versionIds) {
+    const v = versionById.get(vid)
+    if (!v) continue
+    const rawFiles = Array.isArray(v.files)
+      ? (v.files.map(idNum).map((fid) => fileById.get(fid)).filter(Boolean) as Record<string, unknown>[])
+      : []
+    const primary = rawFiles.find((f) => f.status === 'present' && f.class !== 'code')
+    if (primary) {
+      primaryByVersionId.set(vid, primary)
+      primaryFileIds.add(String(primary.id))
+    }
+  }
+
   const metaByFileId = new Map<number, { analyzer: string; data?: unknown; error?: string | null }[]>()
-  const strFileIds = fileIdArr.map(String)
-  for (let i = 0; i < strFileIds.length; i += CHUNK) {
+  const strPrimaryIds = [...primaryFileIds]
+  for (let i = 0; i < strPrimaryIds.length; i += CHUNK) {
     const res = await payload.find({
       collection: 'file-metadata',
-      where: { fileRecordId: { in: strFileIds.slice(i, i + CHUNK) } },
+      where: { fileRecordId: { in: strPrimaryIds.slice(i, i + CHUNK) } },
       select: { fileRecordId: true, analyzer: true, data: true, error: true },
       depth: 0,
       limit: 0,
@@ -189,15 +224,37 @@ export async function buildPortableReviewPack(
   let embeddedThumbCount = 0
   const items: ReviewPackItem[] = []
 
+  // Prefetch thumbnails in parallel with bounded concurrency (keeping deterministic order & byte cap).
+  const prefetchedThumbs = new Map<number, Uint8Array>()
+  if (cache) {
+    const thumbJobs: { vid: number; key: string }[] = []
+    for (const vid of versionIds) {
+      const primary = primaryByVersionId.get(vid)
+      if (!primary || typeof primary.checksum !== 'string') continue
+      const key = thumbnailKeyFor(primary.checksum)
+      if (key) thumbJobs.push({ vid, key })
+    }
+    for (let i = 0; i < thumbJobs.length; i += 8) {
+      const batch = thumbJobs.slice(i, i + 8)
+      await Promise.all(
+        batch.map(async ({ vid, key }) => {
+          const bytes = await cache.get(key).catch(() => null)
+          if (bytes && bytes.byteLength > 0 && bytes.byteLength <= MAX_THUMB_BYTES) {
+            prefetchedThumbs.set(vid, bytes)
+          }
+        }),
+      )
+    }
+  }
+
   for (const vid of versionIds) {
     const v = versionById.get(vid)
     if (!v) continue
-    const assetObj = v.asset && typeof v.asset === 'object' ? (v.asset as Record<string, unknown>) : null
-    const assetName = String(assetObj?.name ?? `Asset ${idNum(v.asset)}`)
-    const assetType = String(assetObj?.assetType ?? 'other')
-    const rawFiles = Array.isArray(v.files) ? v.files.map(idNum).map((fid) => fileById.get(fid)).filter(Boolean) as Record<string, unknown>[] : []
-    const visibleFiles = rawFiles.filter((f) => f.status === 'present' && f.class !== 'code')
-    const primary = visibleFiles[0]
+    const aid = idNum(v.asset)
+    const assetMeta = assetById.get(aid)
+    const assetName = assetMeta?.name || `Asset ${aid}`
+    const assetType = assetMeta?.assetType || 'other'
+    const primary = primaryByVersionId.get(vid)
 
     const specs: ReviewPackSpecChip[] = []
     let thumbnailDataUri: string | undefined
@@ -214,16 +271,11 @@ export async function buildPortableReviewPack(
       if (s.durationS) specs.push({ label: 'Duration', value: `${s.durationS.toFixed(1)}s` })
       if (s.sizeBytes) specs.push({ label: 'File', value: formatBytesCompact(s.sizeBytes) })
 
-      if (cache && typeof primary.checksum === 'string' && totalEmbedBytes < MAX_PACK_EMBED_BYTES) {
-        const key = thumbnailKeyFor(primary.checksum)
-        if (key) {
-          const thumbBytes = await cache.get(key).catch(() => null)
-          if (thumbBytes && thumbBytes.byteLength > 0 && thumbBytes.byteLength <= MAX_THUMB_BYTES && totalEmbedBytes + thumbBytes.byteLength <= MAX_PACK_EMBED_BYTES) {
-            totalEmbedBytes += thumbBytes.byteLength
-            embeddedThumbCount++
-            thumbnailDataUri = `data:image/webp;base64,${Buffer.from(thumbBytes).toString('base64')}`
-          }
-        }
+      const thumbBytes = prefetchedThumbs.get(vid)
+      if (thumbBytes && totalEmbedBytes + thumbBytes.byteLength <= MAX_PACK_EMBED_BYTES) {
+        totalEmbedBytes += thumbBytes.byteLength
+        embeddedThumbCount++
+        thumbnailDataUri = `data:image/webp;base64,${Buffer.from(thumbBytes).toString('base64')}`
       }
     }
 

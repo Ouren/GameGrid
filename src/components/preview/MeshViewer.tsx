@@ -269,7 +269,7 @@ function Model({ loaded, playback, prefs, diagnostics, resetTick, onFirstFrame, 
       <group ref={turntableGroup}>
         <primitive object={loaded.scene} />
       </group>
-      <Lighting prefs={prefs} radius={loaded.radius} />
+      <Lighting prefs={prefs} radius={loaded.radius} dynamicShadows={diagnostics.turntable || (playback.playing && playback.clips.length > 0)} />
       {prefs.grid && <gridHelper args={[loaded.radius * 8, 16, '#777777', '#444444']} position-y={lift} />}
       {prefs.axes && <axesHelper args={[loaded.radius * 1.2]} position-y={lift * 2} />}
       <OrbitControls
@@ -440,7 +440,11 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
     setPlaying(!still)
     if (still) setSeek((s) => ({ t: 0, n: (s?.n ?? 0) + 1 }))
   }
-  const playback: ModelPlayback = { clips: clipObjects, clip: activeClip, playing, loop, speed, seek, setTime: (t) => { time.current = t }, onEnded: () => setPlaying(false) }
+  const setTime = useCallback((t: number) => {
+    time.current = t
+  }, [])
+  const handleEnded = useCallback(() => setPlaying(false), [])
+  const playback: ModelPlayback = { clips: clipObjects, clip: activeClip, playing, loop, speed, seek, setTime, onEnded: handleEnded }
 
   if (loaded?.empty) return <p role="status">This file has no geometry to preview (for example a skeleton or animation only).</p>
   if (error) return <p role="alert">{error}</p>

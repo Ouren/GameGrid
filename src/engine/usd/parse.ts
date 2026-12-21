@@ -219,6 +219,24 @@ export function parseUsdaText(text: string): UsdMeta {
       continue
     }
 
+    // Fast-path dense numeric vertex/UV/normal/index array lines that carry no prim defs, props, refs, or braces.
+    if (
+      !activeMat &&
+      !inSubLayers &&
+      !inPayloads &&
+      !inReferences &&
+      line.indexOf('{') === -1 &&
+      line.indexOf('}') === -1 &&
+      line.indexOf('@') === -1 &&
+      line.indexOf('=') === -1 &&
+      line.indexOf('variantSet') === -1 &&
+      line.indexOf('def ') === -1 &&
+      line.indexOf('over ') === -1 &&
+      line.indexOf('class ') === -1
+    ) {
+      continue
+    }
+
     const defMatch = PRIM_DEF_RE.exec(line)
     if (defMatch) {
       primCount++

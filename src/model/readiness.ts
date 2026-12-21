@@ -15,7 +15,7 @@ import { evaluateFileBudget, type BudgetEvaluation } from './budgets'
 import { getActiveBudgets } from './budgetsActive'
 import { extractFileSpecs, type FileSpecs } from './fileSpecs'
 import { SIDECAR_KINDS, traverseReferences } from './references'
-import { reviewStatusForFiles, type ReviewStatus } from './review'
+import { reviewStatusForFiles, type FileReview, type ReviewStatus } from './review'
 import { effectiveTagNamesFor, targetKeyOf } from './tags'
 import { chunked } from './tx'
 
@@ -307,13 +307,43 @@ async function loadMetaByFileIds(payload: Payload, ids: readonly string[]): Prom
   return out
 }
 
+export interface LevelReadinessSharedContext {
+  sources: Awaited<ReturnType<typeof projectSources>>
+  staleTagMap: Awaited<ReturnType<typeof effectiveTagNamesFor>>
+  activeBudgets: Awaited<ReturnType<typeof getActiveBudgets>>
+  fileCache: Map<string, RawFileDoc>
+  metaCache: Map<string, RawMetaRow[]>
+  reviewCache: Map<string, FileReview>
+}
+
+/** Preloads project-wide context once for multi-level callers such as `evaluateProjectBuildGate`. */
+export async function createLevelReadinessContext(
+  payload: Payload,
+  projectId: string | number,
+): Promise<LevelReadinessSharedContext> {
+  const [sources, staleTagMap, activeBudgets] = await Promise.all([
+    projectSources(payload, projectId),
+    effectiveTagNamesFor(payload, [{ value: STALE_TAG, exact: true }]),
+    getActiveBudgets(payload, projectId),
+  ])
+  return {
+    sources,
+    staleTagMap,
+    activeBudgets,
+    fileCache: new Map(),
+    metaCache: new Map(),
+    reviewCache: new Map(),
+  }
+}
+
 /** Computes transitive dependency approval progress and performance budget rollups for one level. */
 export async function evaluateLevelReadiness(
   payload: Payload,
   projectId: string | number,
   levelFileId: string | number,
+  shared?: LevelReadinessSharedContext,
 ): Promise<LevelReadinessReport | null> {
-  const sources = await projectSources(payload, projectId)
+  const sources = shared ? shared.sources : await projectSources(payload, projectId)
   const sourceIds = new Set(sources.map((s) => String(s.id)))
   if (!sourceIds.size) return null
 
@@ -395,13 +425,32 @@ export async function evaluateLevelReadiness(
     else sourceImportsBySource.set(edge.sourceFileId, [edge.targetFileId])
   }
 
-  const [filesById, metaByFileId, reviewMap, staleTagMap, activeBudgets] = await Promise.all([
-    loadFilesByIds(payload, [...graph.nodeIds, ...sourceImportTargetIds]),
-    loadMetaByFileIds(payload, graph.nodeIds),
-    reviewStatusForFiles(payload, graph.nodeIds),
-    effectiveTagNamesFor(payload, [{ value: STALE_TAG, exact: true }]),
-    getActiveBudgets(payload, projectId),
+  const needFileIds = [...new Set([...graph.nodeIds, ...sourceImportTargetIds])]
+  const missingFiles = shared ? needFileIds.filter((id) => !shared.fileCache.has(id)) : needFileIds
+  const missingMeta = shared ? graph.nodeIds.filter((id) => !shared.metaCache.has(id)) : graph.nodeIds
+  const missingReviews = shared ? graph.nodeIds.filter((id) => !shared.reviewCache.has(id)) : graph.nodeIds
+
+  const [fetchedFiles, fetchedMeta, fetchedReviews, staleTagMap, activeBudgets] = await Promise.all([
+    missingFiles.length > 0 ? loadFilesByIds(payload, missingFiles) : Promise.resolve(new Map<string, RawFileDoc>()),
+    missingMeta.length > 0 ? loadMetaByFileIds(payload, missingMeta) : Promise.resolve(new Map<string, RawMetaRow[]>()),
+    missingReviews.length > 0
+      ? reviewStatusForFiles(payload, missingReviews)
+      : Promise.resolve(new Map<string, FileReview>()),
+    shared ? Promise.resolve(shared.staleTagMap) : effectiveTagNamesFor(payload, [{ value: STALE_TAG, exact: true }]),
+    shared ? Promise.resolve(shared.activeBudgets) : getActiveBudgets(payload, projectId),
   ])
+
+  let filesById = fetchedFiles
+  let metaByFileId = fetchedMeta
+  let reviewMap = fetchedReviews
+  if (shared) {
+    for (const [k, v] of fetchedFiles) shared.fileCache.set(k, v)
+    for (const [k, v] of fetchedMeta) shared.metaCache.set(k, v)
+    for (const [k, v] of fetchedReviews) shared.reviewCache.set(k, v)
+    filesById = shared.fileCache
+    metaByFileId = shared.metaCache
+    reviewMap = shared.reviewCache
+  }
 
   const missingPathSet = new Set<string>()
   for (const edge of graph.missingEdges) {

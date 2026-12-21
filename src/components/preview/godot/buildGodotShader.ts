@@ -244,6 +244,16 @@ export async function buildGodotShaderScene(
 
   const worldLightDir = new THREE.Vector3()
   const normalMat = new THREE.Matrix3()
+  const scratchUp = new THREE.Vector3(0, 1, 0)
+  const scratchViewDir = new THREE.Vector3()
+  const builtinTexCache = new Map<BuiltinTestTexture, THREE.Texture>()
+  const getBuiltinTestTex = (kind: BuiltinTestTexture): THREE.Texture => {
+    const existing = builtinTexCache.get(kind)
+    if (existing) return existing
+    const created = trackTex(makeTestTexture(kind))
+    builtinTexCache.set(kind, created)
+    return created
+  }
 
   return {
     ok: true,
@@ -263,8 +273,7 @@ export async function buildGodotShaderScene(
       setSamplerTestTexture: (uniformName, kind) => {
         const slot = material.uniforms[uniformName]
         if (!slot) return
-        const next = trackTex(makeTestTexture(kind))
-        slot.value = next
+        slot.value = getBuiltinTestTex(kind)
         if (uniformName === 'TEXTURE' && material.uniforms.TEXTURE_PIXEL_SIZE) {
           material.uniforms.TEXTURE_PIXEL_SIZE.value.set(1 / 256, 1 / 256)
         }
@@ -273,10 +282,10 @@ export async function buildGodotShaderScene(
         const preset = LIGHTING_PRESET_DATA[prefs.lighting.preset]
         const rotRad = (prefs.lighting.rotationDeg * Math.PI) / 180
         worldLightDir.set(preset.key.position[0], preset.key.position[1], preset.key.position[2]).normalize()
-        worldLightDir.applyAxisAngle(new THREE.Vector3(0, 1, 0), rotRad)
+        worldLightDir.applyAxisAngle(scratchUp, rotRad)
         normalMat.getNormalMatrix(camera.matrixWorldInverse)
-        const viewDir = worldLightDir.clone().applyMatrix3(normalMat).normalize()
-        material.uniforms._ggLightDirView!.value.copy(viewDir)
+        scratchViewDir.copy(worldLightDir).applyMatrix3(normalMat).normalize()
+        material.uniforms._ggLightDirView!.value.copy(scratchViewDir)
         material.uniforms._ggLightColor!.value.set(preset.key.color)
         material.uniforms._ggLightIntensity!.value = preset.key.intensity * 1.4
         material.uniforms._ggEnvIntensity!.value = preset.environmentIntensity

@@ -9,7 +9,7 @@ import type { Payload } from 'payload'
 
 import { AUDIT_META } from '../audits/meta'
 import type { AuditGateAlert, LevelShipSummary, ProjectBuildGate, ShipVerdict } from './buildGateView'
-import { evaluateLevelReadiness, listProjectLevels } from './readiness'
+import { createLevelReadinessContext, evaluateLevelReadiness, listProjectLevels } from './readiness'
 
 export { formatBuildGateMarkdown } from './buildGateView'
 export type { AuditGateAlert, LevelShipSummary, ProjectBuildGate, ShipVerdict } from './buildGateView'
@@ -62,7 +62,8 @@ export async function evaluateProjectBuildGate(
 
   const slice = allLevels.slice(0, maxLevels)
   const truncatedLevels = allLevels.length > slice.length
-  const reports = await Promise.all(slice.map((lvl) => evaluateLevelReadiness(payload, projectId, lvl.id)))
+  const sharedReadiness = slice.length > 0 ? await createLevelReadinessContext(payload, projectId) : undefined
+  const reports = await Promise.all(slice.map((lvl) => evaluateLevelReadiness(payload, projectId, lvl.id, sharedReadiness)))
 
   const unapprovedSet = new Set<number>()
   let totalMissing = 0

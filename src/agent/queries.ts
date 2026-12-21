@@ -350,15 +350,23 @@ export async function agentReviewSummary(payload: Payload, projectIdParam?: numb
   if (assetIds.length === 0) {
     return { projectId, counts: { approved: 0, pending: 0, 'needs-changes': 0 }, queue: [] }
   }
-  const versions = await payload.find({
-    collection: 'versions',
-    where: { asset: { in: assetIds } },
-    sort: '-id',
-    limit: 500,
-    pagination: false,
-    depth: 0,
-    overrideAccess: true,
-  })
+  const versionDocs: { id: number | string; asset?: unknown; number?: unknown; reviewStatus?: unknown; description?: unknown }[] = []
+  for (let i = 0; i < assetIds.length; i += 400) {
+    const chunk = assetIds.slice(i, i + 400)
+    const page = await payload.find({
+      collection: 'versions',
+      where: { asset: { in: chunk } },
+      select: { asset: true, number: true, reviewStatus: true, description: true },
+      sort: '-id',
+      limit: 500,
+      pagination: false,
+      depth: 0,
+      overrideAccess: true,
+    })
+    versionDocs.push(...page.docs)
+  }
+  versionDocs.sort((a, b) => Number(b.id) - Number(a.id))
+  const versions = { docs: versionDocs.slice(0, 500) }
   const counts = { approved: 0, pending: 0, 'needs-changes': 0 }
   const queue: { id: number; assetId: number | null; number: number; reviewStatus: string; untrusted: { assetName: string; description: string } }[] = []
   for (const v of versions.docs) {
@@ -483,24 +491,22 @@ export async function agentListNotes(
   payload: Payload,
   opts: { targetType?: string | null; targetId?: number | null; limit: number },
 ) {
-  const where: Record<string, unknown> = { deleted: { not_equals: true } }
+  const clauses: Record<string, unknown>[] = [{ deleted: { not_equals: true } }]
+  if (opts.targetType) clauses.push({ 'target.relationTo': { equals: opts.targetType } })
+  if (opts.targetId !== null && opts.targetId !== undefined) clauses.push({ 'target.value': { equals: opts.targetId } })
+  const where = clauses.length === 1 ? clauses[0]! : { and: clauses }
   const res = await payload.find({
     collection: 'notes',
     where: where as never,
     sort: '-id',
-    limit: opts.targetType || opts.targetId ? 200 : opts.limit,
+    limit: opts.limit,
     depth: 0,
     overrideAccess: true,
   })
-  const filtered = res.docs.filter((n) => {
-    const t = n.target as { relationTo?: string; value?: unknown } | null | undefined
-    if (opts.targetType && t?.relationTo !== opts.targetType) return false
-    if (opts.targetId !== null && opts.targetId !== undefined && relId(t?.value) !== opts.targetId) return false
-    return true
-  })
+  const filtered = res.docs
   return {
     total: filtered.length,
-    items: filtered.slice(0, opts.limit).map((n) => {
+    items: filtered.map((n) => {
       const t = n.target as { relationTo?: string; value?: unknown } | null | undefined
       return {
         id: Number(n.id),

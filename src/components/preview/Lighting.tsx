@@ -2,7 +2,7 @@
 
 import { ContactShadows, Environment, Lightformer } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js'
@@ -19,10 +19,17 @@ interface CachedHdriEntry {
 
 /** Per-renderer PMREM cache so switching presets or rotating the sky never reloads the .hdr file. */
 const hdriCache = new WeakMap<THREE.WebGLRenderer, Map<string, CachedHdriEntry>>()
+/** Per-renderer cached RoomEnvironment PMREM target so lighting slider ticks never rebake it. */
+const roomEnvCache = new WeakMap<THREE.WebGLRenderer, THREE.WebGLRenderTarget>()
 const contextLostHooked = new WeakSet<HTMLCanvasElement>()
 
-/** Disposes all cached HDRI PMREM render targets for `gl` and clears its cache entries. */
+/** Disposes all cached HDRI and RoomEnvironment PMREM render targets for `gl` and clears its cache entries. */
 export function disposeHdriCache(gl: THREE.WebGLRenderer): void {
+  const roomTarget = roomEnvCache.get(gl)
+  if (roomTarget) {
+    roomEnvCache.delete(gl)
+    roomTarget.dispose()
+  }
   const byUrl = hdriCache.get(gl)
   if (!byUrl) return
   hdriCache.delete(gl)
@@ -33,6 +40,25 @@ export function disposeHdriCache(gl: THREE.WebGLRenderer): void {
     } else {
       entry.promise.then((target) => target.dispose()).catch(() => undefined)
     }
+  }
+}
+
+function getRoomEnvTarget(gl: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
+  if (gl.domElement && !contextLostHooked.has(gl.domElement)) {
+    contextLostHooked.add(gl.domElement)
+    gl.domElement.addEventListener('webglcontextlost', () => disposeHdriCache(gl), { once: true })
+  }
+  const cached = roomEnvCache.get(gl)
+  if (cached) return cached
+  const pmrem = new THREE.PMREMGenerator(gl)
+  const room = new RoomEnvironment()
+  try {
+    const target = pmrem.fromScene(room, 0.04)
+    roomEnvCache.set(gl, target)
+    return target
+  } finally {
+    pmrem.dispose()
+    room.dispose()
   }
 }
 
@@ -119,21 +145,20 @@ function HdriEnv({
   const gl = useThree((s) => s.gl)
   const scene = useThree((s) => s.scene)
   const invalidate = useThree((s) => s.invalidate)
+  const [tex, setTex] = useState<THREE.Texture | null>(null)
 
   useEffect(() => {
     let cancelled = false
-    let ownedTex: THREE.Texture | null = null
     setEnvPending(gl, true)
     loadHdriTarget(gl, url)
       .then((target) => {
         if (cancelled) return
-        ownedTex = target.texture
-        setSceneEnvironment(scene, target.texture, showBackground, rotationRad, intensity, backgroundBlur)
+        setTex(target.texture)
         setEnvPending(gl, false)
-        invalidate()
       })
       .catch(() => {
         if (!cancelled) {
+          setTex(null)
           setEnvPending(gl, false)
           onError(url)
         }
@@ -141,17 +166,28 @@ function HdriEnv({
     return () => {
       cancelled = true
       setEnvPending(gl, false)
-      if (ownedTex && scene.environment === ownedTex) {
+    }
+  }, [gl, url, onError])
+
+  useEffect(() => {
+    if (!tex) return
+    setSceneEnvironment(scene, tex, showBackground, rotationRad, intensity, backgroundBlur)
+    invalidate()
+  }, [scene, invalidate, tex, showBackground, rotationRad, intensity, backgroundBlur])
+
+  useEffect(() => {
+    return () => {
+      if (tex && scene.environment === tex) {
         setSceneEnvironment(scene, null, false, 0, 1, 0)
         invalidate()
       }
     }
-  }, [gl, scene, invalidate, url, showBackground, rotationRad, intensity, backgroundBlur, onError])
+  }, [scene, invalidate, tex])
 
   return null
 }
 
-/** Procedural fallback for the neutral look: three.js RoomEnvironment, generated in the browser. */
+/** Procedural fallback for the neutral look: three.js RoomEnvironment, generated once and cached per renderer. */
 export function RoomEnv({
   rotationRad,
   showBackground,
@@ -165,20 +201,23 @@ export function RoomEnv({
 }) {
   const gl = useThree((s) => s.gl)
   const scene = useThree((s) => s.scene)
+  const invalidate = useThree((s) => s.invalidate)
+  const tex = useMemo(() => getRoomEnvTarget(gl).texture, [gl])
+
   useEffect(() => {
-    const pmrem = new THREE.PMREMGenerator(gl)
-    const room = new RoomEnvironment()
-    const target = pmrem.fromScene(room, 0.04)
-    setSceneEnvironment(scene, target.texture, showBackground, rotationRad, intensity, backgroundBlur)
+    setSceneEnvironment(scene, tex, showBackground, rotationRad, intensity, backgroundBlur)
+    invalidate()
+  }, [scene, invalidate, tex, showBackground, rotationRad, intensity, backgroundBlur])
+
+  useEffect(() => {
     return () => {
-      // Only clear what is still ours: when switching to a Lightformer preset its Environment has
-      // already set scene.environment (layout effect) before this passive cleanup runs.
-      if (scene.environment === target.texture) setSceneEnvironment(scene, null, false, 0)
-      target.dispose()
-      pmrem.dispose()
-      room.dispose()
+      if (scene.environment === tex) {
+        setSceneEnvironment(scene, null, false, 0)
+        invalidate()
+      }
     }
-  }, [gl, scene, showBackground, rotationRad, intensity, backgroundBlur])
+  }, [scene, invalidate, tex])
+
   return null
 }
 
@@ -192,7 +231,17 @@ function lightDebug(): 'key' | 'env' | null {
  * Lights, environment, ground and shadows for one preset. The model sits centred on the origin with its
  * lowest point at y = 0 (MeshViewer does that), so the ground and shadows are at y = 0.
  */
-export function Lighting({ prefs, radius }: { prefs: ViewportPrefs; radius: number }) {
+export function Lighting({
+  prefs,
+  radius,
+  dynamicShadows = false,
+  contactShadowKey,
+}: {
+  prefs: ViewportPrefs
+  radius: number
+  dynamicShadows?: boolean
+  contactShadowKey?: string | number
+}) {
   const { preset: id, source = 'hdri', rotationDeg, envIntensity = 1, backgroundBlur = 0.15, shadows, ground, showEnvironment } = prefs.lighting
   const preset = LIGHTING_PRESET_DATA[id]
   const rot = rotationDeg * DEG
@@ -272,7 +321,18 @@ export function Lighting({ prefs, radius }: { prefs: ViewportPrefs; radius: numb
           </mesh>
         )
       )}
-      {shadows === 'contact' && <ContactShadows position={[0, lift, 0]} opacity={0.55} scale={radius * 6} blur={2.5} far={radius * 2} resolution={512} />}
+      {shadows === 'contact' && (
+        <ContactShadows
+          key={contactShadowKey}
+          frames={dynamicShadows ? Infinity : 1}
+          position={[0, lift, 0]}
+          opacity={0.55}
+          scale={radius * 6}
+          blur={2.5}
+          far={radius * 2}
+          resolution={512}
+        />
+      )}
     </>
   )
 }

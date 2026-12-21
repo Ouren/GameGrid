@@ -80,38 +80,45 @@ export async function loadAssetVersionProgression(payload: Payload, assetId: num
   const metaByFile = new Map<string, { analyzer: string; data?: unknown; error?: string | null }[]>()
 
   if (fileIds.length > 0) {
-    const [filesRes, metaRes] = await Promise.all([
-      payload.find({
-        collection: 'files',
-        where: { id: { in: fileIds } },
-        limit: 0,
-        pagination: false,
-        depth: 0,
-      }),
-      payload.find({
-        collection: 'file-metadata',
-        where: { fileRecordId: { in: fileIds.map(String) } },
-        limit: 0,
-        pagination: false,
-        depth: 0,
-      }),
-    ])
-    for (const f of filesRes.docs) {
-      filesById.set(Number(f.id), {
-        ext: String(f.ext ?? ''),
-        assetType: String(f.assetType ?? ''),
-        size: Number(f.size ?? 0),
-        isCode: f.class === 'code',
-      })
-    }
-    for (const m of metaRes.docs) {
-      const k = String(m.fileRecordId)
-      const list = metaByFile.get(k) ?? []
-      list.push({ analyzer: String(m.analyzer), data: m.data, error: m.error })
-      metaByFile.set(k, list)
+    const CHUNK = 400
+    for (let i = 0; i < fileIds.length; i += CHUNK) {
+      const part = fileIds.slice(i, i + CHUNK)
+      const [filesRes, metaRes] = await Promise.all([
+        payload.find({
+          collection: 'files',
+          where: { id: { in: part } },
+          select: { ext: true, assetType: true, size: true, class: true },
+          limit: part.length,
+          pagination: false,
+          depth: 0,
+        }),
+        payload.find({
+          collection: 'file-metadata',
+          where: { fileRecordId: { in: part.map(String) } },
+          select: { fileRecordId: true, analyzer: true, data: true, error: true },
+          limit: 0,
+          pagination: false,
+          depth: 0,
+        }),
+      ])
+      for (const f of filesRes.docs) {
+        filesById.set(Number(f.id), {
+          ext: String(f.ext ?? ''),
+          assetType: String(f.assetType ?? ''),
+          size: Number(f.size ?? 0),
+          isCode: f.class === 'code',
+        })
+      }
+      for (const m of metaRes.docs) {
+        const k = String(m.fileRecordId)
+        const list = metaByFile.get(k) ?? []
+        list.push({ analyzer: String(m.analyzer), data: m.data, error: m.error })
+        metaByFile.set(k, list)
+      }
     }
   }
 
+  const specsCache = new Map<number, ReturnType<typeof extractFileSpecs>>()
   const inputs: VersionSpecInput[] = versionsRes.docs.map((v) => {
     const fids = [...new Set((v.files ?? []).map(idOf).filter((id): id is number => id !== null))]
     let totalBytes = 0
@@ -123,7 +130,11 @@ export async function loadAssetVersionProgression(payload: Payload, assetId: num
       if (!f) continue
       totalBytes += f.size
       if (f.isCode) continue
-      const specs = extractFileSpecs({ ext: f.ext, assetType: f.assetType, size: f.size }, metaByFile.get(String(fid)) ?? [])
+      let specs = specsCache.get(fid)
+      if (!specs) {
+        specs = extractFileSpecs({ ext: f.ext, assetType: f.assetType, size: f.size }, metaByFile.get(String(fid)) ?? [])
+        specsCache.set(fid, specs)
+      }
       if (specs.triangles) totalTriangles += specs.triangles
       if (specs.estimatedVramBytes) totalVramBytes += specs.estimatedVramBytes
     }

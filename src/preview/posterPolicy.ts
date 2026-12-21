@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto'
 
 import type { Payload } from 'payload'
 
-import { usesOf } from '@/model/references'
+import { outgoingForMany, usesOf } from '@/model/references'
 
 const MB = 1024 * 1024
 
@@ -184,4 +184,159 @@ export async function posterHexForCandidate(payload: Payload, f: PosterCandidate
     .sort()
   if (depHashes.length === 0) return baseHex
   return createHash('sha256').update(baseHex).update('\0').update(depHashes.join('\0')).digest('hex')
+}
+
+const POSTER_POLICY_TTL_MS = 60_000
+const POSTER_POLICY_MAX_CACHE = 20_000
+const G_POLICY = globalThis as unknown as {
+  __ggPosterPolicyCache?: Map<string, { at: number; posterable: boolean; hex: string | null }>
+}
+const policyCache = () => (G_POLICY.__ggPosterPolicyCache ??= new Map())
+
+/** Clears the bounded TTL cache for poster eligibility and composite hex resolution. */
+export function clearPosterPolicyCache(): void {
+  policyCache().clear()
+}
+
+export interface ResolvedPosterCandidate {
+  posterable: boolean
+  hex: string | null
+}
+
+/**
+ * Batched page-level eligibility + composite cache-hex resolver for `/runtime/posters/pending`.
+ * Uses a bounded TTL cache keyed by `${id}:${baseHex}` and collapses uncached engine candidates
+ * into at most 1 `file-metadata` query + 1 `outgoingForMany` call + 1 dependency `files` query.
+ */
+export async function resolvePosterPage(
+  payload: Payload,
+  candidates: readonly PosterCandidate[],
+): Promise<Map<string, ResolvedPosterCandidate>> {
+  const out = new Map<string, ResolvedPosterCandidate>()
+  if (candidates.length === 0) return out
+  const cache = policyCache()
+  const now = Date.now()
+  if (cache.size > POSTER_POLICY_MAX_CACHE) cache.clear()
+
+  const uncachedEngine: { f: PosterCandidate; idStr: string; ext: string; baseHex: string; analyzer: string }[] = []
+  for (const f of candidates) {
+    const idStr = String(f.id)
+    const baseHex = eligibleBaseHex(f)
+    if (!baseHex) {
+      out.set(idStr, { posterable: false, hex: null })
+      continue
+    }
+    const ext = (f.ext ?? '').toLowerCase()
+    const analyzer = POSTER_ENGINE_ANALYZER[ext]
+    if (!analyzer) {
+      out.set(idStr, { posterable: POSTER_EXTENSIONS.has(ext), hex: baseHex })
+      continue
+    }
+    const cacheKey = `${idStr}:${baseHex}`
+    const hit = cache.get(cacheKey)
+    if (hit && now - hit.at < POSTER_POLICY_TTL_MS) {
+      out.set(idStr, { posterable: hit.posterable, hex: hit.hex })
+      continue
+    }
+    uncachedEngine.push({ f, idStr, ext, baseHex, analyzer })
+  }
+
+  if (uncachedEngine.length === 0) return out
+
+  // 1. Batch fetch file-metadata for all uncached engine candidates in the page.
+  const engineIds = [...new Set(uncachedEngine.map((c) => c.idStr))]
+  const analyzers = [...new Set(uncachedEngine.map((c) => c.analyzer))]
+  const metaRes = await payload
+    .find({
+      collection: 'file-metadata',
+      where: { and: [{ fileRecordId: { in: engineIds } }, { analyzer: { in: analyzers } }] },
+      select: { fileRecordId: true, analyzer: true, data: true, error: true },
+      limit: Math.max(engineIds.length * analyzers.length, engineIds.length),
+      pagination: false,
+      depth: 0,
+      overrideAccess: true,
+    })
+    .catch(() => null)
+  const metaByKey = new Map<string, { data?: unknown; error?: string | null }>()
+  for (const doc of metaRes?.docs ?? []) {
+    const row = doc as { fileRecordId?: unknown; analyzer?: unknown; data?: unknown; error?: string | null }
+    metaByKey.set(`${String(row.fileRecordId)}:${String(row.analyzer)}`, row)
+  }
+
+  const eligibleEngine: typeof uncachedEngine = []
+  for (const entry of uncachedEngine) {
+    const row = metaByKey.get(`${entry.idStr}:${entry.analyzer}`)
+    const ok =
+      Boolean(row && !row.error && row.data && typeof row.data === 'object') &&
+      isPosterMetaEligible(entry.ext, row!.data as Record<string, unknown>)
+    if (!ok) {
+      cache.set(`${entry.idStr}:${entry.baseHex}`, { at: now, posterable: false, hex: null })
+      out.set(entry.idStr, { posterable: false, hex: null })
+      continue
+    }
+    eligibleEngine.push(entry)
+  }
+
+  if (eligibleEngine.length === 0) return out
+
+  // 2. Batch fetch outgoing references for all eligible engine candidates.
+  const refsBySource = await outgoingForMany(
+    payload,
+    eligibleEngine.map((e) => e.idStr),
+  ).catch(() => new Map())
+
+  const depIdsByFile = new Map<string, string[]>()
+  const allDepIds = new Set<string>()
+  for (const entry of eligibleEngine) {
+    const rawRefs = (refsBySource.get(entry.idStr) ?? []) as { kind: string; targetFileId?: string | null }[]
+    const depIds = [
+      ...new Set(
+        rawRefs
+          .filter((r) => POSTER_DEP_REF_KINDS.has(r.kind) && r.targetFileId)
+          .map((r) => String(r.targetFileId)),
+      ),
+    ].slice(0, 64)
+    depIdsByFile.set(entry.idStr, depIds)
+    for (const d of depIds) allDepIds.add(d)
+  }
+
+  // 3. Batch fetch dependency checksums (only present files).
+  const checksumById = new Map<string, string>()
+  const depList = [...allDepIds]
+  for (let i = 0; i < depList.length; i += 400) {
+    const chunk = depList.slice(i, i + 400)
+    const depsRes = await payload
+      .find({
+        collection: 'files',
+        where: { id: { in: chunk } },
+        select: { checksum: true, status: true },
+        limit: chunk.length,
+        pagination: false,
+        depth: 0,
+        overrideAccess: true,
+      })
+      .catch(() => null)
+    for (const d of depsRes?.docs ?? []) {
+      const row = d as { id: string | number; status?: unknown; checksum?: unknown }
+      if (row.status === 'present' && row.checksum) {
+        checksumById.set(String(row.id), String(row.checksum))
+      }
+    }
+  }
+
+  for (const entry of eligibleEngine) {
+    const depIds = depIdsByFile.get(entry.idStr) ?? []
+    const depHashes = depIds
+      .map((did) => checksumById.get(did) ?? '')
+      .filter(Boolean)
+      .sort()
+    const hex =
+      depHashes.length === 0
+        ? entry.baseHex
+        : createHash('sha256').update(entry.baseHex).update('\0').update(depHashes.join('\0')).digest('hex')
+    cache.set(`${entry.idStr}:${entry.baseHex}`, { at: now, posterable: true, hex })
+    out.set(entry.idStr, { posterable: true, hex })
+  }
+
+  return out
 }

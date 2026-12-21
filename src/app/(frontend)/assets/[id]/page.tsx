@@ -36,8 +36,8 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
   const asset = await payload.findByID({ collection: 'assets', id, depth: 0 }).catch(() => null)
   if (!asset) notFound()
 
-  const notes = await loadNotes(payload, 'assets', id)
-  const [versions, defs, tasks, activity, progression] = await Promise.all([
+  const [notes, versions, defs, tasks, activity, progression] = await Promise.all([
+    loadNotes(payload, 'assets', id),
     payload.find({ collection: 'versions', where: { asset: { equals: id } }, sort: '-number', limit: 200, depth: 0 }),
     fieldDefsFor(payload, 'assets'),
     loadTaskData(payload, { assetId: id }),

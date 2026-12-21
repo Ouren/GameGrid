@@ -1,3 +1,4 @@
+import { promisify } from 'node:util'
 import zlib from 'node:zlib'
 
 import { isBlenderMagic, MAX_BLEND_BYTES, parseBlenderBuffer } from '@/engine/blender/parse'
@@ -5,6 +6,12 @@ import { isBlenderMagic, MAX_BLEND_BYTES, parseBlenderBuffer } from '@/engine/bl
 import { notApplicable } from './quakeRead'
 import { resolveRelativeTargetPath } from './relativePath'
 import type { Analyzer, FileDoc, ReferenceOut } from './types'
+
+const gunzipAsync = promisify(zlib.gunzip)
+const rawZstdDecompress = (zlib as unknown as {
+  zstdDecompress?: (buf: Uint8Array, opts: { maxOutputLength: number }, cb: (err: Error | null, res: Buffer) => void) => void
+}).zstdDecompress
+const zstdDecompressAsync = rawZstdDecompress ? promisify(rawZstdDecompress) : null
 
 const extOf = (file: FileDoc): string => (file.ext ?? file.name.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
 
@@ -16,19 +23,20 @@ function resolveBlendRef(baseRelPath: string | null | undefined, raw: string): s
   return resolveRelativeTargetPath(baseRelPath, cleaned)
 }
 
-function tryDecompressBlend(bytes: Uint8Array): { data: Uint8Array; compressed: boolean; unsupportedCompression?: string } {
+async function tryDecompressBlend(bytes: Uint8Array): Promise<{ data: Uint8Array; compressed: boolean; unsupportedCompression?: string }> {
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
     try {
-      return { data: zlib.gunzipSync(bytes, { maxOutputLength: MAX_BLEND_BYTES }), compressed: true }
+      const data = await gunzipAsync(bytes, { maxOutputLength: MAX_BLEND_BYTES })
+      return { data, compressed: true }
     } catch {
       return { data: bytes, compressed: true, unsupportedCompression: 'gzip' }
     }
   }
   if (bytes.length >= 4 && bytes[0] === 0x28 && bytes[1] === 0xb5 && bytes[2] === 0x2f && bytes[3] === 0xfd) {
-    const zstdFn = (zlib as unknown as { zstdDecompressSync?: (buf: Uint8Array, opts?: { maxOutputLength?: number }) => Uint8Array }).zstdDecompressSync
-    if (typeof zstdFn === 'function') {
+    if (zstdDecompressAsync) {
       try {
-        return { data: zstdFn(bytes, { maxOutputLength: MAX_BLEND_BYTES }), compressed: true }
+        const data = await zstdDecompressAsync(bytes, { maxOutputLength: MAX_BLEND_BYTES })
+        return { data, compressed: true }
       } catch {
         return { data: bytes, compressed: true, unsupportedCompression: 'zstd' }
       }
@@ -67,7 +75,7 @@ export const blenderAnalyzer: Analyzer = {
     }
 
     const rawBytes = await access.readBytes(file.id, MAX_BLEND_BYTES)
-    const { data, compressed, unsupportedCompression } = tryDecompressBlend(rawBytes)
+    const { data, compressed, unsupportedCompression } = await tryDecompressBlend(rawBytes)
 
     if (unsupportedCompression) {
       return {

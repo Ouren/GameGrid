@@ -119,9 +119,9 @@ function refPriority(kind: UnityRefKind): number {
 }
 
 /** Scans a Unity Force-Text YAML asset into structured scene/component/asset metrics and GUID refs. */
-export function parseUnityYaml(text: string, ext: string): UnityYamlInfo {
+export function parseUnityYaml(text: string, ext: string, preSplitLines?: string[]): UnityYamlInfo {
   const assetKind = unityAssetKindForExt(ext)
-  const lines = text.split(/\r?\n/)
+  const lines = preSplitLines ?? text.split(/\r?\n/)
   const limit = Math.min(lines.length, MAX_LINES)
   let truncated = lines.length > MAX_LINES
 

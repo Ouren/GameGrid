@@ -579,4 +579,21 @@ describe('TextDocumentViewer component', () => {
     })
     expect(host!.textContent).not.toContain('Showing first')
   })
+
+  it('virtualizes large files (>150 lines) to keep rendered DOM node count bounded', async () => {
+    const big = Array.from({ length: 4000 }, (_, i) => `const line_${i} = ${i};`).join('\n')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(big, { status: 200 })))
+    await mountViewer(DEFAULT_PREFS.textPreview, {
+      kind: 'text',
+      url: '/files/99/text-preview',
+      fileName: 'big.js',
+      ext: 'js',
+      language: 'javascript',
+      size: big.length,
+    })
+    const viewer = host!.querySelector<HTMLElement>('[data-testid="text-document-viewer"]')!
+    const renderedLines = viewer.querySelectorAll('.gg-textdoc-line').length
+    expect(renderedLines).toBeGreaterThan(0)
+    expect(renderedLines).toBeLessThan(80)
+  })
 })

@@ -93,6 +93,7 @@ export function useProjectTaskConnection(
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null)
 
   const seqRef = useRef(0)
+  const lastLocalSyncAtRef = useRef(0)
   const prevProjectRef = useRef(projectId)
   const suppressSelfRef = useRef(false)
 
@@ -141,6 +142,7 @@ export function useProjectTaskConnection(
         return
       }
       if (e.name !== 'taskSync') return
+      if (Date.now() - lastLocalSyncAtRef.current < 1500) return
       const about = e.data?.projectId
       if (about === undefined || Number(about) === projectId) void load()
     },
@@ -176,6 +178,7 @@ export function useProjectTaskConnection(
         'Could not connect GitHub.',
       )
       if (!r.ok) return { ok: false, error: r.error }
+      lastLocalSyncAtRef.current = Date.now()
       setConn(r.doc.connection)
       const base = r.doc.connection.repos.length ? 'Connected:' : 'Connected GitHub.'
       const nextNote = formatSyncOutcome(r.doc.sync, base, r.doc.imported, r.doc.importError)
@@ -201,6 +204,7 @@ export function useProjectTaskConnection(
         'Could not save the repos.',
       )
       if (!r.ok) return { ok: false, error: r.error }
+      lastLocalSyncAtRef.current = Date.now()
       setConn(r.doc.connection)
       const nextNote = formatSyncOutcome(r.doc.sync, 'Saved repositories.', r.doc.imported, r.doc.importError)
       setNote(nextNote)
@@ -227,6 +231,7 @@ export function useProjectTaskConnection(
         setNote({ text: r.error, bad: true })
         return { ok: false, error: r.error }
       }
+      lastLocalSyncAtRef.current = Date.now()
       setConn(r.doc.connection)
       const imported = r.doc.imported ?? 0
       if (r.doc.importError) {
@@ -260,6 +265,7 @@ export function useProjectTaskConnection(
       setNote({ text: r.error, bad: true })
       return { ok: false as const, error: r.error }
     }
+    lastLocalSyncAtRef.current = Date.now()
     setConn(r.doc.connection)
     const nextNote = formatSyncOutcome(r.doc.result, 'Synced:')
     setNote(nextNote)

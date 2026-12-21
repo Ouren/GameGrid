@@ -128,8 +128,50 @@ export function useCanvas2dViewport({
 }: UseCanvas2dViewportOptions): Canvas2dViewportHandle {
   const [cam, setCam] = useState<Camera2D>(initialCamera)
   const camRef = useRef<Camera2D>(cam)
-  const dragRef = useRef<{ startX: number; startY: number; x: number; y: number; moved: boolean } | null>(null)
+  const dragRef = useRef<{ startX: number; startY: number; x: number; y: number; moved: boolean; rect: DOMRect } | null>(null)
+  const pendingPanRef = useRef<{ dx: number; dy: number; scaleX: number; scaleY: number } | null>(null)
+  const pendingWheelRef = useRef<{ cx: number; cy: number; factor: number } | null>(null)
+  const rafRef = useRef<number | null>(null)
   const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1
+
+  const flushRaf = useCallback(() => {
+    rafRef.current = null
+    const wheel = pendingWheelRef.current
+    const pan = pendingPanRef.current
+    pendingWheelRef.current = null
+    pendingPanRef.current = null
+    if (!wheel && !pan) return
+    setCam((cur) => {
+      let next = cur
+      if (pan) {
+        next = {
+          ...next,
+          x: next.x - (pan.dx * pan.scaleX) / next.zoom,
+          y: next.y - (pan.dy * pan.scaleY) / next.zoom,
+        }
+      }
+      if (wheel) {
+        const nextZoom = Math.min(maxZoom, Math.max(minZoom, next.zoom * wheel.factor))
+        const wx = next.x + wheel.cx / next.zoom
+        const wy = next.y + wheel.cy / next.zoom
+        next = { zoom: nextZoom, x: wx - wheel.cx / nextZoom, y: wy - wheel.cy / nextZoom }
+      }
+      return next
+    })
+  }, [maxZoom, minZoom])
+
+  const scheduleFlush = useCallback(() => {
+    if (rafRef.current === null) {
+      rafRef.current = requestAnimationFrame(flushRaf)
+    }
+  }, [flushRaf])
+
+  useEffect(
+    () => () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
+    },
+    [],
+  )
 
   useEffect(() => {
     camRef.current = cam
@@ -144,21 +186,25 @@ export function useCanvas2dViewport({
       const cx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * viewW
       const cy = ((e.clientY - rect.top) / Math.max(1, rect.height)) * viewH
       const factor = Math.exp(-e.deltaY * 0.0015)
-      setCam((cur) => {
-        const nextZoom = Math.min(maxZoom, Math.max(minZoom, cur.zoom * factor))
-        const wx = cur.x + cx / cur.zoom
-        const wy = cur.y + cy / cur.zoom
-        return { zoom: nextZoom, x: wx - cx / nextZoom, y: wy - cy / nextZoom }
-      })
+      const prev = pendingWheelRef.current
+      pendingWheelRef.current = prev ? { cx, cy, factor: prev.factor * factor } : { cx, cy, factor }
+      scheduleFlush()
     }
     canvas.addEventListener('wheel', onWheel, { passive: false })
     return () => canvas.removeEventListener('wheel', onWheel)
-  }, [canvasRef, maxZoom, minZoom, viewH, viewW])
+  }, [canvasRef, scheduleFlush, viewH, viewW])
 
   const onPointerDown = useCallback((e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    dragRef.current = { startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, moved: false }
+    dragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      moved: false,
+      rect: e.currentTarget.getBoundingClientRect(),
+    }
   }, [])
 
   const onPointerMove = useCallback(
@@ -170,12 +216,13 @@ export function useCanvas2dViewport({
       if (Math.abs(e.clientX - d.startX) > 3 || Math.abs(e.clientY - d.startY) > 3) d.moved = true
       d.x = e.clientX
       d.y = e.clientY
-      const rect = e.currentTarget.getBoundingClientRect()
-      const scaleX = viewW / Math.max(1, rect.width)
-      const scaleY = viewH / Math.max(1, rect.height)
-      setCam((c) => ({ ...c, x: c.x - (dx * scaleX) / c.zoom, y: c.y - (dy * scaleY) / c.zoom }))
+      const scaleX = viewW / Math.max(1, d.rect.width)
+      const scaleY = viewH / Math.max(1, d.rect.height)
+      const prev = pendingPanRef.current
+      pendingPanRef.current = prev ? { dx: prev.dx + dx, dy: prev.dy + dy, scaleX, scaleY } : { dx, dy, scaleX, scaleY }
+      scheduleFlush()
     },
-    [viewH, viewW],
+    [scheduleFlush, viewH, viewW],
   )
 
   const onPointerUp = useCallback(

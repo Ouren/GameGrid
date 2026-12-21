@@ -18,6 +18,7 @@ import {
   makeUvChecker,
   stampFrame,
   useViewportPrefsState,
+  watchVisibility,
   type OrbitControlsHandle as Orbit,
 } from '../r3fViewport'
 import { applySubjectViewMode } from '../viewModeOverride'
@@ -69,6 +70,7 @@ function MaterialStage({
   const spinGroupRef = useRef<THREE.Group | null>(null)
   const settle = useRef(0)
   const drawn = useRef(false)
+  const visible = useRef(true)
   const fovRef = useRef(prefs.fov)
   useEffect(() => {
     fovRef.current = prefs.fov
@@ -78,6 +80,16 @@ function MaterialStage({
     settle.current = SETTLE_FRAMES
     invalidate()
   }, [invalidate])
+
+  useEffect(
+    () =>
+      watchVisibility(gl.domElement, (now) => {
+        if (now === visible.current) return
+        visible.current = now
+        if (now && spin) redraw()
+      }),
+    [gl, spin, redraw],
+  )
 
   useEffect(() => {
     built.setShape(shape)
@@ -130,7 +142,7 @@ function MaterialStage({
   }, [built, prefs.viewMode, tiling, redraw])
 
   useFrame((_, delta) => {
-    if (spin && !built.isSky && !built.is2d && spinGroupRef.current) {
+    if (spin && visible.current && !built.isSky && !built.is2d && spinGroupRef.current) {
       spinGroupRef.current.rotation.y += Math.min(delta, 0.05) * 0.6
       invalidate()
     }
@@ -150,7 +162,13 @@ function MaterialStage({
       <group ref={spinGroupRef}>
         <primitive object={built.scene} />
       </group>
-      {!built.isSky && !built.is2d && <Lighting prefs={prefs} radius={built.radius} />}
+      {!built.isSky && !built.is2d && (
+        <Lighting
+          prefs={prefs}
+          radius={built.radius}
+          contactShadowKey={`${shape}:${Math.round(heightScale * 100)}`}
+        />
+      )}
       {!built.isSky && !built.is2d && prefs.grid && <gridHelper args={[built.radius * 8, 16, '#777777', '#444444']} position-y={0.002} />}
       {!built.isSky && !built.is2d && prefs.axes && <axesHelper args={[built.radius * 1.2]} position-y={0.004} />}
       <OrbitControls

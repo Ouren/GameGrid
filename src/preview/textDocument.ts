@@ -36,6 +36,8 @@ export interface SyntaxToken {
 export interface TokenizedLine {
   lineNumber: number
   tokens: SyntaxToken[]
+  /** Original normalized line text, retained so search avoids re-joining tokens on every keystroke. */
+  raw?: string
 }
 
 export const TEXT_LANGUAGES: readonly TextLanguage[] = [
@@ -1398,6 +1400,28 @@ function lowerWithOffsetMap(raw: string): { lower: string; origStart: number[]; 
   return { lower, origStart, origEnd }
 }
 
+/** Cached lowercase line strings keyed by the `lines` array identity so typing in search avoids re-lowercasing. */
+const lowerLineCache = new WeakMap<readonly TokenizedLine[], string[]>()
+
+function getLineRaw(line: TokenizedLine): string {
+  if (line.raw !== undefined) return line.raw
+  let raw = ''
+  for (let t = 0; t < line.tokens.length; t++) raw += line.tokens[t]!.text
+  return raw
+}
+
+function getLowerLines(lines: readonly TokenizedLine[]): string[] {
+  const cached = lowerLineCache.get(lines)
+  if (cached) return cached
+  const out = new Array<string>(lines.length)
+  for (let i = 0; i < lines.length; i++) {
+    const raw = getLineRaw(lines[i]!)
+    out[i] = raw ? raw.toLowerCase() : ''
+  }
+  lowerLineCache.set(lines, out)
+  return out
+}
+
 /** Finds non-overlapping substring matches across tokenized lines, capped at `maxMatches`. */
 export function findTextMatches(
   lines: readonly TokenizedLine[],
@@ -1412,14 +1436,14 @@ export function findTextMatches(
   const needle = caseSensitive ? query : query.toLowerCase()
   const needleLenChanged = !caseSensitive && needle.length !== query.length
   const step = Math.max(1, needle.length)
+  const lowerLines = caseSensitive ? null : getLowerLines(lines)
   let truncated = false
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     const line = lines[lineIndex]!
-    let raw = ''
-    for (let t = 0; t < line.tokens.length; t++) raw += line.tokens[t]!.text
-    if (!raw) continue
-    const hay = caseSensitive ? raw : raw.toLowerCase()
+    const hay = lowerLines ? lowerLines[lineIndex]! : getLineRaw(line)
+    if (!hay) continue
+    const raw = caseSensitive ? hay : getLineRaw(line)
     const needsMap = !caseSensitive && (hay.length !== raw.length || needleLenChanged)
     const map = needsMap ? lowerWithOffsetMap(raw) : null
     // Prefer `hay` (`raw.toLowerCase()`) so context-sensitive lowercasing (e.g., Greek final sigma Σ -> ς) matches accurately.
@@ -1553,7 +1577,7 @@ export function tokenizeText(
         scriptState = fullRes.state
         const capped = capLineTokens(fullRes.tokens, maxTokensPerLine)
         pushToken(capped, 'plain', tailRaw)
-        return { lineNumber, tokens: capped }
+        return { lineNumber, tokens: capped, raw }
       }
       const headRaw = raw.slice(0, maxLineChars)
       const headRes = tokenizeSingleLine(headRaw, language, csvDelimiter, idx === 0, jsonInBlock, xmlState, mdInFence, scriptState)
@@ -1563,14 +1587,14 @@ export function tokenizeText(
       scriptState = headRes.scriptState
       const capped = capLineTokens(headRes.tokens, maxTokensPerLine)
       pushToken(capped, 'plain', tailRaw)
-      return { lineNumber, tokens: capped }
+      return { lineNumber, tokens: capped, raw }
     }
     const res = tokenizeSingleLine(raw, language, csvDelimiter, idx === 0, jsonInBlock, xmlState, mdInFence, scriptState)
     jsonInBlock = res.jsonInBlock
     xmlState = res.xmlState
     mdInFence = res.mdInFence
     scriptState = res.scriptState
-    return { lineNumber, tokens: capLineTokens(res.tokens, maxTokensPerLine) }
+    return { lineNumber, tokens: capLineTokens(res.tokens, maxTokensPerLine), raw }
   })
 
   return { lines, totalLines, linesTruncated }

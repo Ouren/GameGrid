@@ -308,29 +308,50 @@ export const godotAnalyzer: Analyzer = {
 
     signal?.throwIfAborted()
     const up = await projectDepth(access, file)
-    const lookup = async (ref: string): Promise<string | number | null> => {
-      signal?.throwIfAborted()
-      try {
-        return (await access.resolveSibling(file.id, ref))?.id ?? null
-      } catch (e) {
-        if (!(e instanceof OffLimitsRefError || e instanceof CodeFileExcludedError)) throw e
-        return null // escaping, code or malformed references are simply unresolved
-      }
-    }
-    const resolved = new Map<string, string | number | null>()
-    let truncated = false
-    const extResources: { type: string; path: string; fileRecordId: string | number | null; uid?: string }[] = []
-    for (const e of doc.extResources.slice(0, MAX_LISTED)) {
-      let id: string | number | null = null
+    const slice = doc.extResources.slice(0, MAX_LISTED)
+    const refForExt = slice.map((e) => {
       const rest = up === null ? null : resRemainder(e.path)
-      const ref = up !== null && rest !== null ? '../'.repeat(up) + rest : relativeResourceRef(e.path)
-      if (ref !== null) {
-        if (resolved.has(ref)) id = resolved.get(ref) ?? null
-        else if (resolved.size < MAX_RESOLVED) {
-          id = await lookup(ref)
-          resolved.set(ref, id)
+      return up !== null && rest !== null ? '../'.repeat(up) + rest : relativeResourceRef(e.path)
+    })
+    const uniqueExtRefs: string[] = []
+    const seenExtRefs = new Set<string>()
+    for (const ref of refForExt) {
+      if (ref === null || seenExtRefs.has(ref)) continue
+      if (uniqueExtRefs.length >= MAX_RESOLVED) break
+      seenExtRefs.add(ref)
+      uniqueExtRefs.push(ref)
+    }
+    const resolveBatch = async (refs: string[]): Promise<(FileDoc | null)[]> => {
+      if (refs.length === 0) return []
+      signal?.throwIfAborted()
+      if (typeof access.resolveSiblings === 'function') {
+        return access.resolveSiblings(file.id, refs)
+      }
+      const out: (FileDoc | null)[] = []
+      for (const ref of refs) {
+        signal?.throwIfAborted()
+        try {
+          out.push(await access.resolveSibling(file.id, ref))
+        } catch (e) {
+          if (!(e instanceof OffLimitsRefError || e instanceof CodeFileExcludedError)) throw e
+          out.push(null)
         }
       }
+      return out
+    }
+    const resolved = new Map<string, string | number | null>()
+    if (uniqueExtRefs.length > 0) {
+      const batch = await resolveBatch(uniqueExtRefs)
+      for (let idx = 0; idx < uniqueExtRefs.length; idx++) {
+        resolved.set(uniqueExtRefs[idx]!, batch[idx]?.id ?? null)
+      }
+    }
+    let truncated = false
+    const extResources: { type: string; path: string; fileRecordId: string | number | null; uid?: string }[] = []
+    for (let idx = 0; idx < slice.length; idx++) {
+      const e = slice[idx]!
+      const ref = refForExt[idx] ?? null
+      const id = ref !== null ? (resolved.get(ref) ?? null) : null
       if (e.type.length > LIMITS.storedString || e.path.length > LIMITS.storedString) truncated = true
       const entry: (typeof extResources)[number] = { type: capText(e.type), path: capText(e.path), fileRecordId: id }
       if (e.uid !== undefined && isGodotUid(e.uid)) entry.uid = e.uid
@@ -340,19 +361,30 @@ export const godotAnalyzer: Analyzer = {
     // Settings are looked up apart: from any ext resource, however far down the list, and by their
     // literal names.
     const mapNodes = mapNodesOf(doc)
-    const settings = new Map<string, string | number | null>()
+    const settingsPaths: string[] = []
+    const settingsRefs: string[] = []
+    const seenSettings = new Set<string>()
     for (const node of mapNodes.nodes) {
-      const path = node.settingsPath
-      if (up === null || path === undefined) continue
-      const segments = resSegments(path)
+      const p = node.settingsPath
+      if (up === null || p === undefined || seenSettings.has(p)) continue
+      const segments = resSegments(p)
       if (segments.length === 0) continue
-      let id = settings.get(path)
-      if (id === undefined) {
-        if (settings.size >= MAX_SETTINGS_LOOKUPS) continue
-        id = await lookup('../'.repeat(up) + literalRef(segments.join('/')))
-        settings.set(path, id)
+      if (settingsPaths.length >= MAX_SETTINGS_LOOKUPS) break
+      seenSettings.add(p)
+      settingsPaths.push(p)
+      settingsRefs.push('../'.repeat(up) + literalRef(segments.join('/')))
+    }
+    const settings = new Map<string, string | number | null>()
+    if (settingsRefs.length > 0) {
+      const batch = await resolveBatch(settingsRefs)
+      for (let idx = 0; idx < settingsPaths.length; idx++) {
+        settings.set(settingsPaths[idx]!, batch[idx]?.id ?? null)
       }
-      if (id !== null) node.settingsFileRecordId = id
+    }
+    for (const node of mapNodes.nodes) {
+      if (node.settingsPath === undefined) continue
+      const id = settings.get(node.settingsPath)
+      if (id !== null && id !== undefined) node.settingsFileRecordId = id
     }
     const funcGodot = funcGodotDirs(doc)
     const scriptClassCut = (doc.scriptClass ?? '').length > LIMITS.storedString

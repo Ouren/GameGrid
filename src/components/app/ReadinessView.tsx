@@ -89,6 +89,20 @@ export function ReadinessView({
     })
   }
 
+  const filterCounts = useMemo(() => {
+    if (!report) return { all: 0, attention: 0, budget: 0, stale: 0 }
+    let attention = 0
+    let budget = 0
+    let stale = 0
+    for (const d of report.dependencies) {
+      const overBudget = d.budget.violations.length > 0
+      if (overBudget) budget++
+      if (d.stale) stale++
+      if (d.reviewStatus !== 'approved' || d.stale || overBudget) attention++
+    }
+    return { all: report.dependencies.length, attention, budget, stale }
+  }, [report])
+
   const filteredDeps = useMemo((): ReadinessDependency[] => {
     if (!report) return []
     if (filter === 'all') return report.dependencies
@@ -301,19 +315,10 @@ export function ReadinessView({
                 value={filter}
                 onChange={(v) => setFilter(v as FilterMode)}
                 data={[
-                  { value: 'all', label: `All (${report.dependencies.length})` },
-                  {
-                    value: 'attention',
-                    label: `Needs attention (${report.dependencies.filter((d) => d.reviewStatus !== 'approved' || d.stale || d.budget.violations.length > 0).length})`,
-                  },
-                  {
-                    value: 'budget',
-                    label: `Over budget (${report.dependencies.filter((d) => d.budget.violations.length > 0).length})`,
-                  },
-                  {
-                    value: 'stale',
-                    label: `Stale (${report.dependencies.filter((d) => d.stale).length})`,
-                  },
+                  { value: 'all', label: `All (${filterCounts.all})` },
+                  { value: 'attention', label: `Needs attention (${filterCounts.attention})` },
+                  { value: 'budget', label: `Over budget (${filterCounts.budget})` },
+                  { value: 'stale', label: `Stale (${filterCounts.stale})` },
                 ]}
               />
             </Group>

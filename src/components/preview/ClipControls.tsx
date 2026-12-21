@@ -68,11 +68,13 @@ export function ClipControls({ animation: a }: { animation: ViewportAnimation })
 
   // Follows the clip while it plays; a slider being dragged keeps its own value.
   useEffect(() => {
+    if (!dragging.current) setShown(a.time.current)
+    if (!a.playing) return
     const id = setInterval(() => {
       if (!dragging.current) setShown(a.time.current)
     }, 100)
     return () => clearInterval(id)
-  }, [a.time])
+  }, [a.time, a.playing, a.clip])
 
   const seek = (seconds: number) => {
     setShown(seconds)

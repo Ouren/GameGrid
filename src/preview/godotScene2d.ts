@@ -67,6 +67,15 @@ export async function godotScene2dSource(
     return undefined
   }
 
+  const extResCache = new WeakMap<Record<string, unknown>, Record<string, unknown>[]>()
+  const extResourcesOf = (sceneMeta: Record<string, unknown>): Record<string, unknown>[] => {
+    const cached = extResCache.get(sceneMeta)
+    if (cached) return cached
+    const list = Array.isArray(sceneMeta.extResources) ? sceneMeta.extResources.filter(isObj) : []
+    extResCache.set(sceneMeta, list)
+    return list
+  }
+
   const { nodes, subSceneCount, truncated: expandedTruncated } = await expandSceneGraph<Record<string, unknown>, GodotScene2dNode, Scene2dResolvedNode>({
     rootId: rootFile.id,
     rootPayload: rootMeta,
@@ -87,7 +96,7 @@ export async function godotScene2dSource(
     },
     processNode: async ({ sceneId: sceneFileId, payload: sceneMeta, node: n, mappedParent, ancestors, canNestMore, canAddSubScene, noteSubSceneSkip }) => {
       if (!isObj(n) || typeof n.name !== 'string') return null
-      const extResources = Array.isArray(sceneMeta.extResources) ? sceneMeta.extResources.filter(isObj) : []
+      const extResources = extResourcesOf(sceneMeta)
 
       const resolved: Scene2dResolvedNode = {
         name: n.name,
