@@ -211,9 +211,12 @@ describe('multi-tracker descriptors & adapters', () => {
     // Sanitization delegates to remoteText.ts (C1 + ALM + bidi stripped)
     expect(cleanRemoteString('Hi\u0085\u061c\u202eworld', 50)).toBe('Hiworld')
     expect(capBody('ok\u0085end').body).toBe('okend')
+    expect(capBody('hi' + ' '.repeat(20) + 'end', 10)).toEqual({ body: 'hi        ', truncated: true })
     expect(safeHttpsUrl('javascript:alert(1)')).toBe('')
     expect(safeHttpsUrl('https://gitlab.example/a/b')).toBe('https://gitlab.example/a/b')
     expect(() => encodeOwnerRepo('../evil')).toThrow()
+    expect(() => encodeOwnerRepo('org/repo/issues/1')).toThrow()
+    expect(() => encodeOwnerRepo('/org//repo/')).toThrow()
     expect(encodeOwnerRepo('org name/repo#1')).toBe('org%20name/repo%231')
 
     // Aligned capabilities.comments with implemented issueComments()
@@ -249,10 +252,19 @@ describe('multi-tracker descriptors & adapters', () => {
       { name: 'bad', color: '888888' },
     ])
 
-    // Gitea persists response etag and encodes owner/repo segments
+    // Gitea persists response etag only when unchanged and no more pages, clears stale etag when omitted or since advances
     let giteaPath = ''
+    let giteaMode: 'etag' | 'no-etag' | 'advance' = 'etag'
     const gtClient = mockClient(async (req) => {
       giteaPath = req.path
+      if (giteaMode === 'no-etag') return { status: 200, headers: {}, json: [] }
+      if (giteaMode === 'advance') {
+        return {
+          status: 200,
+          headers: { etag: '"gt-etag-3"' } as Record<string, string>,
+          json: [{ id: 1, number: 1, title: 'New', body: '', state: 'open', labels: [], assignees: [], updated_at: '2026-12-21T00:00:00Z' }],
+        }
+      }
       if (req.etag === '"gt-etag-2"') return { status: 304, headers: {}, json: null }
       return { status: 200, headers: { etag: '"gt-etag-2"' } as Record<string, string>, json: [] }
     })
@@ -261,6 +273,10 @@ describe('multi-tracker descriptors & adapters', () => {
     expect(giteaPath).toContain('/repos/my%20org/my%20repo/issues')
     expect(gtPage.cursor.etag).toBe('"gt-etag-2"')
     expect((await gt.changes('acc1', 'my org/my repo', gtPage.cursor)).notModified).toBe(true)
+    giteaMode = 'no-etag'
+    expect((await gt.changes('acc1', 'my org/my repo', { etag: '"stale"' })).cursor.etag).toBeUndefined()
+    giteaMode = 'advance'
+    expect((await gt.changes('acc1', 'my org/my repo', { since: '2026-12-20T00:00:00Z', etag: '"stale"' })).cursor.etag).toBeUndefined()
 
     // Linear throws ProviderError when HTTP 200 payload contains GraphQL errors
     const linErrClient = mockClient(async () => ({
@@ -271,15 +287,16 @@ describe('multi-tracker descriptors & adapters', () => {
     const linErr = createTrackerProvider('linear', linErrClient)!
     await expect(linErr.changes('acc1', 'ART', {})).rejects.toThrow(/corrupt/i)
 
-    // Jira passes cursor.since into JQL updated >= filter
+    // Jira passes timezone-independent relative updated >= "-<n>m" filter and rejects invalid project keys
     let jiraPath = ''
     const jiraClient = mockClient(async (req) => {
       jiraPath = req.path
       return { status: 200, headers: {}, json: { isLast: true, issues: [] } }
     })
     const jira = createTrackerProvider('jira', jiraClient, { baseUrl: 'https://jira.example' })!
-    await jira.changes('acc1', 'GAME', { since: '2026-12-20T15:30:00.000Z' })
+    await jira.changes('acc1', 'GAME', { since: new Date(Date.now() - 10 * 60_000).toISOString() })
     const decoded = decodeURIComponent(jiraPath.replace(/\+/g, ' '))
-    expect(decoded).toContain('updated >= "2026-12-20 15:30"')
+    expect(decoded).toMatch(/updated >= "-\d+m"/)
+    await expect(jira.changes('acc1', '!!!', {})).rejects.toThrow(/corrupt/i)
   })
 })

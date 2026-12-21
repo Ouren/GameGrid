@@ -42,7 +42,8 @@ export function cleanRemoteString(raw: unknown, maxLen = 500): string {
 
 /** Multi-line body sanitization and UTF-8 byte capping backed by `remoteText.ts`. */
 export function capBody(raw: unknown, maxBytes = MIRROR_BODY_MAX): { body: string; truncated: boolean } {
-  const cleaned = cleanText(String(raw ?? ''), maxBytes * 2)
+  const rawStr = String(raw ?? '')
+  const cleaned = cleanText(rawStr, rawStr.length)
   const capped = capUtf8(cleaned, maxBytes)
   return { body: capped, truncated: capped.length < cleaned.length }
 }
@@ -85,10 +86,10 @@ export function numericId(raw: unknown): number {
   return m ? Number(m[1]) : 0
 }
 
-/** Encodes `owner/repo` path segments safely for REST URL interpolation (rejects empty/traversal segments). */
+/** Encodes `owner/repo` path segments safely for REST URL interpolation (strictly 2 non-empty segments). */
 export function encodeOwnerRepo(repo: string): string {
-  const parts = String(repo ?? '').split('/').filter(Boolean)
-  if (parts.length < 2 || parts.some((p) => p === '.' || p === '..')) {
+  const parts = String(repo ?? '').split('/')
+  if (parts.length !== 2 || parts.some((p) => !p || p === '.' || p === '..')) {
     throw new ProviderError('corrupt')
   }
   return parts.map((p) => encodeURIComponent(p)).join('/')
@@ -181,8 +182,9 @@ export async function fetchPagedChanges<Raw>(
   const perPage = opts.perPage ?? DEFAULT_PER_PAGE
   const items: RemoteItemData[] = []
   const unreadable: number[] = []
-  let maxUpdated = opts.cursor.since ?? ''
-  let nextEtag = opts.cursor.etag
+  const prevSince = opts.cursor.since ?? ''
+  let maxUpdated = prevSince
+  let nextEtag: string | undefined
   let more = false
 
   for (let page = 1; page <= maxPages; page++) {
@@ -197,8 +199,7 @@ export async function fetchPagedChanges<Raw>(
     }
     if (res.status < 200 || res.status >= 300) mapHttpError(res)
     if (page === 1) {
-      const et = headerEtag(res.headers)
-      if (et) nextEtag = et
+      nextEtag = headerEtag(res.headers)
     }
     if (!Array.isArray(res.json)) break
 
@@ -219,14 +220,17 @@ export async function fetchPagedChanges<Raw>(
     }
   }
 
+  const { etag: _prevEtag, ...restCursor } = opts.cursor
+  const keepEtag = !more && maxUpdated === prevSince && Boolean(nextEtag)
+
   return {
     notModified: false,
     items,
     ...(unreadable.length ? { unreadable } : {}),
     cursor: {
-      ...opts.cursor,
+      ...restCursor,
       ...(maxUpdated ? { since: maxUpdated } : {}),
-      ...(nextEtag ? { etag: nextEtag } : {}),
+      ...(keepEtag ? { etag: nextEtag } : {}),
       readAt: new Date().toISOString(),
     },
     more,

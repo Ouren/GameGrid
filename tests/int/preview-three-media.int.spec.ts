@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
+import { buildGodotShaderScene } from '@/components/preview/godot/buildGodotShader'
 import {
   disposeTexture,
   loadBitmapTexture,
@@ -59,5 +60,56 @@ describe('threeMedia unified 3D texture, HDR, and geometry seam', () => {
     )
     expect(res.ok).toBe(false)
     if (!res.ok) expect(res.reason).toBe('too-large')
+  })
+
+  it('disposes previously loaded sampler textures if a later sampler fetch aborts in buildGodotShaderScene', async () => {
+    const closeFirst = vi.fn()
+    const ac = new AbortController()
+    let call = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        call++
+        if (url.endsWith('first.png')) {
+          return new Response(new Uint8Array([1, 2, 3]), { status: 200 })
+        }
+        ac.abort()
+        throw new DOMException('Aborted', 'AbortError')
+      }),
+    )
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => ({ close: closeFirst }) as unknown as ImageBitmap),
+    )
+
+    try {
+      const res = await buildGodotShaderScene(
+        {
+          kind: 'godot-shader',
+          fileRecordId: 1,
+          embeddedCode: `shader_type spatial;
+uniform sampler2D tex_a;
+uniform sampler2D tex_b;
+void fragment() { ALBEDO = texture(tex_a, UV).rgb * texture(tex_b, UV).rgb; }`,
+          shaderType: 'spatial',
+          renderModes: [],
+          usesTime: false,
+          includes: {},
+          missingIncludes: [],
+          compatibility: 'full',
+          compatibilityNotes: [],
+          materialTextures: {
+            tex_a: { url: 'http://localhost/first.png', rawPath: 'res://first.png' },
+            tex_b: { url: 'http://localhost/second.png', rawPath: 'res://second.png' },
+          },
+        },
+        ac.signal,
+      )
+      expect(call).toBe(2)
+      expect(res).toEqual({ ok: false, reason: 'aborted', warnings: [] })
+      expect(closeFirst).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

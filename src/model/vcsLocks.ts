@@ -199,9 +199,9 @@ export function createVcsLockResolver(config?: {
     }
 
     const p: Promise<SourceScanCacheEntry> = run().finally(() => {
-      if (!bypassCache && inflight.get(source.id) === p) inflight.delete(source.id)
+      if (!perCallOverride && inflight.get(source.id) === p) inflight.delete(source.id)
     })
-    if (!bypassCache) inflight.set(source.id, p)
+    if (!perCallOverride) inflight.set(source.id, p)
     return p
   }
 

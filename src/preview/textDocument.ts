@@ -812,6 +812,8 @@ interface ScriptState {
   blockClose: string | null
   tripleQuote: '"""' | "'''" | null
   inTemplate: boolean
+  templateBraceDepths: number[]
+  canStartRegex: boolean
 }
 
 const REGEX_PRECEDING_KEYWORDS = new Set([
@@ -984,7 +986,20 @@ function findTripleQuoteEnd(line: string, from: number, delim: '"""' | "'''"): n
   return -1
 }
 
-function scanTemplateLiteral(line: string, from: number): { end: number; closed: boolean } {
+function emitSlice(
+  tokens: SyntaxToken[],
+  kind: SyntaxTokenKind,
+  line: string,
+  start: number,
+  end: number,
+  maxEmitChars: number,
+): void {
+  if (start >= maxEmitChars) return
+  const clampedEnd = Math.min(end, maxEmitChars)
+  if (clampedEnd > start) pushToken(tokens, kind, line.slice(start, clampedEnd))
+}
+
+function scanTemplateLiteral(line: string, from: number): { end: number; reason: 'close' | 'interp' | 'eol' } {
   let i = from
   while (i < line.length) {
     const ch = line[i]
@@ -993,11 +1008,14 @@ function scanTemplateLiteral(line: string, from: number): { end: number; closed:
       continue
     }
     if (ch === '`') {
-      return { end: i + 1, closed: true }
+      return { end: i + 1, reason: 'close' }
+    }
+    if (ch === '$' && line[i + 1] === '{') {
+      return { end: i, reason: 'interp' }
     }
     i++
   }
-  return { end: line.length, closed: false }
+  return { end: line.length, reason: 'eol' }
 }
 
 function scanRegexLiteral(line: string, start: number): number | null {
@@ -1022,7 +1040,7 @@ function scanRegexLiteral(line: string, start: number): number | null {
     }
     if (ch === '/' && !inCharClass) {
       let end = i + 1
-      while (end < line.length && /[a-zA-Z]/.test(line[end]!)) end++
+      while (end < line.length && /[dgimsuvy]/.test(line[end]!)) end++
       return end
     }
     i++
@@ -1042,11 +1060,12 @@ function tokenizeScriptLine(
   line: string,
   cfg: ScriptConfig,
   state: ScriptState,
+  maxEmitChars = line.length,
 ): { tokens: SyntaxToken[]; state: ScriptState } {
   const tokens: SyntaxToken[] = []
   let i = 0
-  let { blockClose, tripleQuote, inTemplate } = state
-  let canStartRegex = true
+  let { blockClose, tripleQuote, inTemplate, canStartRegex } = state
+  const templateBraceDepths = [...state.templateBraceDepths]
   let firstNonWs = 0
   while (firstNonWs < line.length && isWs(line[firstNonWs]!)) firstNonWs++
 
@@ -1054,10 +1073,10 @@ function tokenizeScriptLine(
     if (blockClose) {
       const end = line.indexOf(blockClose, i)
       if (end === -1) {
-        pushToken(tokens, 'comment', line.slice(i))
-        return { tokens, state: { blockClose, tripleQuote: null, inTemplate: false } }
+        emitSlice(tokens, 'comment', line, i, line.length, maxEmitChars)
+        return { tokens, state: { blockClose, tripleQuote: null, inTemplate: false, templateBraceDepths, canStartRegex } }
       }
-      pushToken(tokens, 'comment', line.slice(i, end + blockClose.length))
+      emitSlice(tokens, 'comment', line, i, end + blockClose.length, maxEmitChars)
       i = end + blockClose.length
       blockClose = null
       continue
@@ -1066,10 +1085,10 @@ function tokenizeScriptLine(
     if (tripleQuote) {
       const end = findTripleQuoteEnd(line, i, tripleQuote)
       if (end === -1) {
-        pushToken(tokens, 'string', line.slice(i))
-        return { tokens, state: { blockClose: null, tripleQuote, inTemplate: false } }
+        emitSlice(tokens, 'string', line, i, line.length, maxEmitChars)
+        return { tokens, state: { blockClose: null, tripleQuote, inTemplate: false, templateBraceDepths, canStartRegex: false } }
       }
-      pushToken(tokens, 'string', line.slice(i, end + 3))
+      emitSlice(tokens, 'string', line, i, end + 3, maxEmitChars)
       i = end + 3
       tripleQuote = null
       canStartRegex = false
@@ -1077,12 +1096,20 @@ function tokenizeScriptLine(
     }
 
     if (inTemplate) {
-      const { end, closed } = scanTemplateLiteral(line, i)
-      pushToken(tokens, 'string', line.slice(i, end))
-      i = end
-      if (!closed) {
-        return { tokens, state: { blockClose: null, tripleQuote: null, inTemplate: true } }
+      const { end, reason } = scanTemplateLiteral(line, i)
+      emitSlice(tokens, 'string', line, i, end, maxEmitChars)
+      if (reason === 'eol') {
+        return { tokens, state: { blockClose: null, tripleQuote: null, inTemplate: true, templateBraceDepths, canStartRegex: false } }
       }
+      if (reason === 'interp') {
+        emitSlice(tokens, 'punctuation', line, end, end + 2, maxEmitChars)
+        templateBraceDepths.push(0)
+        inTemplate = false
+        canStartRegex = true
+        i = end + 2
+        continue
+      }
+      i = end
       inTemplate = false
       canStartRegex = false
       continue
@@ -1092,7 +1119,7 @@ function tokenizeScriptLine(
     if (isWs(ch)) {
       let j = i + 1
       while (j < line.length && isWs(line[j]!)) j++
-      pushToken(tokens, 'plain', line.slice(i, j))
+      emitSlice(tokens, 'plain', line, i, j, maxEmitChars)
       i = j
       continue
     }
@@ -1100,15 +1127,14 @@ function tokenizeScriptLine(
     if (cfg.luaLongComments) {
       const closeDelim = matchLuaLongCommentOpen(line, i)
       if (closeDelim) {
-        let openLen = 4
-        while (openLen < closeDelim.length + 2) openLen++
+        const openLen = closeDelim.length + 2
         const end = line.indexOf(closeDelim, i + openLen)
         if (end === -1) {
-          pushToken(tokens, 'comment', line.slice(i))
+          emitSlice(tokens, 'comment', line, i, line.length, maxEmitChars)
           blockClose = closeDelim
           break
         }
-        pushToken(tokens, 'comment', line.slice(i, end + closeDelim.length))
+        emitSlice(tokens, 'comment', line, i, end + closeDelim.length, maxEmitChars)
         i = end + closeDelim.length
         continue
       }
@@ -1117,11 +1143,11 @@ function tokenizeScriptLine(
     if (cfg.blockOpen && cfg.blockClose && line.startsWith(cfg.blockOpen, i)) {
       const end = line.indexOf(cfg.blockClose, i + cfg.blockOpen.length)
       if (end === -1) {
-        pushToken(tokens, 'comment', line.slice(i))
+        emitSlice(tokens, 'comment', line, i, line.length, maxEmitChars)
         blockClose = cfg.blockClose
         break
       }
-      pushToken(tokens, 'comment', line.slice(i, end + cfg.blockClose.length))
+      emitSlice(tokens, 'comment', line, i, end + cfg.blockClose.length, maxEmitChars)
       i = end + cfg.blockClose.length
       continue
     }
@@ -1129,7 +1155,7 @@ function tokenizeScriptLine(
     let matchedLineComment = false
     for (const lc of cfg.lineComments) {
       if (line.startsWith(lc, i)) {
-        pushToken(tokens, 'comment', line.slice(i))
+        emitSlice(tokens, 'comment', line, i, line.length, maxEmitChars)
         matchedLineComment = true
         break
       }
@@ -1137,14 +1163,14 @@ function tokenizeScriptLine(
     if (matchedLineComment) break
 
     if (cfg.hashDirective && ch === '#' && i === firstNonWs) {
-      pushToken(tokens, 'section', line.slice(i))
+      emitSlice(tokens, 'section', line, i, line.length, maxEmitChars)
       break
     }
 
     if (cfg.regexLiterals && ch === '/' && canStartRegex && line[i + 1] !== '/' && line[i + 1] !== '*') {
       const regexEnd = scanRegexLiteral(line, i)
       if (regexEnd !== null) {
-        pushToken(tokens, 'string', line.slice(i, regexEnd))
+        emitSlice(tokens, 'string', line, i, regexEnd, maxEmitChars)
         i = regexEnd
         canStartRegex = false
         continue
@@ -1155,11 +1181,11 @@ function tokenizeScriptLine(
       const delim = line.slice(i, i + 3) as '"""' | "'''"
       const end = findTripleQuoteEnd(line, i + 3, delim)
       if (end === -1) {
-        pushToken(tokens, 'string', line.slice(i))
+        emitSlice(tokens, 'string', line, i, line.length, maxEmitChars)
         tripleQuote = delim
         break
       }
-      pushToken(tokens, 'string', line.slice(i, end + 3))
+      emitSlice(tokens, 'string', line, i, end + 3, maxEmitChars)
       i = end + 3
       canStartRegex = false
       continue
@@ -1167,20 +1193,27 @@ function tokenizeScriptLine(
 
     if (cfg.csharpVerbatimStrings && ch === '@' && line[i + 1] === '"') {
       const end = scanQuoted(line, i + 1, '"', false, true)
-      pushToken(tokens, 'string', line.slice(i, end))
+      emitSlice(tokens, 'string', line, i, end, maxEmitChars)
       i = end
       canStartRegex = false
       continue
     }
 
     if (cfg.backtickStrings && ch === '`') {
-      const { end, closed } = scanTemplateLiteral(line, i + 1)
-      pushToken(tokens, 'string', line.slice(i, end))
-      i = end
-      if (!closed) {
+      const { end, reason } = scanTemplateLiteral(line, i + 1)
+      emitSlice(tokens, 'string', line, i, end, maxEmitChars)
+      if (reason === 'eol') {
         inTemplate = true
         break
       }
+      if (reason === 'interp') {
+        emitSlice(tokens, 'punctuation', line, end, end + 2, maxEmitChars)
+        templateBraceDepths.push(0)
+        canStartRegex = true
+        i = end + 2
+        continue
+      }
+      i = end
       canStartRegex = false
       continue
     }
@@ -1188,7 +1221,7 @@ function tokenizeScriptLine(
     if (ch === '"' || ch === "'") {
       const noBs = Boolean(cfg.noBackslashEscapeStrings)
       const end = scanQuoted(line, i, ch, !noBs, noBs)
-      pushToken(tokens, 'string', line.slice(i, end))
+      emitSlice(tokens, 'string', line, i, end, maxEmitChars)
       i = end
       canStartRegex = false
       continue
@@ -1197,7 +1230,7 @@ function tokenizeScriptLine(
     if (cfg.atAnnotation && ch === '@' && i + 1 < line.length && isWordStart(line[i + 1]!)) {
       let j = i + 2
       while (j < line.length && (isScriptWordCont(line[j]!) || line[j] === '-')) j++
-      pushToken(tokens, cfg.cssMode ? 'section' : 'attr', line.slice(i, j))
+      emitSlice(tokens, cfg.cssMode ? 'section' : 'attr', line, i, j, maxEmitChars)
       i = j
       canStartRegex = false
       continue
@@ -1206,12 +1239,12 @@ function tokenizeScriptLine(
     if (cfg.nodePath && (ch === '$' || ch === '%') && i + 1 < line.length && (isWordStart(line[i + 1]!) || line[i + 1] === '"' || line[i + 1] === "'")) {
       if (line[i + 1] === '"' || line[i + 1] === "'") {
         const end = scanQuoted(line, i + 1, line[i + 1]!, true)
-        pushToken(tokens, 'attr', line.slice(i, end))
+        emitSlice(tokens, 'attr', line, i, end, maxEmitChars)
         i = end
       } else {
         let j = i + 2
         while (j < line.length && (isScriptWordCont(line[j]!) || line[j] === '/')) j++
-        pushToken(tokens, 'attr', line.slice(i, j))
+        emitSlice(tokens, 'attr', line, i, j, maxEmitChars)
         i = j
       }
       canStartRegex = false
@@ -1221,7 +1254,7 @@ function tokenizeScriptLine(
     if (cfg.cssMode && ch === '#' && i + 1 < line.length && /[0-9a-fA-F]/.test(line[i + 1]!)) {
       let j = i + 2
       while (j < line.length && /[0-9a-fA-F]/.test(line[j]!)) j++
-      pushToken(tokens, 'number', line.slice(i, j))
+      emitSlice(tokens, 'number', line, i, j, maxEmitChars)
       i = j
       canStartRegex = false
       continue
@@ -1230,7 +1263,7 @@ function tokenizeScriptLine(
     if (cfg.bracketsAttr && ch === '[' && i === firstNonWs) {
       const close = line.indexOf(']', i + 1)
       if (close > i + 1 && close - i < 80) {
-        pushToken(tokens, 'attr', line.slice(i, close + 1))
+        emitSlice(tokens, 'attr', line, i, close + 1, maxEmitChars)
         i = close + 1
         canStartRegex = true
         continue
@@ -1240,7 +1273,7 @@ function tokenizeScriptLine(
     if (isDigit(ch) || (ch === '-' && isDigit(line[i + 1] ?? '') && (i === 0 || '=(:,[{+-*/%<>&|! \t'.includes(line[i - 1]!)))) {
       const end = scanNumber(line, i, false)
       if (end > i) {
-        pushToken(tokens, 'number', line.slice(i, end))
+        emitSlice(tokens, 'number', line, i, end, maxEmitChars)
         i = end
         canStartRegex = false
         continue
@@ -1255,45 +1288,74 @@ function tokenizeScriptLine(
       if (cfg.cssMode) {
         let look = j
         while (look < line.length && isWs(line[look]!)) look++
-        if (line[look] === ':' && line[look + 1] !== ':') pushToken(tokens, 'key', word)
-        else if (cfg.types.has(cmp)) pushToken(tokens, 'type', word)
-        else if (cfg.keywords.has(cmp)) pushToken(tokens, 'keyword', word)
-        else if (cfg.nulls.has(cmp)) pushToken(tokens, 'null', word)
-        else pushToken(tokens, 'plain', word)
+        if (line[look] === ':' && line[look + 1] !== ':') emitSlice(tokens, 'key', line, i, j, maxEmitChars)
+        else if (cfg.types.has(cmp)) emitSlice(tokens, 'type', line, i, j, maxEmitChars)
+        else if (cfg.keywords.has(cmp)) emitSlice(tokens, 'keyword', line, i, j, maxEmitChars)
+        else if (cfg.nulls.has(cmp)) emitSlice(tokens, 'null', line, i, j, maxEmitChars)
+        else emitSlice(tokens, 'plain', line, i, j, maxEmitChars)
         canStartRegex = false
       } else if (cfg.keywords.has(cmp)) {
-        pushToken(tokens, 'keyword', word)
+        emitSlice(tokens, 'keyword', line, i, j, maxEmitChars)
         canStartRegex = REGEX_PRECEDING_KEYWORDS.has(cmp)
       } else if (cfg.types.has(cmp)) {
-        pushToken(tokens, 'type', word)
+        emitSlice(tokens, 'type', line, i, j, maxEmitChars)
         canStartRegex = false
       } else if (cfg.booleans.has(cmp)) {
-        pushToken(tokens, 'boolean', word)
+        emitSlice(tokens, 'boolean', line, i, j, maxEmitChars)
         canStartRegex = false
       } else if (cfg.nulls.has(cmp)) {
-        pushToken(tokens, 'null', word)
+        emitSlice(tokens, 'null', line, i, j, maxEmitChars)
         canStartRegex = false
       } else {
-        pushToken(tokens, 'plain', word)
+        emitSlice(tokens, 'plain', line, i, j, maxEmitChars)
         canStartRegex = false
       }
       i = j
       continue
     }
 
+    if (templateBraceDepths.length > 0 && ch === '{') {
+      templateBraceDepths[templateBraceDepths.length - 1]! += 1
+      emitSlice(tokens, 'punctuation', line, i, i + 1, maxEmitChars)
+      canStartRegex = true
+      i++
+      continue
+    }
+
+    if (templateBraceDepths.length > 0 && ch === '}') {
+      const top = templateBraceDepths.length - 1
+      emitSlice(tokens, 'punctuation', line, i, i + 1, maxEmitChars)
+      i++
+      if (templateBraceDepths[top] === 0) {
+        templateBraceDepths.pop()
+        inTemplate = true
+      } else {
+        templateBraceDepths[top]! -= 1
+        canStartRegex = true
+      }
+      continue
+    }
+
+    if ((ch === '+' || ch === '-') && line[i + 1] === ch) {
+      emitSlice(tokens, 'punctuation', line, i, i + 2, maxEmitChars)
+      // Preserve canStartRegex so postfix `a++ / b` remains division and prefix `++a` keeps regex context.
+      i += 2
+      continue
+    }
+
     if ('{}[](),:;.=+-*/%<>!&|^~?'.includes(ch)) {
-      pushToken(tokens, 'punctuation', ch)
+      emitSlice(tokens, 'punctuation', line, i, i + 1, maxEmitChars)
       canStartRegex = '=(:,[!&|?;{}+-*/%~^<>'.includes(ch)
       i++
       continue
     }
 
-    pushToken(tokens, 'plain', ch)
+    emitSlice(tokens, 'plain', line, i, i + 1, maxEmitChars)
     canStartRegex = false
     i++
   }
 
-  return { tokens, state: { blockClose, tripleQuote, inTemplate } }
+  return { tokens, state: { blockClose, tripleQuote, inTemplate, templateBraceDepths, canStartRegex } }
 }
 
 export const TEXT_SEARCH_MAX_MATCHES = 5000
@@ -1360,7 +1422,8 @@ export function findTextMatches(
     const hay = caseSensitive ? raw : raw.toLowerCase()
     const needsMap = !caseSensitive && (hay.length !== raw.length || needleLenChanged)
     const map = needsMap ? lowerWithOffsetMap(raw) : null
-    const searchHay = map ? map.lower : hay
+    // Prefer `hay` (`raw.toLowerCase()`) so context-sensitive lowercasing (e.g., Greek final sigma Σ -> ς) matches accurately.
+    const searchHay = map && map.origStart.length !== hay.length ? map.lower : hay
     let from = 0
     while (from <= searchHay.length - needle.length) {
       const hit = searchHay.indexOf(needle, from)
@@ -1471,19 +1534,33 @@ export function tokenizeText(
   let jsonInBlock = false
   let xmlState: XmlState = { inComment: false, inCdata: false, inTag: false }
   let mdInFence = false
-  let scriptState: ScriptState = { blockClose: null, tripleQuote: null, inTemplate: false }
+  let scriptState: ScriptState = {
+    blockClose: null,
+    tripleQuote: null,
+    inTemplate: false,
+    templateBraceDepths: [],
+    canStartRegex: true,
+  }
 
   const lines: TokenizedLine[] = slice.map((raw, idx) => {
     const lineNumber = idx + 1
     if (raw.length > maxLineChars && language !== 'plain') {
-      const headRaw = raw.slice(0, maxLineChars)
       const tailRaw = raw.slice(maxLineChars)
+      const scriptCfg = SCRIPT_CONFIGS[language]
+      if (scriptCfg) {
+        // Scan full line in one continuous pass so line comments, strings, and split delimiters keep accurate state.
+        const fullRes = tokenizeScriptLine(raw, scriptCfg, scriptState, maxLineChars)
+        scriptState = fullRes.state
+        const capped = capLineTokens(fullRes.tokens, maxTokensPerLine)
+        pushToken(capped, 'plain', tailRaw)
+        return { lineNumber, tokens: capped }
+      }
+      const headRaw = raw.slice(0, maxLineChars)
       const headRes = tokenizeSingleLine(headRaw, language, csvDelimiter, idx === 0, jsonInBlock, xmlState, mdInFence, scriptState)
       jsonInBlock = headRes.jsonInBlock
       xmlState = headRes.xmlState
       mdInFence = headRes.mdInFence
-      const scriptCfg = SCRIPT_CONFIGS[language]
-      scriptState = scriptCfg ? tokenizeScriptLine(tailRaw, scriptCfg, headRes.scriptState).state : headRes.scriptState
+      scriptState = headRes.scriptState
       const capped = capLineTokens(headRes.tokens, maxTokensPerLine)
       pushToken(capped, 'plain', tailRaw)
       return { lineNumber, tokens: capped }

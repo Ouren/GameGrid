@@ -386,14 +386,17 @@ describe('vcsLocks DB resolution & badge rendering', () => {
 
     const resolver = createVcsLockResolver({ runCmd, now: () => 10_000, ttlMs: 60_000 })
 
-    // (a) Slow initial scan vs fast refresh: true -> refresh result must win cache.
+    // (a) Slow initial scan vs fast refresh: true -> concurrent caller C receives fresh refresh result, and fresh wins cache.
     const slowP = resolver.getProjectVcsLocks(payload, proj.id)
     await vi.waitFor(() => expect(deferreds.length).toBe(1))
     const fastP = resolver.getProjectVcsLocks(payload, proj.id, { refresh: true })
     await vi.waitFor(() => expect(deferreds.length).toBe(2))
+    const callerC = resolver.getProjectVcsLocks(payload, proj.id)
 
     deferreds[1]!.resolve('fresh-owner')
-    await fastP
+    const [fastRes, callerCRes] = await Promise.all([fastP, callerC])
+    expect(fastRes.locks[0]?.owner).toBe('fresh-owner')
+    expect(callerCRes.locks[0]?.owner).toBe('fresh-owner')
     deferreds[0]!.resolve('stale-owner')
     await slowP
 

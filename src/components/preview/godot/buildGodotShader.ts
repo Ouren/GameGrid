@@ -150,41 +150,47 @@ export async function buildGodotShaderScene(
     LIGHT0_ENERGY: { value: 1.0 },
   }
 
-  if (transpiled.shaderType === 'canvas_item') {
-    const baseTex = trackTex(makeTestTexture('uv-grid'))
-    threeUniforms.TEXTURE = { value: baseTex }
-    threeUniforms.TEXTURE_PIXEL_SIZE = { value: new THREE.Vector2(1 / 256, 1 / 256) }
-    threeUniforms.SCREEN_PIXEL_SIZE = { value: new THREE.Vector2(1 / 512, 1 / 512) }
-  }
-
   const initialValues: UniformValueMap = {}
-  for (const u of transpiled.uniforms) {
-    if (u.type.startsWith('sampler')) {
-      const bound = source.materialTextures?.[u.name]
-      let tex: THREE.Texture | null = null
-      if (bound?.url) {
-        tex = await loadImageTex(bound.url, u.hints.includes('source_color'), u.hints, signal)
-      } else if (bound?.procedural) {
-        tex = buildProceduralTexture(bound.procedural, u.hints.includes('source_color'))
-      }
-      if (!tex) {
-        tex = makeTestTexture(defaultBuiltinForHint(u.hints))
-      }
-      threeUniforms[u.name] = { value: trackTex(tex) }
-      initialValues[u.name] = bound?.rawPath ?? defaultBuiltinForHint(u.hints)
-      continue
+  try {
+    if (transpiled.shaderType === 'canvas_item') {
+      const baseTex = trackTex(makeTestTexture('uv-grid'))
+      threeUniforms.TEXTURE = { value: baseTex }
+      threeUniforms.TEXTURE_PIXEL_SIZE = { value: new THREE.Vector2(1 / 256, 1 / 256) }
+      threeUniforms.SCREEN_PIXEL_SIZE = { value: new THREE.Vector2(1 / 512, 1 / 512) }
     }
-    const effective = overrideMap.get(u.name) ?? u.defaultValue
-    if (effective !== undefined) initialValues[u.name] = effective
-    else if (u.type === 'bool') initialValues[u.name] = false
-    else if (u.type === 'float' || u.type === 'int' || u.type === 'uint') initialValues[u.name] = u.range ? u.range.min : 0
-    else if (u.type.endsWith('2')) initialValues[u.name] = [0, 0]
-    else if (u.type.endsWith('3')) initialValues[u.name] = [1, 1, 1]
-    else if (u.type.endsWith('4')) initialValues[u.name] = [1, 1, 1, 1]
 
-    threeUniforms[u.name] = {
-      value: makeThreeUniformValue(u, initialValues[u.name] as boolean | number | number[] | undefined, linearizeColors),
+    for (const u of transpiled.uniforms) {
+      if (u.type.startsWith('sampler')) {
+        const bound = source.materialTextures?.[u.name]
+        let tex: THREE.Texture | null = null
+        if (bound?.url) {
+          tex = await loadImageTex(bound.url, u.hints.includes('source_color'), u.hints, signal)
+        } else if (bound?.procedural) {
+          tex = buildProceduralTexture(bound.procedural, u.hints.includes('source_color'))
+        }
+        if (!tex) {
+          tex = makeTestTexture(defaultBuiltinForHint(u.hints))
+        }
+        threeUniforms[u.name] = { value: trackTex(tex) }
+        initialValues[u.name] = bound?.rawPath ?? defaultBuiltinForHint(u.hints)
+        continue
+      }
+      const effective = overrideMap.get(u.name) ?? u.defaultValue
+      if (effective !== undefined) initialValues[u.name] = effective
+      else if (u.type === 'bool') initialValues[u.name] = false
+      else if (u.type === 'float' || u.type === 'int' || u.type === 'uint') initialValues[u.name] = u.range ? u.range.min : 0
+      else if (u.type.endsWith('2')) initialValues[u.name] = [0, 0]
+      else if (u.type.endsWith('3')) initialValues[u.name] = [1, 1, 1]
+      else if (u.type.endsWith('4')) initialValues[u.name] = [1, 1, 1, 1]
+
+      threeUniforms[u.name] = {
+        value: makeThreeUniformValue(u, initialValues[u.name] as boolean | number | number[] | undefined, linearizeColors),
+      }
     }
+  } catch (err) {
+    for (const t of ownedTextures) disposeTexture(t)
+    if (signal.aborted) return { ok: false, reason: 'aborted', warnings: [] }
+    throw err
   }
 
   if (signal.aborted) {

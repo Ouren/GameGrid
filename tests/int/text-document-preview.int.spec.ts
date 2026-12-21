@@ -533,6 +533,40 @@ describe('TextDocumentViewer component', () => {
     const synced = tokenizeText(longLine, 'javascript', 100, { maxLineChars: 20 })
     expect(synced.lines[1].tokens[0]).toMatchObject({ kind: 'keyword', text: 'const' })
 
+    // Long line with // comment or string containing /* past maxLineChars must not poison next line
+    const longLineComment = `// ${'a'.repeat(50)} /* not block\nconst afterComment = 1`
+    const syncedComment = tokenizeText(longLineComment, 'javascript', 100, { maxLineChars: 20 })
+    expect(syncedComment.lines[1].tokens[0]).toMatchObject({ kind: 'keyword', text: 'const' })
+    const longLineStr = `const s = "${'a'.repeat(50)} /* not block"\nconst afterStr = 2`
+    const syncedStr = tokenizeText(longLineStr, 'javascript', 100, { maxLineChars: 20 })
+    expect(syncedStr.lines[1].tokens[0]).toMatchObject({ kind: 'keyword', text: 'const' })
+
+    // JS template literal with ${...} interpolation containing a backtick comment and nested template literal
+    const interpTmpl = tokenizeText('const s = `a ${/* ` */ 1} b`;\nconst next = 123;\nconst nested = `a ${`inner`} b`;\nconst after = 456;', 'javascript')
+    expect(interpTmpl.lines[1].tokens[0]).toMatchObject({ kind: 'keyword', text: 'const' })
+    expect(interpTmpl.lines[1].tokens).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'number', text: '123' })]))
+    expect(interpTmpl.lines[3].tokens[0]).toMatchObject({ kind: 'keyword', text: 'const' })
+    expect(interpTmpl.lines[3].tokens).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'number', text: '456' })]))
+
+    // JS regex literal context across postfix ++/-- and newlines; /a/*b/ remains a regex literal
+    const divAfterInc = tokenizeText('const x = a++ / b / c;', 'javascript')
+    expect(divAfterInc.lines[0].tokens.filter((t) => t.kind === 'string')).toHaveLength(0)
+    expect(divAfterInc.lines[0].tokens.some((t) => t.kind === 'punctuation' && t.text === '/')).toBe(true)
+    const divAcrossLines = tokenizeText('const x = total\n  / count // comment', 'javascript')
+    expect(divAcrossLines.lines[1].tokens.some((t) => t.kind === 'punctuation' && t.text === '/')).toBe(true)
+    expect(divAcrossLines.lines[1].tokens.some((t) => t.kind === 'comment' && t.text === '// comment')).toBe(true)
+    const regexWithStar = tokenizeText('const r = /a/*b/;', 'javascript')
+    expect(regexWithStar.lines[0].tokens.some((t) => t.kind === 'string' && t.text === '/a/')).toBe(true)
+    expect(regexWithStar.lines[0].tokens.some((t) => t.kind === 'comment')).toBe(false)
+    const regexWithCharClass = tokenizeText('const r = /a[/*]b/g;', 'javascript')
+    expect(regexWithCharClass.lines[0].tokens.some((t) => t.kind === 'string' && t.text === '/a[/*]b/g')).toBe(true)
+
+    // Greek final sigma (Σ -> ς) alongside expanding İ (İ -> i\u0307) keeps raw offsets accurate
+    const sigmaLine = tokenizeText('\u0130 \u039F\u03A3', 'plain').lines
+    expect(findTextMatches(sigmaLine, '\u039F\u03A3', { caseSensitive: false }).matches).toEqual([
+      { index: 0, lineIndex: 0, start: 2, end: 4 },
+    ])
+
     // Stale source.size larger than actual 200 response without Content-Range must not show truncation banner
     vi.stubGlobal('fetch', vi.fn(async () => new Response('hello', { status: 200 })))
     await mountViewer(DEFAULT_PREFS.textPreview, {

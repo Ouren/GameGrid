@@ -7,6 +7,7 @@
 import type { Payload } from 'payload'
 
 import { parseGraphQuery } from '@/model/dependencyGraph'
+import { HttpError, readTextBody } from '@/runtime/jsonRoute'
 import { isAgentWritesEnabled } from '@/storage/agentEndpoint'
 
 import { agentJson, agentNotFound, guardAgentRequest } from './auth'
@@ -281,12 +282,12 @@ export async function dispatchAgentRequest(
     if (route.parseBody) {
       let text: string
       try {
-        text = await req.text()
-      } catch {
+        text = await readTextBody(req, MAX_AGENT_BODY_BYTES)
+      } catch (err) {
+        if (err instanceof HttpError && err.status === 413) {
+          return agentJson({ error: 'request body too large' }, 413)
+        }
         return agentJson({ error: 'invalid JSON body' }, 400)
-      }
-      if (new TextEncoder().encode(text).byteLength > MAX_AGENT_BODY_BYTES) {
-        return agentJson({ error: 'request body too large' }, 413)
       }
       let raw: unknown
       try {

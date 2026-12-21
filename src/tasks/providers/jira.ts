@@ -5,14 +5,15 @@
  */
 import { capBody, cleanRemoteString, mapHttpError, numericId, trimTrailingSlash, type TrackerHttpClient } from './httpClient'
 import { jiraDescriptor } from './tracker'
-import type {
-  GetResult,
-  RemoteItemData,
-  RemoteRepo,
-  RepoCursor,
-  RepoPage,
-  RepoResolution,
-  TaskProvider,
+import {
+  ProviderError,
+  type GetResult,
+  type RemoteItemData,
+  type RemoteRepo,
+  type RepoCursor,
+  type RepoPage,
+  type RepoResolution,
+  type TaskProvider,
 } from './types'
 
 interface AdfNode {
@@ -95,10 +96,12 @@ export function createJiraProvider(client: TrackerHttpClient, baseUrl = ''): Tas
 
     async changes(accountId: string, repo: string, cursor: RepoCursor): Promise<RepoPage> {
       const safeProj = repo.replace(/[^A-Za-z0-9_]/g, '')
+      if (!safeProj) throw new ProviderError('corrupt')
       const sinceDate = cursor.since ? new Date(cursor.since) : null
+      const nowMs = Date.now()
       const sinceClause =
-        sinceDate && Number.isFinite(sinceDate.getTime())
-          ? ` AND updated >= "${sinceDate.toISOString().slice(0, 16).replace('T', ' ')}"`
+        sinceDate && Number.isFinite(sinceDate.getTime()) && sinceDate.getTime() <= nowMs
+          ? ` AND updated >= "-${Math.max(1, Math.ceil((nowMs - sinceDate.getTime()) / 60_000) + 1)}m"`
           : ''
       const jql = `project = "${safeProj}"${sinceClause} ORDER BY updated ASC`
       const params = new URLSearchParams({
@@ -132,6 +135,7 @@ export function createJiraProvider(client: TrackerHttpClient, baseUrl = ''): Tas
 
     async get(accountId: string, repo: string, number: number): Promise<GetResult> {
       const safeProj = repo.replace(/[^A-Za-z0-9_]/g, '')
+      if (!safeProj) throw new ProviderError('corrupt')
       const res = await client.request({
         accountId,
         method: 'GET',
@@ -158,6 +162,7 @@ export function createJiraProvider(client: TrackerHttpClient, baseUrl = ''): Tas
 
     async resolveRepo(accountId: string, fullName: string): Promise<RepoResolution> {
       const safeProj = fullName.replace(/[^A-Za-z0-9_]/g, '')
+      if (!safeProj) throw new ProviderError('corrupt')
       const res = await client.request({
         accountId,
         method: 'GET',

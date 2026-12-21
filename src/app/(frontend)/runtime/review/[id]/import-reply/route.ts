@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { getAppPayload } from '@/lib/getAppPayload'
+import { DatabaseBusyError, DatabaseClosingError } from '@/lib/singleWriter'
 import { applyReviewReply, MAX_REPLY_BYTES, previewReviewReply } from '@/model/reviewPack'
 import { getCurrentProfile } from '@/profiles'
 import { parseId } from '@/runtime/fileResponse'
@@ -50,6 +51,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       })
       return json({ ok: true, mode: 'apply', applied }, 200)
     } catch (err) {
+      if (err instanceof DatabaseBusyError || err instanceof DatabaseClosingError) throw err
       const rawMsg = err instanceof Error ? err.message : ''
       if (rawMsg.startsWith('Review queue not found')) {
         return json({ error: 'Review queue not found.' }, 404)

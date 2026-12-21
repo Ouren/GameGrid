@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
 import { DatabaseBusyError } from '@/lib/singleWriter'
@@ -63,5 +63,47 @@ describe('runtime HTTP guard & jsonRoute seam', () => {
     await expect(resolveRuntimeProjectId(new Request('http://localhost/x?projectId=abc'), fakePayload)).rejects.toMatchObject(
       { status: 400 },
     )
+  })
+
+  it('assertSameOrigin returns 403 without throwing on missing Origin/Host with relative req.url', () => {
+    const res = assertSameOrigin({ headers: new Headers(), url: '/runtime/setup' } as unknown as Request)
+    expect(res?.status).toBe(403)
+    expect(res?.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(res?.headers.get('cache-control')).toBe('no-store')
+
+    const resWithOrigin = assertSameOrigin({
+      headers: new Headers({ origin: 'http://localhost' }),
+      url: '/runtime/setup',
+    } as unknown as Request)
+    expect(resWithOrigin?.status).toBe(403)
+  })
+
+  it('maps DatabaseBusyError from import-reply route to HTTP 503 instead of 400', async () => {
+    vi.resetModules()
+    const { DatabaseBusyError: FreshBusyError } = await import('@/lib/singleWriter')
+    vi.doMock('@/lib/getAppPayload', () => ({ getAppPayload: vi.fn(async () => ({})) }))
+    vi.doMock('@/profiles', () => ({ getCurrentProfile: vi.fn(async () => ({ id: 1 })) }))
+    vi.doMock('@/model/reviewPack', () => ({
+      MAX_REPLY_BYTES: 2 * 1024 * 1024,
+      previewReviewReply: vi.fn(async () => ({})),
+      applyReviewReply: vi.fn(async () => {
+        throw new FreshBusyError(5000)
+      }),
+    }))
+    try {
+      const { POST } = await import('@/app/(frontend)/runtime/review/[id]/import-reply/route')
+      const req = new Request('http://localhost:3000/runtime/review/42/import-reply', {
+        method: 'POST',
+        headers: { origin: 'http://localhost:3000', host: 'localhost:3000', 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'apply', reply: {} }),
+      })
+      const res = await POST(req, { params: Promise.resolve({ id: '42' }) })
+      expect(res.status).toBe(503)
+    } finally {
+      vi.doUnmock('@/lib/getAppPayload')
+      vi.doUnmock('@/profiles')
+      vi.doUnmock('@/model/reviewPack')
+      vi.resetModules()
+    }
   })
 })
