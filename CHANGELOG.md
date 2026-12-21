@@ -2,7 +2,7 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
-## Unreleased (1.5.x)
+## 1.5.1 (2026-12-21)
 
 - **Binary VCS Lock Visibility & Smart Auto-Asset Grouping:** Read-only lock/checkout badges across Git LFS, Perforce (`p4 -ztag opened -a ...`), and Unity VCS / Plastic (`cm lock list`) in Files, Inspector, File Detail, Asset Detail, and Overview, plus 1-click dry-run/apply auto-grouping of version chains, PBR texture sets, and authoring-source links.
 - **Opt-in Local Publish Vault:** Off-by-default content-addressed snapshots under `userData/publish-vault/` with disk cap, LRU eviction, attachment download, and non-overwriting `flag: 'wx'` sibling copy-restore.
@@ -13,6 +13,7 @@ All notable changes to GameGrid. Dates are release dates.
 - **Client-side compressed audio waveforms:** Added Web Audio waveform rendering and peak/clipping metering for compressed audio formats (MP3, Ogg/Opus, FLAC, M4A).
 - **Viewer-only script & metadata text preview:** Added bounded read-only text preview via `GET /files/:id/text-preview` (`256 KiB` slice, `nosniff`, sandboxed CSP) for listed scripting files alongside expanded metadata/config/dialogue formats, clean-room script tokenizers, inline `Ctrl+F` search, language/theme selectors, and a line-numbers toggle. Analyzers, `/files/:id/raw`, Publish Vault, and Local Agent Interface remain strictly code-free.
 - **1.5.x architecture deepenings & bug sweeps:** Completed 5 Strong deepenings (`396f500`: Material Preview assembly, VRAM seam, agent dispatch, `userDataFiles`, VCS locks seam inversion), resolved confirmed preview/audio (`b7fcfc3`) plus VCS/VRAM/agent/text-preview/CLI bugs (`f795647`), and completed a second batch of 5 Strong deepenings (File Inspection wire types & `depth: 0` tags, unified 3D `threeMedia` fixing an `ImageBitmap` abort leak, shared `expandSceneGraph` & cached `SpriteFrames`/Unity ref resolution, unified streaming `/runtime/*` HTTP safety seam across 12 routes, and deepened multi-tracker provider core fixing ETag persistence, C1 stripping, GraphQL errors, Gitea path encoding, and Jira `since` JQL).
+- **Pre-release audit, performance & final architecture polish:** Fixed 13 confirmed audit bugs (`ed34a61`) across text preview, shader cleanup, runtime HTTP, VCS locks, agent dispatch, and trackers; completed a performance sweep (`7d03814`) across 3D/WebGL, audio, UI, SQLite queries, background loops, and parsers; delivered 7 final architecture deepenings (`ad1c45a`: zero-Zod viewport/prefs core & synchronous `PrefsProvider`, cached `fileBrowser` model, `src/runtime/workspaceContext` & `src/model/projectCounts`, unified `posterPolicy`/streaming HTTP, shared `Viewport3dCanvas` stage including `QuakeMapViewer`, multi-tracker `resolveConnectionRuntime` & `updateConnection`, and unified `getAppPayload()`/`jsonRoute` routes); and finished with pre-release polish & CI area-map sync (`9252f3d`).
 
 ## 1.5.0 (2026-12-20)
 
