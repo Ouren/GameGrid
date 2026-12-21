@@ -6,6 +6,12 @@ import { Hint } from '@/components/app/PageHeader'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import { audioFactRows, type AudioSource } from '@/preview/audio'
 import { clampVolume, keySeek, loopJump, spokenPosition } from '@/preview/audioPlayback'
+import {
+  decodeClientWaveform,
+  formatDbfs,
+  summarizeServerPeaks,
+  type ClientAudioMetrics,
+} from '@/preview/audioWaveform'
 import type { PlayState, SyncBus } from '@/preview/sync'
 import { formatTime } from '@/preview/videoTime'
 
@@ -69,17 +75,29 @@ export function AudioFactsList({ source, changed }: { source: AudioSource; chang
 }
 
 const AUDIO_RATES = [0.5, 1, 1.5, 2] as const
+const MAX_WAVEFORM_CACHE = 48
+const clientWaveformCache = new Map<string, ClientAudioMetrics>()
+
+function cacheWaveform(url: string, metrics: ClientAudioMetrics): void {
+  if (clientWaveformCache.size >= MAX_WAVEFORM_CACHE) {
+    const oldest = clientWaveformCache.keys().next().value
+    if (oldest !== undefined) clientWaveformCache.delete(oldest)
+  }
+  clientWaveformCache.set(url, metrics)
+}
 
 /** The analyzer's peaks as bars, the played part and the loop region marked. Click to seek when duration is known. */
 function Waveform({
   peaks,
   progress,
   loop,
+  clippedBins,
   onSeek,
 }: {
   peaks: number[]
   progress: number
   loop?: { from: number; to: number }
+  clippedBins?: ReadonlySet<number>
   onSeek?: (fraction: number) => void
 }) {
   const n = peaks.length
@@ -106,7 +124,18 @@ function Waveform({
       {peaks.map((p, i) => {
         const h = Math.max(1, (p / 255) * 30)
         const played = i / n < progress
-        return <rect key={i} x={i + 0.1} y={32 - h} width={0.8} height={h * 2} fill={played ? 'var(--mantine-primary-color-filled, #3b6fd6)' : 'currentColor'} opacity={played ? 1 : 0.45} />
+        const clipped = clippedBins?.has(i) ?? false
+        return (
+          <rect
+            key={i}
+            x={i + 0.1}
+            y={32 - h}
+            width={0.8}
+            height={h * 2}
+            fill={clipped ? '#dc2626' : played ? 'var(--mantine-primary-color-filled, #3b6fd6)' : 'currentColor'}
+            opacity={clipped || played ? 1 : 0.45}
+          />
+        )
       })}
       <line x1={progress * n} y1={0} x2={progress * n} y2={64} stroke="var(--mantine-primary-color-filled, #3b6fd6)" strokeWidth={0.8} opacity={0.85} />
     </svg>
@@ -146,6 +175,29 @@ export function AudioPlayer({
   const [playbackRate, setPlaybackRate] = useState(1)
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState(source.durationS ?? 0)
+  const [clientMetrics, setClientMetrics] = useState<ClientAudioMetrics | null>(null)
+  const [decoding, setDecoding] = useState(false)
+
+  useEffect(() => {
+    if (source.peaks || source.playable === false || failed) return
+    const ctrl = new AbortController()
+    void (async () => {
+      const cached = clientWaveformCache.get(source.url)
+      if (cached) {
+        if (!ctrl.signal.aborted) setClientMetrics(cached)
+        return
+      }
+      if (!ctrl.signal.aborted) setDecoding(true)
+      const result = await decodeClientWaveform(source.url, ctrl.signal)
+      if (ctrl.signal.aborted) return
+      if (result) {
+        cacheWaveform(source.url, result)
+        setClientMetrics(result)
+      }
+      setDecoding(false)
+    })()
+    return () => ctrl.abort()
+  }, [source.peaks, source.playable, source.url, failed])
 
   // The element's volume and speed are set before anything can play, and follow the controls.
   useEffect(() => {
@@ -264,6 +316,13 @@ export function AudioPlayer({
     )
   const progress = duration > 0 ? Math.min(1, time / duration) : 0
   const loopMark = source.loop && duration > 0 ? { from: source.loop.startS / duration, to: Math.min(1, source.loop.endS / duration) } : undefined
+  const effectivePeaks = source.peaks ?? clientMetrics?.peaks
+  const serverSummary = source.peaks ? summarizeServerPeaks(source.peaks) : null
+  const clippedSet = new Set(clientMetrics ? clientMetrics.clippedBins : (serverSummary?.clippedBins ?? []))
+  const peakDbfs = clientMetrics ? clientMetrics.peakDbfs : (serverSummary?.peakDbfs ?? null)
+  const rmsDbfs = clientMetrics?.rmsDbfs ?? null
+  const clippedSamples = clientMetrics?.clippedSamples ?? 0
+  const hasClipping = clippedSet.size > 0
   return (
     <div data-testid="audio-player" role="group" aria-label="Audio player" onKeyDown={onKeyDown}>
       <audio
@@ -285,13 +344,35 @@ export function AudioPlayer({
         onSeeked={(e) => setTime(e.currentTarget.currentTime)}
         onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
       />
-      {source.peaks ? (
+      {effectivePeaks && effectivePeaks.length > 0 ? (
         <Waveform
-          peaks={source.peaks}
+          peaks={effectivePeaks}
           progress={progress}
           loop={loopMark}
+          clippedBins={clippedSet}
           onSeek={duration > 0 ? (frac) => seek(frac * duration) : undefined}
         />
+      ) : null}
+      {peakDbfs !== null ? (
+        <div
+          data-testid="audio-meter"
+          style={{ fontSize: 12, color: 'var(--mantine-color-dimmed)', marginTop: 2 }}
+        >
+          Peak {formatDbfs(peakDbfs)}
+          {rmsDbfs !== null ? ` · RMS ${formatDbfs(rmsDbfs)}` : ''}
+          {hasClipping ? (
+            <span style={{ color: '#dc2626', fontWeight: 600 }}>
+              {' · '}Clipping{clippedSamples > 0 ? ` (${clippedSamples} samples)` : ''}
+            </span>
+          ) : null}
+        </div>
+      ) : decoding ? (
+        <div
+          data-testid="audio-meter"
+          style={{ fontSize: 12, color: 'var(--mantine-color-dimmed)', marginTop: 2 }}
+        >
+          Generating waveform…
+        </div>
       ) : null}
       <input
         type="range"

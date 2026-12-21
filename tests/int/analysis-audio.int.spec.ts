@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { AUDIO_HEAD_BYTES, AUDIO_MAX_READ_BYTES, audioAnalyzer, AudioParseError, PEAKS_STREAM_MAX_BYTES } from '@/analysis/audio'
 import type { FileDoc } from '@/analysis/types'
+import { computeAudioBufferMetrics, formatDbfs, summarizeServerPeaks } from '@/preview/audioWaveform'
 import type { FileAccess } from '@/storage/fileAccess'
 
 import {
@@ -410,5 +411,48 @@ describe('audioAnalyzer: broken headers', () => {
       expect(total(reads), `case ${i}`).toBeLessThanOrEqual(AUDIO_MAX_READ_BYTES)
     }
     expect(threw).toBeGreaterThan(20)
+  })
+})
+
+describe('client-side audio waveform & clipping metrics', () => {
+  it('computes peaks, peak dBFS, and RMS dBFS on a clean quiet sine wave', () => {
+    const samples = new Float32Array(4000)
+    for (let i = 0; i < samples.length; i++) samples[i] = Math.sin((2 * Math.PI * 440 * i) / 8000) * 0.25
+    const metrics = computeAudioBufferMetrics([samples], 64)
+    expect(metrics.peaks).toHaveLength(64)
+    expect(metrics.peaks.every((p) => p > 0 && p < 100)).toBe(true)
+    expect(metrics.clippedBins).toEqual([])
+    expect(metrics.clippedSamples).toBe(0)
+    expect(metrics.peakDbfs).toBeCloseTo(20 * Math.log10(0.25), 1)
+    expect(metrics.rmsDbfs).toBeCloseTo(20 * Math.log10(0.25 / Math.SQRT2), 1)
+    expect(formatDbfs(metrics.peakDbfs)).toBe('-12.0 dBFS')
+  })
+
+  it('detects clipped samples and clipped bins across multiple channels', () => {
+    const left = new Float32Array(100)
+    const right = new Float32Array(100)
+    left[5] = 1.0
+    right[75] = -0.998
+    const metrics = computeAudioBufferMetrics([left, right], 4)
+    expect(metrics.clippedBins).toEqual([0, 3])
+    expect(metrics.clippedSamples).toBe(2)
+    expect(metrics.peakDbfs).toBeCloseTo(0, 1)
+    expect(formatDbfs(metrics.peakDbfs)).toBe('0.0 dBFS')
+  })
+
+  it('handles silence and empty buffers cleanly', () => {
+    const empty = computeAudioBufferMetrics([], 16)
+    expect(empty).toEqual({ peaks: [], clippedBins: [], clippedSamples: 0, peakLinear: 0, peakDbfs: null, rmsDbfs: null })
+    const silent = computeAudioBufferMetrics([new Float32Array(128)], 8)
+    expect(silent.peakDbfs).toBeNull()
+    expect(silent.rmsDbfs).toBeNull()
+    expect(formatDbfs(null)).toBe('-∞ dBFS')
+  })
+
+  it('summarizes server PCM peak arrays for clipping indicators', () => {
+    const summary = summarizeServerPeaks([100, 255, 128, 255])
+    expect(summary.clippedBins).toEqual([1, 3])
+    expect(summary.peakDbfs).toBeCloseTo(0, 2)
+    expect(summarizeServerPeaks([0, 0]).peakDbfs).toBeNull()
   })
 })
