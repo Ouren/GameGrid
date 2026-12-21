@@ -2,7 +2,7 @@
 
 import { useState, type KeyboardEvent, type MouseEvent } from 'react'
 
-import { LIGHTING_PRESETS, LIGHTING_SOURCES, panelIsDefault, PRESET_LABELS, resetPanelControls, SHADOW_MODES, TONE_MAPPINGS, VIEW_MODES, type LightingSource, type ViewportPrefs } from '@/preview/viewport'
+import { LIGHTING_PRESETS, LIGHTING_SOURCES, panelIsDefault, PRESET_LABELS, resetPanelControls, SHADOW_MODES, TONE_MAPPINGS, VIEW_MODE_LABELS, VIEW_MODES, type LightingSource, type ViewportPrefs } from '@/preview/viewport'
 
 import { GameIcon, type GameIconName } from '../app/GameIcon'
 import { Tip } from '../app/Tip'
@@ -10,8 +10,6 @@ import { ClipControls, type ViewportAnimation } from './ClipControls'
 import { ViewerBar, type ViewerShortcut } from './ViewerBar'
 
 export type { ViewportAnimation } from './ClipControls'
-
-const VIEW_LABELS = { shaded: 'Shaded', wireframe: 'Wireframe', normals: 'Normals', uv: 'UV checker' } as const
 
 const VIEWPORT_SHORTCUTS: readonly ViewerShortcut[] = [
   { keys: 'Drag', action: 'Rotate camera' },
@@ -84,13 +82,45 @@ export function ViewportControls({ prefs, onChange, onResetView, animation }: { 
             <GameIcon name="reset" size={24} />
           </button>
         </Tip>
-        <select aria-label="View mode" title="How surfaces are drawn: shaded, wireframe, normals or UV checker" value={prefs.viewMode} onChange={(e) => set({ viewMode: e.target.value as typeof prefs.viewMode })}>
+        <select
+          aria-label="View mode"
+          title="How surfaces are drawn: shaded, wireframe, normals, UV, albedo, roughness, metalness, AO, or texel density"
+          value={prefs.viewMode}
+          onChange={(e) => set({ viewMode: e.target.value as typeof prefs.viewMode })}
+        >
           {VIEW_MODES.map((m) => (
             <option key={m} value={m}>
-              {VIEW_LABELS[m]}
+              {VIEW_MODE_LABELS[m]}
             </option>
           ))}
         </select>
+        {prefs.viewMode === 'texel-density' && (
+          <div
+            data-testid="texel-density-legend"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 11,
+              padding: '0 6px',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <span>128</span>
+            <span
+              aria-hidden="true"
+              style={{
+                display: 'inline-block',
+                width: 72,
+                height: 8,
+                borderRadius: 2,
+                background: 'linear-gradient(90deg, #1d4ed8 0%, #06b6d4 25%, #22c55e 50%, #eab308 75%, #ef4444 100%)',
+              }}
+            />
+            <span>512</span>
+            <span>2048 px/m</span>
+          </div>
+        )}
       </ViewerBar>
 
       <details className="gg-vp-panel" data-testid="viewport-controls" onKeyDown={onKeyDown}>

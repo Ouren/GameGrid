@@ -514,6 +514,81 @@ shader_parameter/intensity = 2.0
       cleanupWire()
       expect(origMat.wireframe).toBe(false)
 
+      // 1b. Channel-isolated 3D lookdev modes (albedo, roughness, metalness, ao, texel-density)
+      const texDisposeSpy = vi.fn()
+      const albedoMap = new THREE.Texture()
+      albedoMap.dispose = texDisposeSpy
+      const roughMap = new THREE.Texture()
+      roughMap.image = { width: 512, height: 512 }
+      const metalMap = new THREE.Texture()
+      const aoMap = new THREE.Texture()
+      const lookdevMatA = new THREE.MeshStandardMaterial({
+        color: '#cc8844',
+        map: albedoMap,
+        roughness: 0.65,
+        roughnessMap: roughMap,
+        metalness: 0.85,
+        metalnessMap: metalMap,
+        aoMap,
+        aoMapIntensity: 0.7,
+      })
+      const lookdevMatB = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.2 })
+      const geoWithUv1 = new THREE.BoxGeometry()
+      geoWithUv1.setAttribute('uv1', geoWithUv1.getAttribute('uv'))
+      const multiMesh = new THREE.Mesh(geoWithUv1, [lookdevMatA, lookdevMatB])
+      const lookdevRoot = new THREE.Group()
+      lookdevRoot.add(multiMesh)
+
+      const cleanupAlbedo = applySubjectViewMode(lookdevRoot, 'albedo', () => new THREE.Texture())
+      expect(Array.isArray(multiMesh.material)).toBe(true)
+      const albedoA = (multiMesh.material as THREE.Material[])[0] as THREE.MeshBasicMaterial
+      expect(albedoA).toBeInstanceOf(THREE.MeshBasicMaterial)
+      expect(albedoA.toneMapped).toBe(false)
+      expect(albedoA.map).toBe(albedoMap)
+      cleanupAlbedo()
+      expect(multiMesh.material).toEqual([lookdevMatA, lookdevMatB])
+      expect(texDisposeSpy).not.toHaveBeenCalled()
+
+      const cleanupRough = applySubjectViewMode(lookdevRoot, 'roughness', () => new THREE.Texture())
+      const roughShader = (multiMesh.material as THREE.Material[])[0] as THREE.ShaderMaterial
+      expect(roughShader).toBeInstanceOf(THREE.ShaderMaterial)
+      expect(roughShader.uniforms.uScalar.value).toBe(0.65)
+      expect(roughShader.uniforms.uChannel.value).toBe(1)
+      expect(roughShader.uniforms.uHasMap.value).toBe(1)
+      const roughShaderB = (multiMesh.material as THREE.Material[])[1] as THREE.ShaderMaterial
+      expect(roughShaderB.uniforms.uHasMap.value).toBe(0)
+      cleanupRough()
+      expect(multiMesh.material).toEqual([lookdevMatA, lookdevMatB])
+
+      const cleanupMetal = applySubjectViewMode(lookdevRoot, 'metalness', () => new THREE.Texture())
+      const metalShader = (multiMesh.material as THREE.Material[])[0] as THREE.ShaderMaterial
+      expect(metalShader).toBeInstanceOf(THREE.ShaderMaterial)
+      expect(metalShader.uniforms.uScalar.value).toBe(0.85)
+      expect(metalShader.uniforms.uChannel.value).toBe(2)
+      cleanupMetal()
+
+      const cleanupAo = applySubjectViewMode(lookdevRoot, 'ao', () => new THREE.Texture())
+      const aoShader = (multiMesh.material as THREE.Material[])[0] as THREE.ShaderMaterial
+      expect(aoShader).toBeInstanceOf(THREE.ShaderMaterial)
+      expect(aoShader.uniforms.uMode.value).toBe(1)
+      expect(aoShader.uniforms.uScalar.value).toBe(0.7)
+      expect(aoShader.defines).toMatchObject({ USE_UV1: '' })
+      cleanupAo()
+
+      const cleanupAoNoUv1 = applySubjectViewMode(subject, 'ao', () => new THREE.Texture())
+      const aoNoUv1 = subjectMesh.material as unknown as THREE.ShaderMaterial
+      expect(aoNoUv1).toBeInstanceOf(THREE.ShaderMaterial)
+      expect(aoNoUv1.defines?.USE_UV1).toBeUndefined()
+      cleanupAoNoUv1()
+
+      const cleanupTd = applySubjectViewMode(lookdevRoot, 'texel-density', () => new THREE.Texture())
+      const tdShader = (multiMesh.material as THREE.Material[])[0] as THREE.ShaderMaterial
+      expect(tdShader).toBeInstanceOf(THREE.ShaderMaterial)
+      expect(tdShader.uniforms.uTexRes.value).toBe(512)
+      cleanupTd()
+      expect(multiMesh.material).toEqual([lookdevMatA, lookdevMatB])
+      expect(texDisposeSpy).not.toHaveBeenCalled()
+
       // 2. fitCamera calls cam.lookAt(center) even when controls is null
       const cam = new THREE.PerspectiveCamera(45, 1, 0.1, 100)
       const offCenter = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2))

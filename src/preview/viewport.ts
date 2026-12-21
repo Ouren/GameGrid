@@ -12,8 +12,30 @@ export type LightingPresetId = (typeof LIGHTING_PRESETS)[number]
 export const LIGHTING_SOURCES = ['hdri', 'studio'] as const
 export type LightingSource = (typeof LIGHTING_SOURCES)[number]
 
-export const VIEW_MODES = ['shaded', 'wireframe', 'normals', 'uv'] as const
+export const VIEW_MODES = [
+  'shaded',
+  'wireframe',
+  'normals',
+  'uv',
+  'albedo',
+  'roughness',
+  'metalness',
+  'ao',
+  'texel-density',
+] as const
 export type ViewMode = (typeof VIEW_MODES)[number]
+
+export const VIEW_MODE_LABELS: Readonly<Record<ViewMode, string>> = {
+  shaded: 'Shaded',
+  wireframe: 'Wireframe',
+  normals: 'Normals',
+  uv: 'UV checker',
+  albedo: 'Unlit albedo',
+  roughness: 'Roughness',
+  metalness: 'Metalness',
+  ao: 'Ambient occlusion',
+  'texel-density': 'Texel density',
+}
 
 export const TONE_MAPPINGS = ['none', 'linear', 'reinhard', 'cineon', 'aces', 'agx', 'neutral'] as const
 export type ToneMappingName = (typeof TONE_MAPPINGS)[number]

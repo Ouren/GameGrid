@@ -120,11 +120,14 @@ function MaterialStage({
   }, [gl, camera, prefs, redraw])
 
   useEffect(() => {
-    const mode = (built.isSky || built.is2d) && (prefs.viewMode === 'normals' || prefs.viewMode === 'uv') ? 'shaded' : prefs.viewMode
+    const mode =
+      (built.isSky || built.is2d) && prefs.viewMode !== 'shaded' && prefs.viewMode !== 'wireframe'
+        ? 'shaded'
+        : prefs.viewMode
     const cleanup = applySubjectViewMode(built.scene, mode, makeUvChecker)
     redraw()
     return cleanup
-  }, [built, prefs.viewMode, redraw])
+  }, [built, prefs.viewMode, tiling, redraw])
 
   useFrame((_, delta) => {
     if (spin && !built.isSky && !built.is2d && spinGroupRef.current) {

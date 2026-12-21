@@ -345,6 +345,9 @@ describe('viewport preferences', () => {
     expect(p).toMatchObject({ orbitSpeed: 2.5, grid: false, invertZoom: true, panSpeed: 1, fov: 45 })
     expect(p.background).toEqual({ mode: 'solid', color: '#112233', color2: '#14161a' })
     expect(p.lighting).toMatchObject({ preset: 'rim', shadows: 'soft', rotationDeg: 90, ground: true })
+    for (const mode of ['albedo', 'roughness', 'metalness', 'ao', 'texel-density'] as const) {
+      expect(parseViewport({ viewMode: mode }).viewMode).toBe(mode)
+    }
   })
   it('the fly camera: its own defaults, ranges and per-field fallback', () => {
     expect(defaultViewport().fly).toEqual({ speed: 1, sensitivity: 1, invertY: false, fov: 70 })

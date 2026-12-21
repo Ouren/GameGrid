@@ -41,7 +41,7 @@ import {
 } from '@/prefs/schema'
 import { SyntaxCodeBlock } from '@/components/preview/TextDocumentViewer'
 import type { TextLanguage } from '@/preview/textDocument'
-import { LIGHTING_PRESETS, PRESET_LABELS, SHADOW_MODES, TONE_MAPPINGS, VIEW_MODES } from '@/preview/viewport'
+import { LIGHTING_PRESETS, PRESET_LABELS, SHADOW_MODES, TONE_MAPPINGS, VIEW_MODE_LABELS, VIEW_MODES } from '@/preview/viewport'
 
 function Section({ id, title, onReset, children }: { id: PrefsSection; title: string; onReset: () => void; children: React.ReactNode }) {
   return (
@@ -720,7 +720,12 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           <Switch label="Grid" checked={v.grid} onChange={(e) => setVp({ grid: e.currentTarget.checked })} />
           <Switch label="Axes" checked={v.axes} onChange={(e) => setVp({ axes: e.currentTarget.checked })} />
         </Group>
-        <NativeSelect label="View mode" data={[...VIEW_MODES]} value={v.viewMode} onChange={(e) => setVp({ viewMode: e.currentTarget.value })} />
+        <NativeSelect
+          label="View mode"
+          data={VIEW_MODES.map((m) => ({ value: m, label: VIEW_MODE_LABELS[m] }))}
+          value={v.viewMode}
+          onChange={(e) => setVp({ viewMode: e.currentTarget.value })}
+        />
         <div>
           <Text id="lbl-fov" size="sm" fw={500}>
             Field of view: {v.fov}&deg;
