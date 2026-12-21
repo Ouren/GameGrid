@@ -11,7 +11,7 @@
 
 Point it at your project folders and immediately see every model, texture, scene, audio clip, review decision, and linked task in one place. No cloud servers, no per-seat subscriptions, no pipeline setup, and **zero writes into your project folders**.
 
-Free and open source (MIT) for Windows. No GameGrid account required — GitHub issue & milestone sync is completely optional.
+Free and open source (MIT) for Windows (build from source on macOS and Linux). No GameGrid account required — GitHub and issue-tracker sync is completely optional.
 
 **[Download for Windows](../../releases/latest)** · **[Engine support](#native-engine--asset-file-support)** · **[Themes](#desktop-themes)** · **[Get started](#get-started)** · **[Changelog](CHANGELOG.md)**
 
@@ -26,11 +26,11 @@ Most game teams outgrow sticky notes and spreadsheets long before they want to p
 | What you get | Built for real game pipelines |
 |---|---|
 | **Zero-touch folder indexing** | Point it at any folder or git repo. File moves keep their history and notes; offline drives stay marked offline instead of disappearing. Tested up to 50,000 files. |
-| **Native 3D, engine & Quake previews** | Orbit glTF/GLB, FBX, OBJ/MTL, DAE, STL, and PLY with stats, wireframes, and 3D lookdev modes. Inspect **Unity** `.meta`/YAML + 3D scenes & materials, **Godot** 3D `.tscn`/`.tres`/`.gdshader`/`SpriteFrames`, **Blender** `.blend`, **OpenUSD**, **Alembic** `.abc`, **Localization** (`.po`/`.pot`/`.locres`), **Wwise/FMOD**, **GameMaker**, **Unreal 5.0–5.7** assets & `.umap` actor counts, **Quake** `.map`/`.wad`, sprites, HDR/EXR, video, and compressed audio waveforms. |
+| **Native 3D, engine & Quake previews** | Orbit glTF/GLB, FBX, OBJ/MTL, DAE, STL, and PLY with stats, wireframes, and 3D lookdev modes. Inspect **Unity** `.meta`/YAML + 3D scenes & materials, **Godot** 3D `.tscn`/`.escn`/`.tres`/`.gdshader`/`SpriteFrames` + **2D/UI/TileMap**, **Blender** `.blend`, **OpenUSD**, **Alembic** `.abc`, **Localization** (`.po`/`.pot`/`.locres`), **Wwise/FMOD**, **GameMaker**, **Unreal 5.0–5.7** assets & `.umap` actor counts, **Quake** `.map`/`.wad`, sprites, HDR/EXR, video, compressed audio waveforms, and bounded read-only text/config/script previews (`Ctrl+F` search, syntax themes, line numbers). |
 | **Material ball & technical hygiene** | Offline CC0 HDRI studio lighting, lookdev modes (albedo, roughness, metalness, AO, texel density), advanced PBR lobes (transmission, sheen, anisotropy, detail maps, GL/DX normal flip), 3D Material Ball previews for `.mtl`/OpenUSD/`.blend`, automatic sibling PBR set pairing, RGB/Alpha isolation, `Tile 2x2` seam checks, diff heatmaps, naming rules, and texture/audio/mesh budget audits. |
 | **Versions, Review Packs & Team Ledger** | Track asset versions with Smart Auto-Asset grouping, opt-in Local **Publish Vault** snapshots, binary **VCS lock** visibility (Git LFS, Perforce, Unity VCS), **Historical Project Telemetry**, draw-overs & camera pins, offline **HTML5 Review Packs**, **Team Production Ledgers** on `refs/heads/gamegrid-state`, and Markdown/JSON **Build Ship Gate** reports. |
 | **Interactive graph, Demo & AI / CLI** | Explore upstream blast radius and downstream dependencies in the full-screen **`/graph`** view, try GameGrid in one click with **`Starforge Arena (Demo)`**, run headless CI checks via **`gamegrid-cli`**, or connect AI assistants through the opt-in **`/agent/v1/*`** API and stdio **MCP server** (`gamegrid-mcp`, read-only by default with opt-in audited writes, dry-run, and Settings undo). |
-| **Tasks & two-way GitHub sync** | Local boards, milestones, saved views, and custom fields — plus optional two-way sync with GitHub issues, comments, labels, and milestones ([GitHub setup](docs/integrations/github-sign-in.md)). Nothing leaves your PC until you confirm in GameGrid's own dialog. |
+| **Tasks & issue-tracker sync** | Local boards, milestones, saved views, and custom fields — plus optional two-way GitHub sync (built into the **New Project Wizard** with opt-in auto-import and a live sync bar; [GitHub setup](docs/integrations/github-sign-in.md)). Additional `TaskProvider` adapters for **GitLab**, **Gitea/Forgejo (Codeberg)**, **Linear**, and **Jira** are included (**untested against live servers**). Nothing leaves your PC until you confirm in GameGrid's own dialog. |
 | **Private & predictable by design** | Localhost-only server, OS-encrypted tokens, strict bounds on untrusted file readers, zero parsing of `.gd`/`.cs`/`.cpp`/`.gml` scripts, and bundled LGPL/MPL/MIT notices in **Settings > Credits**. |
 
 ---
@@ -42,14 +42,15 @@ GameGrid reads native project and asset formats directly through its own clean-r
 | Engine / Format | Native files covered | What GameGrid reads & previews |
 |---|---|---|
 | **Unity** | `ProjectVersion.txt`, `Packages/manifest.json`, `.meta`, `.unity`, `.prefab`, `.mat`, `.asset`, `.anim`, `.controller`, `.overridecontroller`, `.playable`, `.spriteatlas`, `.rendertexture`, `.physicmaterial` | Editor version & URP/HDRP/Built-in pipeline detection, `.meta` GUID indexing & importer settings, interactive Three.js `.mat` Material Ball & `.unity`/`.prefab` 3D scene previews, Force-Text YAML dependency graphs (`Uses` / `Used by`), scene readiness, and 1-click `Assets/…` path copy (non-YAML `.mat` files outside Unity stay untouched). |
-| **Blender, OpenUSD & Audio Middleware** | `.blend`; `.usd`, `.usda`, `.usdc`, `.usdz`; Wwise (`.wproj`, `.wwu`, `.bnk`); FMOD (`.fspro`, `.bank`) | Blender header/scene/mesh/material/collection/packed-image specs, embedded `.blend` thumbnails & library links; USD stage metadata, prim counts, variants, sublayers/payloads/references & `.usdz` archives; Wwise events/SoundBanks & FMOD FSB5 sample tables. |
-| **Godot 4** | `project.godot`, `.tscn`, `.tres`, `.material`, `.gdshader`, `.gdshaderinc`, `.import` | Interactive 3D scene & CSG/`WorldEnvironment` composition, inherited-scene child material overrides, PBR `ShaderMaterial` + transitive `#include` live previews, `SpriteFrames` playback & thumbnails, `Sky` HDR/EXR panoramas, `res://` reference graphs, and `.gdignore`/dotfile hiding. |
-| **Unreal Engine 5 (5.0–5.7)** | `.uproject`, `.uplugin`, `.uasset`, `.umap` | Package summaries, embedded WebP thumbnails, `/Game/…` & plugin dependency links, `.umap` actor counts & World Partition OFPA hiding, and `AssetRegistryData` triangle/material/LOD budget specs. |
+| **Blender, OpenUSD & Audio Middleware** | `.blend`; `.usd`, `.usda`, `.usdc`, `.usdz`; Wwise (`.wproj`, `.wwu`, `.bnk`); FMOD (`.fspro`, `.bank`) | Blender header/scene/mesh/material/collection/packed-image specs, embedded `.blend` thumbnails, library links & interactive **3D Material Ball previews**; USD stage metadata, prim counts, variants, sublayers/payloads/references, `.usdz` archives & **3D Material Ball previews**; Wwise events/SoundBanks & FMOD FSB5 sample tables. |
+| **Godot 4** | `project.godot`, `.tscn`, `.escn`, `.tres`, `.material`, `.gdshader`, `.gdshaderinc`, `.import` | Interactive 3D scene & CSG/`WorldEnvironment` composition, **2D/UI/TileMap** canvas viewer (`TileMapLayer`), `MultiMeshInstance3D` GPU instancing, `GridMap`, `Sprite3D`/`Label3D`/`Decal`/`CollisionShape3D` overlays, Godot 3 aliases, inherited-scene child material overrides, PBR `ShaderMaterial` + transitive `#include` live previews, `SpriteFrames` playback & thumbnails, `Sky` HDR/EXR panoramas, `res://` reference graphs, and `.gdignore`/dotfile hiding. |
+| **Unreal Engine 5 (5.0–5.7)** | `.uproject`, `.uplugin`, `.uasset`, `.umap` | Package summaries, embedded WebP thumbnails, `/Game/…` & plugin dependency links, `.umap` actor counts & World Partition OFPA hiding, and deep StaticMesh/Texture2D `AssetRegistryData` inspection (triangles, materials, LODs, and **GPU VRAM estimation**). |
 | **GameMaker** | `.yyp`, `.yy` | IDE folder tree layout, composited room previews & `parentRoom` compare, sprites, animated tilesets, sequences, fonts, paths, curves, and loose-image sprite-set grouping. |
 | **Quake & TrenchBroom** | `.map`, `.wad`, `palette.lmp` | Textured 3D `.map` fly/orbit preview with Valve 220 UVs, entity inspector & picking, WAD texture sheets, and FuncGodot map/scene links ([engine notes](docs/engines/)). |
 | **3D, 2D, audio, video & fonts** | glTF/GLB (`EXT_meshopt_compression`), FBX, OBJ/MTL, DAE, STL, PLY, Alembic (`.abc`); PNG, JPEG, WebP, GIF, SVG, TGA, BMP, DDS, PCX, TIFF, HDR/EXR, KTX2, PSD/PSB, Aseprite (`.ase`/`.aseprite`); WAV/RF64/BWF, Ogg/Opus, MP3, FLAC, M4A, AIFF; MP4/M4V/WebM/MOV; TTF/OTF/WOFF/WOFF2; `.po`/`.pot`/`.locres` | 3D stats/rigs/animations/wireframe, lookdev modes, Material Ball (including `.mtl`/OpenUSD/`.blend`), channel isolation & `Tile 2x2`, DDS mips/cubemaps, tone-mapped HDR/EXR, bounded header specs for KTX2/PSD/Aseprite/Alembic/Localization, client-side Web Audio waveforms & peak/clipping meter, loop & cue points, and font specimens. |
+| **Structured text, configs & scripts** | JSON, YAML, XML, TOML, INI/CFG, CSV/TSV, Markdown, CSS/USS, SQL; read-only viewer for GDScript, C#, Lua, GML, Python, JS/TS, C/C++, Shaders | Bounded `256 KiB` sandboxed text viewer with clean-room syntax highlighting, selectable themes, line-number toggle, word wrap, and inline `Ctrl+F` search. |
 
-Code and script source files (`.cs`, `.gd`, `.cpp`, `.gml`, `.glsl`, `.hlsl`, `.usf`) are never parsed by analyzers, served on `/files/:id/raw`, or exposed to agents — they can only be viewed read-only inside GameGrid's bounded, sandboxed text viewer with in-file search, syntax highlighting themes, and line-number toggles.
+Code and script source files (`.cs`, `.gd`, `.cpp`, `.gml`, `.glsl`, `.hlsl`, `.usf`) are never parsed by analyzers, served on `/files/:id/raw`, stored in Publish Vault, or exposed to agents — they can only be viewed read-only inside GameGrid's bounded, sandboxed text viewer with in-file search, syntax highlighting themes, and line-number toggles.
 
 ---
 
@@ -91,8 +92,8 @@ npm run package:dir        # builds into release/<timestamp>/win-unpacked/GameGr
 Prebuilt GitHub Release binaries are for **Windows** only. On macOS and Linux, build GameGrid from source on that machine:
 
 ```sh
-git clone https://github.com/<owner>/gamegrid.git
-cd gamegrid
+git clone https://github.com/Ouren/GameGrid.git
+cd GameGrid
 npm ci
 cp .env.example .env       # local-only settings; change PAYLOAD_SECRET
 
@@ -106,7 +107,7 @@ npm run package:installer:linux
 npm run package:dir
 ```
 
-`npm run cli` runs `gamegrid-cli` (`dist-cli/gamegrid-cli.cjs`), and `npm run mcp` runs the read-only stdio MCP server (`dist-cli/gamegrid-mcp.cjs`). See [docs/agents/api.md](docs/agents/api.md) for `/agent/v1/*`, MCP tools, and CLI flags.
+`npm run cli` runs `gamegrid-cli` (`dist-cli/gamegrid-cli.cjs`), and `npm run mcp` runs the stdio MCP server (`dist-cli/gamegrid-mcp.cjs`, read-only by default; opt-in audited writes in Settings). See [docs/agents/api.md](docs/agents/api.md) for `/agent/v1/*`, MCP tools, and CLI flags.
 
 ---
 
