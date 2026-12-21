@@ -11,6 +11,15 @@ import type { TaskProvider, TrackerKind } from './types'
 export const SUPPORTED_MULTI_TRACKERS = ['gitlab', 'gitea', 'forgejo', 'linear', 'jira'] as const
 export type MultiTrackerKind = (typeof SUPPORTED_MULTI_TRACKERS)[number]
 
+/** All multi-tracker adapters are currently untested against live servers (mock-HTTP unit tests only). */
+export const MULTI_TRACKER_STATUS: Readonly<Record<MultiTrackerKind, 'untested'>> = {
+  gitlab: 'untested',
+  gitea: 'untested',
+  forgejo: 'untested',
+  linear: 'untested',
+  jira: 'untested',
+}
+
 export function createTrackerProvider(
   kind: MultiTrackerKind | TrackerKind,
   client: TrackerHttpClient,

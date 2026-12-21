@@ -1,5 +1,6 @@
 /**
  * GitLab REST v4 read-mode `TaskProvider` adapter (supports gitlab.com and self-hosted instances).
+ * Status: UNTESTED against live GitLab servers (mock-HTTP unit tests only).
  */
 import { capBody, cleanRemoteString, mapHttpError, numericId, safeHttpsUrl, trimTrailingSlash, type TrackerHttpClient } from './httpClient'
 import { gitlabDescriptor } from './tracker'

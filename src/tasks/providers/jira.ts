@@ -1,6 +1,7 @@
 /**
  * Jira REST v3 read-mode `TaskProvider` adapter (Cloud and self-hosted).
  * Converts Atlassian Document Format (ADF) descriptions into clean plain/Markdown text.
+ * Status: UNTESTED against live Jira servers (mock-HTTP unit tests only).
  */
 import { capBody, cleanRemoteString, mapHttpError, numericId, trimTrailingSlash, type TrackerHttpClient } from './httpClient'
 import { jiraDescriptor } from './tracker'

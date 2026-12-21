@@ -39,6 +39,8 @@ export interface TrackerDescriptor {
   /** Singular noun for code review items ('pull request', 'merge request'). */
   changeRequestNoun: string
   defaultBaseUrl?: string
+  /** True when the adapter has only been verified with mock-HTTP unit tests, not live servers. */
+  untested?: boolean
   capabilities: TrackerCapabilities
   /** Parses a user-entered reference or URL belonging to this tracker; returns null if unrecognized. */
   parseRef(input: string, containers?: readonly string[], baseUrl?: string): RemoteRef | null
@@ -119,6 +121,7 @@ export const gitlabDescriptor: TrackerDescriptor = {
   containerNoun: 'project',
   changeRequestNoun: 'merge request',
   defaultBaseUrl: 'https://gitlab.com',
+  untested: true,
   capabilities: {
     customFields: false,
     milestones: true,
@@ -162,6 +165,7 @@ function makeForgeDescriptor(kind: 'forgejo' | 'gitea', name: string): TrackerDe
     itemNoun: 'issue',
     containerNoun: 'repository',
     changeRequestNoun: 'pull request',
+    untested: true,
     capabilities: {
       customFields: false,
       milestones: true,
@@ -209,6 +213,7 @@ export const linearDescriptor: TrackerDescriptor = {
   containerNoun: 'team',
   changeRequestNoun: 'pull request',
   defaultBaseUrl: 'https://linear.app',
+  untested: true,
   capabilities: {
     customFields: false,
     milestones: true,
@@ -247,6 +252,7 @@ export const jiraDescriptor: TrackerDescriptor = {
   itemNoun: 'issue',
   containerNoun: 'project',
   changeRequestNoun: 'pull request',
+  untested: true,
   capabilities: {
     customFields: false,
     milestones: false,

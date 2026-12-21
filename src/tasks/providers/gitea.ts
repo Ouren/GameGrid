@@ -1,5 +1,6 @@
 /**
- * Gitea / Forgejo REST v1 read-mode `TaskProvider` adapter.
+ * Gitea / Forgejo (e.g. Codeberg) REST v1 read-mode `TaskProvider` adapter.
+ * Status: UNTESTED against live Gitea/Forgejo/Codeberg servers (mock-HTTP unit tests only).
  */
 import { capBody, cleanRemoteString, mapHttpError, numericId, safeHttpsUrl, trimTrailingSlash, type TrackerHttpClient } from './httpClient'
 import { forgejoDescriptor, giteaDescriptor } from './tracker'

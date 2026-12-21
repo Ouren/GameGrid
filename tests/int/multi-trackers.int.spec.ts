@@ -1,15 +1,38 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { createTrackerProvider } from '@/tasks/providers/factories'
+import { MULTI_TRACKER_STATUS, createTrackerProvider } from '@/tasks/providers/factories'
 import type { TrackerHttpClient } from '@/tasks/providers/httpClient'
 import { adfToText } from '@/tasks/providers/jira'
-import { jiraDescriptor, linearDescriptor } from '@/tasks/providers/tracker'
+import {
+  forgejoDescriptor,
+  giteaDescriptor,
+  githubDescriptor,
+  gitlabDescriptor,
+  jiraDescriptor,
+  linearDescriptor,
+} from '@/tasks/providers/tracker'
 
 function mockClient(handler: TrackerHttpClient['request']): TrackerHttpClient {
   return { request: vi.fn(handler) }
 }
 
 describe('multi-tracker descriptors & adapters', () => {
+  it('marks Linear, Jira, GitLab, and Gitea/Forgejo adapters as untested against live servers', () => {
+    expect(gitlabDescriptor.untested).toBe(true)
+    expect(giteaDescriptor.untested).toBe(true)
+    expect(forgejoDescriptor.untested).toBe(true)
+    expect(linearDescriptor.untested).toBe(true)
+    expect(jiraDescriptor.untested).toBe(true)
+    expect(githubDescriptor.untested).toBeUndefined()
+    expect(MULTI_TRACKER_STATUS).toEqual({
+      gitlab: 'untested',
+      gitea: 'untested',
+      forgejo: 'untested',
+      linear: 'untested',
+      jira: 'untested',
+    })
+  })
+
   it('parses Linear and Jira issue references and builds canonical URLs', () => {
     expect(linearDescriptor.parseRef('ART-42', ['ART'])).toEqual({ container: 'ART', key: 'ART-42', number: 42 })
     expect(linearDescriptor.parseRef('https://linear.app/studio/issue/ART-42/fix-rig', ['ART'])).toEqual({

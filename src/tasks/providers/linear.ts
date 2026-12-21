@@ -2,6 +2,7 @@
  * Linear GraphQL read-mode `TaskProvider` adapter.
  * Maps Linear teams -> `repo` containers, workflow states -> `statusName`/`statusCategory`,
  * and cycles -> milestones.
+ * Status: UNTESTED against live Linear servers (mock-HTTP unit tests only).
  */
 import { capBody, cleanRemoteString, mapHttpError, numericId, safeHttpsUrl, type TrackerHttpClient } from './httpClient'
 import { linearDescriptor } from './tracker'
