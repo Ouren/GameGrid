@@ -224,11 +224,11 @@ test('a plain PNG page shows an image preview', async () => {
   await expect(preview).toHaveAttribute('data-rendered', 'true')
 })
 
-test('a .gd file is tracked not previewed, has no preview, and /raw answers 403', { tag: '@smoke' }, async () => {
+test('a .gd file previews via /text-preview in the viewer while /raw still answers 403', { tag: '@smoke' }, async () => {
   const id = await fileId(REL.code)
   await page.goto(`${base}/files/${id}`)
-  await expect(page.getByTestId('excluded-code')).toContainText('Code files are tracked, not previewed.')
-  await expect(page.getByTestId('preview')).toHaveCount(0)
+  const viewer = page.getByTestId('text-document-viewer')
+  await expect(viewer).toHaveAttribute('data-language', 'gdscript')
 
   const fromPage = await page.evaluate(async (fid) => (await fetch(`/files/${fid}/raw`)).status, id)
   expect(fromPage).toBe(403)

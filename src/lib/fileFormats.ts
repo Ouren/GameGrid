@@ -25,7 +25,25 @@ export type FileKind =
   | 'code'
   | 'other'
 
-export type TextLanguage = 'json' | 'xml' | 'yaml' | 'toml' | 'ini' | 'csv' | 'markdown' | 'plain'
+export type TextLanguage =
+  | 'json'
+  | 'xml'
+  | 'yaml'
+  | 'toml'
+  | 'ini'
+  | 'csv'
+  | 'markdown'
+  | 'plain'
+  | 'gdscript'
+  | 'csharp'
+  | 'lua'
+  | 'gml'
+  | 'python'
+  | 'javascript'
+  | 'c'
+  | 'shader'
+  | 'css'
+  | 'sql'
 
 export type OpenPolicy = 'blocked' | 'safe' | 'script-capable'
 
@@ -152,8 +170,12 @@ export const FILE_FORMATS: Readonly<Record<string, FormatEntry>> = {
   material: f('material', 'safe', { assetType: 'material' }),
   gdshader: f('shader', 'safe', { assetType: 'gdshader' }),
   gdshaderinc: f('shader', 'safe', { assetType: 'gdshaderinc' }),
+  // Godot metadata, extension manifests, and ignore markers
   godot: f('engine', 'script-capable', { textLanguage: 'ini' }),
   import: f('engine', 'safe', { textLanguage: 'ini' }),
+  uid: f('engine', 'safe', { textLanguage: 'plain' }),
+  gdignore: f('engine', 'safe', { textLanguage: 'plain' }),
+  gdextension: f('engine', 'safe', { textLanguage: 'ini' }),
 
   // GameMaker (`.yy` is previewed by the GameMaker card before text fallback)
   yy: f('engine', 'safe', { assetType: 'yy' }),
@@ -180,13 +202,18 @@ export const FILE_FORMATS: Readonly<Record<string, FormatEntry>> = {
   physicmaterial: f('engine', 'safe', { assetType: 'physicmaterial', textLanguage: 'yaml' }),
   meta: f('engine', 'safe', { assetType: 'meta', textLanguage: 'yaml' }),
 
-  // Level editors, Quake, and audio middleware
+  // Level editors, Quake, Source, and audio middleware
   map: f('other', 'safe', { assetType: 'map' }),
   wad: f('engine', 'blocked', { assetType: 'wad' }),
   bsp: f('scene', 'blocked'),
   lvl: f('scene', 'blocked'),
   level: f('scene', 'blocked'),
+  fgd: f('engine', 'safe', { textLanguage: 'ini' }),
+  ent: f('engine', 'blocked', { textLanguage: 'xml' }),
+  vmt: f('material', 'safe', { textLanguage: 'ini' }),
+  vmf: f('scene', 'safe', { textLanguage: 'ini' }),
   tmx: f('scene', 'safe', { textLanguage: 'xml' }),
+  tx: f('scene', 'safe', { textLanguage: 'xml' }),
   tmj: f('data', 'safe', { textLanguage: 'json' }),
   tsj: f('data', 'safe', { textLanguage: 'json' }),
   ldtk: f('scene', 'safe', { textLanguage: 'json' }),
@@ -224,6 +251,11 @@ export const FILE_FORMATS: Readonly<Record<string, FormatEntry>> = {
   geojson: f('data', 'blocked', { textLanguage: 'json' }),
   webmanifest: f('data', 'blocked', { textLanguage: 'json' }),
   mcmeta: f('data', 'blocked', { textLanguage: 'json' }),
+  arb: f('data', 'safe', { textLanguage: 'json' }),
+  hjson: f('data', 'safe', { textLanguage: 'json' }),
+  importmap: f('data', 'safe', { textLanguage: 'json' }),
+  graphql: f('data', 'safe', { textLanguage: 'json' }),
+  gql: f('data', 'safe', { textLanguage: 'json' }),
 
   // XML markup (blocked from OS open to prevent browser file:// script execution & Office XML handlers)
   xml: f('data', 'blocked', { textLanguage: 'xml' }),
@@ -232,7 +264,20 @@ export const FILE_FORMATS: Readonly<Record<string, FormatEntry>> = {
   xslt: f('data', 'blocked', { textLanguage: 'xml' }),
   plist: f('data', 'safe', { textLanguage: 'xml' }),
   xaml: f('data', 'blocked', { textLanguage: 'xml' }),
+  axaml: f('data', 'blocked', { textLanguage: 'xml' }),
+  uxml: f('engine', 'blocked', { textLanguage: 'xml' }),
   resx: f('data', 'blocked', { textLanguage: 'xml' }),
+  xlf: f('data', 'blocked', { textLanguage: 'xml' }),
+  xliff: f('data', 'blocked', { textLanguage: 'xml' }),
+  dtd: f('data', 'blocked', { textLanguage: 'xml' }),
+  rss: f('data', 'blocked', { textLanguage: 'xml' }),
+  atom: f('data', 'blocked', { textLanguage: 'xml' }),
+  manifest: f('data', 'blocked', { textLanguage: 'xml' }),
+  appxmanifest: f('data', 'blocked', { textLanguage: 'xml' }),
+  nuspec: f('data', 'blocked', { textLanguage: 'xml' }),
+  gpx: f('data', 'blocked', { textLanguage: 'xml' }),
+  kml: f('data', 'blocked', { textLanguage: 'xml' }),
+  rdf: f('data', 'blocked', { textLanguage: 'xml' }),
   csproj: f('data', 'blocked', { textLanguage: 'xml' }),
   vcxproj: f('data', 'blocked', { textLanguage: 'xml' }),
   props: f('data', 'blocked', { textLanguage: 'xml' }),
@@ -242,7 +287,7 @@ export const FILE_FORMATS: Readonly<Record<string, FormatEntry>> = {
   html: f('document', 'blocked'),
   htm: f('document', 'blocked'),
 
-  // YAML, TOML, INI, configs, and tabular data
+  // YAML, TOML, INI, configs, stylesheets, narrative, schemas, and tabular data
   yml: f('data', 'safe', { textLanguage: 'yaml' }),
   yaml: f('data', 'safe', { textLanguage: 'yaml' }),
   toml: f('data', 'safe', { textLanguage: 'toml' }),
@@ -252,6 +297,21 @@ export const FILE_FORMATS: Readonly<Record<string, FormatEntry>> = {
   properties: f('data', 'safe', { textLanguage: 'ini' }),
   vdf: f('data', 'safe', { textLanguage: 'ini' }),
   acf: f('data', 'safe', { textLanguage: 'ini' }),
+  atlas: f('data', 'safe', { textLanguage: 'ini' }),
+  sln: f('data', 'safe', { textLanguage: 'ini' }),
+  strings: f('data', 'safe', { textLanguage: 'ini' }),
+  editorconfig: f('data', 'safe', { textLanguage: 'ini' }),
+  gitignore: f('data', 'safe', { textLanguage: 'ini' }),
+  gitattributes: f('data', 'safe', { textLanguage: 'ini' }),
+  gitmodules: f('data', 'safe', { textLanguage: 'ini' }),
+  env: f('data', 'blocked', { textLanguage: 'ini' }),
+  uss: f('engine', 'safe', { textLanguage: 'css' }),
+  css: f('document', 'safe', { textLanguage: 'css' }),
+  ink: f('data', 'safe', { textLanguage: 'markdown' }),
+  yarn: f('data', 'safe', { textLanguage: 'markdown' }),
+  dialogue: f('data', 'safe', { textLanguage: 'markdown' }),
+  sql: f('data', 'safe', { textLanguage: 'sql' }),
+  proto: f('data', 'safe', { textLanguage: 'c' }),
   csv: f('data', 'safe', { textLanguage: 'csv' }),
   tsv: f('data', 'safe', { textLanguage: 'csv' }),
   po: f('data', 'safe', { assetType: 'localization', textLanguage: 'plain' }),
@@ -265,6 +325,8 @@ export const FILE_FORMATS: Readonly<Record<string, FormatEntry>> = {
   markdown: f('document', 'safe', { textLanguage: 'markdown' }),
   log: f('document', 'safe', { textLanguage: 'plain' }),
   rst: f('document', 'safe', { textLanguage: 'plain' }),
+  diff: f('document', 'safe', { textLanguage: 'plain' }),
+  patch: f('document', 'safe', { textLanguage: 'plain' }),
   pdf: f('document', 'safe'),
   doc: f('document', 'blocked'),
   docx: f('document', 'blocked'),

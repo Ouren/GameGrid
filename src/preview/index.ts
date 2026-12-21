@@ -8,6 +8,7 @@ import type { Payload } from 'payload'
 
 import { FONT_EXTS } from '../engine/font/header'
 import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS, HDR_IMAGE_EXTS } from '../engine/image/exts'
+import { scriptPreviewLanguageForExt } from '../lib/codeFiles'
 import { audioSource } from './audio'
 import { blenderMaterialSource, mtlMaterialSource, usdMaterialSource } from './extraMaterials'
 import { gamemakerPreviewSource } from './gamemaker'
@@ -350,9 +351,20 @@ async function unity(payload: Payload, file: FileRow, ext: string): Promise<Prev
 export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps: QuakePreviewDeps = {}): Promise<PreviewSource> {
   const file = await getFile(payload, fileRecordId)
   if (!file) return none('file not found')
-  if (file.class === 'code') return none('excluded (code)')
   if (file.status !== 'present') return none('file is not present')
   const ext = extOf(file)
+  if (file.class === 'code') {
+    const scriptLang = scriptPreviewLanguageForExt(ext)
+    if (!scriptLang) return none('excluded (code)')
+    return {
+      kind: 'text',
+      url: `/files/${file.id}/text-preview`,
+      fileName: file.name,
+      ext,
+      language: scriptLang,
+      ...(typeof file.size === 'number' && Number.isFinite(file.size) ? { size: file.size } : {}),
+    }
+  }
   if (MESH_EXTS.has(ext)) return meshSource(file)
   if (IMAGE_EXTS.has(ext)) return { kind: 'image', url: rawUrl(file.id) }
   if (HDR_IMAGE_EXTS.has(ext)) {

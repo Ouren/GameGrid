@@ -15,6 +15,8 @@ export { TEXT_EXT_TO_LANGUAGE, textLanguageForExt, type TextLanguage }
 export type SyntaxTokenKind =
   | 'plain'
   | 'key'
+  | 'keyword'
+  | 'type'
   | 'string'
   | 'number'
   | 'boolean'
@@ -36,6 +38,27 @@ export interface TokenizedLine {
   tokens: SyntaxToken[]
 }
 
+export const TEXT_LANGUAGES: readonly TextLanguage[] = [
+  'json',
+  'xml',
+  'yaml',
+  'toml',
+  'ini',
+  'csv',
+  'markdown',
+  'gdscript',
+  'csharp',
+  'lua',
+  'gml',
+  'python',
+  'javascript',
+  'c',
+  'shader',
+  'css',
+  'sql',
+  'plain',
+]
+
 export const TEXT_LANGUAGE_LABELS: Record<TextLanguage, string> = {
   json: 'JSON',
   xml: 'XML',
@@ -44,6 +67,16 @@ export const TEXT_LANGUAGE_LABELS: Record<TextLanguage, string> = {
   ini: 'INI / Config',
   csv: 'CSV / TSV',
   markdown: 'Markdown',
+  gdscript: 'GDScript',
+  csharp: 'C#',
+  lua: 'Lua',
+  gml: 'GML',
+  python: 'Python',
+  javascript: 'JavaScript / TS',
+  c: 'C / C++',
+  shader: 'Shader',
+  css: 'CSS / USS',
+  sql: 'SQL',
   plain: 'Plain text',
 }
 
@@ -741,6 +774,449 @@ export interface TokenizeOptions {
   maxTokensPerLine?: number
 }
 
+interface ScriptConfig {
+  lineComments: readonly string[]
+  blockOpen?: string
+  blockClose?: string
+  tripleQuotes?: boolean
+  backtickStrings?: boolean
+  hashDirective?: boolean
+  atAnnotation?: boolean
+  nodePath?: boolean
+  bracketsAttr?: boolean
+  caseInsensitive?: boolean
+  cssMode?: boolean
+  keywords: ReadonlySet<string>
+  types: ReadonlySet<string>
+  booleans: ReadonlySet<string>
+  nulls: ReadonlySet<string>
+}
+
+interface ScriptState {
+  inBlockComment: boolean
+  tripleQuote: '"""' | "'''" | null
+}
+
+const wordSet = (items: string): ReadonlySet<string> => new Set(items.trim().split(/\s+/))
+
+const SCRIPT_CONFIGS: Readonly<Partial<Record<TextLanguage, ScriptConfig>>> = {
+  gdscript: {
+    lineComments: ['#'],
+    tripleQuotes: true,
+    atAnnotation: true,
+    nodePath: true,
+    keywords: wordSet(
+      'func class class_name extends var const signal enum static if elif else for while match return pass break continue await yield and or not in is as super self preload load assert void export onready tool master puppet remote sync',
+    ),
+    types: wordSet(
+      'Node Node2D Node3D Control CharacterBody2D CharacterBody3D RigidBody2D RigidBody3D Area2D Area3D StaticBody2D StaticBody3D Sprite2D Sprite3D MeshInstance3D Camera2D Camera3D Resource PackedScene Vector2 Vector3 Vector4 Vector2i Vector3i Transform2D Transform3D Basis Quaternion Color String StringName NodePath Array Dictionary Callable Signal int float bool Variant',
+    ),
+    booleans: wordSet('true false'),
+    nulls: wordSet('null'),
+  },
+  csharp: {
+    lineComments: ['//'],
+    blockOpen: '/*',
+    blockClose: '*/',
+    hashDirective: true,
+    bracketsAttr: true,
+    keywords: wordSet(
+      'using namespace class struct interface enum record public private protected internal static readonly const virtual override abstract sealed partial async await return if else switch case default for foreach while do break continue try catch finally throw new typeof sizeof nameof is as in out ref var void get set this base null event delegate operator explicit implicit',
+    ),
+    types: wordSet(
+      'string int uint long ulong short ushort byte sbyte float double decimal bool char object dynamic Task List Dictionary HashSet Queue Stack Vector2 Vector3 Vector4 Quaternion Color Matrix4x4 GameObject Transform MonoBehaviour ScriptableObject Component Material Shader Mesh Texture2D Sprite Collider Rigidbody',
+    ),
+    booleans: wordSet('true false'),
+    nulls: wordSet('null'),
+  },
+  lua: {
+    lineComments: ['--'],
+    blockOpen: '--[[',
+    blockClose: ']]',
+    keywords: wordSet(
+      'and break do else elseif end for function goto if in local not or repeat return then until while export type continue',
+    ),
+    types: wordSet('string number boolean table thread userdata any unknown never Vector2 Vector3 Color3 CFrame Instance'),
+    booleans: wordSet('true false'),
+    nulls: wordSet('nil'),
+  },
+  gml: {
+    lineComments: ['//'],
+    blockOpen: '/*',
+    blockClose: '*/',
+    hashDirective: true,
+    keywords: wordSet(
+      'function var globalvar if else switch case default for while do until repeat with return break continue exit new delete constructor enum try catch finally throw static self other all noone global mod div and or xor not',
+    ),
+    types: wordSet('real string bool array struct undefined pointer'),
+    booleans: wordSet('true false'),
+    nulls: wordSet('undefined noone'),
+  },
+  python: {
+    lineComments: ['#'],
+    tripleQuotes: true,
+    atAnnotation: true,
+    keywords: wordSet(
+      'def class if elif else for while break continue return pass import from as with try except finally raise yield lambda global nonlocal assert del and or not in is async await match case',
+    ),
+    types: wordSet('int float str bool bytes list dict tuple set frozenset object Any Optional Union Sequence Mapping Callable'),
+    booleans: wordSet('True False'),
+    nulls: wordSet('None'),
+  },
+  javascript: {
+    lineComments: ['//'],
+    blockOpen: '/*',
+    blockClose: '*/',
+    backtickStrings: true,
+    atAnnotation: true,
+    keywords: wordSet(
+      'function const let var class extends implements interface type enum export import from default return if else switch case for while do break continue try catch finally throw async await new delete typeof keyof instanceof in of as this super static public private protected readonly abstract',
+    ),
+    types: wordSet('string number boolean bigint symbol object unknown any never void Promise Array Map Set Record Readonly Partial Date RegExp'),
+    booleans: wordSet('true false'),
+    nulls: wordSet('null undefined'),
+  },
+  c: {
+    lineComments: ['//'],
+    blockOpen: '/*',
+    blockClose: '*/',
+    hashDirective: true,
+    keywords: wordSet(
+      'if else switch case default for while do break continue return goto struct union enum typedef const volatile static extern register auto inline sizeof alignof class public private protected virtual override template typename namespace using new delete try catch throw constexpr noexcept nullptr explicit operator message service rpc option package syntax repeated optional required oneof',
+    ),
+    types: wordSet(
+      'void char short int long float double signed unsigned bool size_t ssize_t ptrdiff_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t string bytes vector map entity',
+    ),
+    booleans: wordSet('true false'),
+    nulls: wordSet('nullptr NULL'),
+  },
+  shader: {
+    lineComments: ['//'],
+    blockOpen: '/*',
+    blockClose: '*/',
+    hashDirective: true,
+    keywords: wordSet(
+      'uniform varying attribute in out inout layout struct cbuffer fn let var const return if else for while do break continue discard precision highp mediump lowp flat smooth noperspective Shader Properties SubShader Pass Tags Cull ZWrite ZTest Blend CGPROGRAM ENDCG HLSLPROGRAM ENDHLSL HLSLINCLUDE ENDHLSL',
+    ),
+    types: wordSet(
+      'void bool int uint float double half fixed vec2 vec3 vec4 bvec2 bvec3 bvec4 ivec2 ivec3 ivec4 uvec2 uvec3 uvec4 mat2 mat3 mat4 float2 float3 float4 float2x2 float3x3 float4x4 half2 half3 half4 fixed2 fixed3 fixed4 sampler2D sampler3D samplerCube sampler2DShadow Texture2D Texture3D TextureCube SamplerState RWTexture2D f32 i32 u32',
+    ),
+    booleans: wordSet('true false'),
+    nulls: wordSet(''),
+  },
+  css: {
+    lineComments: [],
+    blockOpen: '/*',
+    blockClose: '*/',
+    atAnnotation: true,
+    cssMode: true,
+    keywords: wordSet('important from to not and only'),
+    types: wordSet('px em rem vh vw deg ms s fr rgb rgba hsl hsla var calc min max clamp url'),
+    booleans: wordSet(''),
+    nulls: wordSet('none inherit initial unset auto'),
+  },
+  sql: {
+    lineComments: ['--'],
+    blockOpen: '/*',
+    blockClose: '*/',
+    caseInsensitive: true,
+    keywords: wordSet(
+      'select from where join left right inner outer full cross on group order by having insert into values update set delete create table index view trigger alter drop primary key foreign references unique check default constraint as and or not in is like between exists limit offset distinct union all case when then else end asc desc begin commit rollback transaction',
+    ),
+    types: wordSet('int integer bigint smallint tinyint text varchar char boolean bool real float double numeric decimal blob date time timestamp datetime json jsonb uuid'),
+    booleans: wordSet('true false'),
+    nulls: wordSet('null'),
+  },
+}
+
+function isScriptWordCont(ch: string): boolean {
+  return isWordStart(ch) || isDigit(ch)
+}
+
+function tokenizeScriptLine(
+  line: string,
+  cfg: ScriptConfig,
+  state: ScriptState,
+): { tokens: SyntaxToken[]; state: ScriptState } {
+  const tokens: SyntaxToken[] = []
+  let i = 0
+  let { inBlockComment, tripleQuote } = state
+
+  while (i < line.length) {
+    if (inBlockComment && cfg.blockClose) {
+      const end = line.indexOf(cfg.blockClose, i)
+      if (end === -1) {
+        pushToken(tokens, 'comment', line.slice(i))
+        return { tokens, state: { inBlockComment: true, tripleQuote: null } }
+      }
+      pushToken(tokens, 'comment', line.slice(i, end + cfg.blockClose.length))
+      i = end + cfg.blockClose.length
+      inBlockComment = false
+      continue
+    }
+
+    if (tripleQuote) {
+      const end = line.indexOf(tripleQuote, i)
+      if (end === -1) {
+        pushToken(tokens, 'string', line.slice(i))
+        return { tokens, state: { inBlockComment: false, tripleQuote } }
+      }
+      pushToken(tokens, 'string', line.slice(i, end + 3))
+      i = end + 3
+      tripleQuote = null
+      continue
+    }
+
+    const ch = line[i]!
+    if (isWs(ch)) {
+      let j = i + 1
+      while (j < line.length && isWs(line[j]!)) j++
+      pushToken(tokens, 'plain', line.slice(i, j))
+      i = j
+      continue
+    }
+
+    if (cfg.blockOpen && cfg.blockClose && line.startsWith(cfg.blockOpen, i)) {
+      const end = line.indexOf(cfg.blockClose, i + cfg.blockOpen.length)
+      if (end === -1) {
+        pushToken(tokens, 'comment', line.slice(i))
+        inBlockComment = true
+        break
+      }
+      pushToken(tokens, 'comment', line.slice(i, end + cfg.blockClose.length))
+      i = end + cfg.blockClose.length
+      continue
+    }
+
+    let matchedLineComment = false
+    for (const lc of cfg.lineComments) {
+      if (line.startsWith(lc, i)) {
+        pushToken(tokens, 'comment', line.slice(i))
+        matchedLineComment = true
+        break
+      }
+    }
+    if (matchedLineComment) break
+
+    if (cfg.hashDirective && ch === '#' && line.slice(0, i).trim() === '') {
+      pushToken(tokens, 'section', line.slice(i))
+      break
+    }
+
+    if (cfg.tripleQuotes && (line.startsWith('"""', i) || line.startsWith("'''", i))) {
+      const delim = line.slice(i, i + 3) as '"""' | "'''"
+      const end = line.indexOf(delim, i + 3)
+      if (end === -1) {
+        pushToken(tokens, 'string', line.slice(i))
+        tripleQuote = delim
+        break
+      }
+      pushToken(tokens, 'string', line.slice(i, end + 3))
+      i = end + 3
+      continue
+    }
+
+    if (ch === '"' || ch === "'" || (cfg.backtickStrings && ch === '`')) {
+      const end = scanQuoted(line, i, ch, true)
+      pushToken(tokens, 'string', line.slice(i, end))
+      i = end
+      continue
+    }
+
+    if (cfg.atAnnotation && ch === '@' && i + 1 < line.length && isWordStart(line[i + 1]!)) {
+      let j = i + 2
+      while (j < line.length && (isScriptWordCont(line[j]!) || line[j] === '-')) j++
+      pushToken(tokens, cfg.cssMode ? 'section' : 'attr', line.slice(i, j))
+      i = j
+      continue
+    }
+
+    if (cfg.nodePath && (ch === '$' || ch === '%') && i + 1 < line.length && (isWordStart(line[i + 1]!) || line[i + 1] === '"' || line[i + 1] === "'")) {
+      if (line[i + 1] === '"' || line[i + 1] === "'") {
+        const end = scanQuoted(line, i + 1, line[i + 1]!, true)
+        pushToken(tokens, 'attr', line.slice(i, end))
+        i = end
+      } else {
+        let j = i + 2
+        while (j < line.length && (isScriptWordCont(line[j]!) || line[j] === '/')) j++
+        pushToken(tokens, 'attr', line.slice(i, j))
+        i = j
+      }
+      continue
+    }
+
+    if (cfg.cssMode && ch === '#' && i + 1 < line.length && /[0-9a-fA-F]/.test(line[i + 1]!)) {
+      let j = i + 2
+      while (j < line.length && /[0-9a-fA-F]/.test(line[j]!)) j++
+      pushToken(tokens, 'number', line.slice(i, j))
+      i = j
+      continue
+    }
+
+    if (cfg.bracketsAttr && ch === '[' && line.slice(0, i).trim() === '') {
+      const close = line.indexOf(']', i + 1)
+      if (close > i + 1 && close - i < 80) {
+        pushToken(tokens, 'attr', line.slice(i, close + 1))
+        i = close + 1
+        continue
+      }
+    }
+
+    if (isDigit(ch) || (ch === '-' && isDigit(line[i + 1] ?? '') && (i === 0 || '=(:,[{+-*/%<>&|! \t'.includes(line[i - 1]!)))) {
+      const end = scanNumber(line, i)
+      if (end > i) {
+        pushToken(tokens, 'number', line.slice(i, end))
+        i = end
+        continue
+      }
+    }
+
+    if (isWordStart(ch)) {
+      let j = i + 1
+      while (j < line.length && (isScriptWordCont(line[j]!) || (cfg.cssMode && line[j] === '-'))) j++
+      const word = line.slice(i, j)
+      const cmp = cfg.caseInsensitive ? word.toLowerCase() : word
+      if (cfg.cssMode) {
+        let look = j
+        while (look < line.length && isWs(line[look]!)) look++
+        if (line[look] === ':' && line[look + 1] !== ':') pushToken(tokens, 'key', word)
+        else if (cfg.types.has(cmp)) pushToken(tokens, 'type', word)
+        else if (cfg.keywords.has(cmp)) pushToken(tokens, 'keyword', word)
+        else if (cfg.nulls.has(cmp)) pushToken(tokens, 'null', word)
+        else pushToken(tokens, 'plain', word)
+      } else if (cfg.keywords.has(cmp)) {
+        pushToken(tokens, 'keyword', word)
+      } else if (cfg.types.has(cmp)) {
+        pushToken(tokens, 'type', word)
+      } else if (cfg.booleans.has(cmp)) {
+        pushToken(tokens, 'boolean', word)
+      } else if (cfg.nulls.has(cmp)) {
+        pushToken(tokens, 'null', word)
+      } else {
+        pushToken(tokens, 'plain', word)
+      }
+      i = j
+      continue
+    }
+
+    if ('{}[](),:;.=+-*/%<>!&|^~?'.includes(ch)) {
+      pushToken(tokens, 'punctuation', ch)
+      i++
+      continue
+    }
+
+    pushToken(tokens, 'plain', ch)
+    i++
+  }
+
+  return { tokens, state: { inBlockComment, tripleQuote } }
+}
+
+export const TEXT_SEARCH_MAX_MATCHES = 5000
+
+export interface TextSearchMatch {
+  index: number
+  lineIndex: number
+  start: number
+  end: number
+}
+
+export interface HighlightedSegment {
+  kind: SyntaxTokenKind
+  text: string
+  matchIndex: number | null
+  active: boolean
+}
+
+/** Finds non-overlapping substring matches across tokenized lines, capped at `maxMatches`. */
+export function findTextMatches(
+  lines: readonly TokenizedLine[],
+  query: string,
+  opts?: { caseSensitive?: boolean; maxMatches?: number },
+): { matches: TextSearchMatch[]; totalMatches: number; truncated: boolean; byLine: Map<number, TextSearchMatch[]> } {
+  const matches: TextSearchMatch[] = []
+  const byLine = new Map<number, TextSearchMatch[]>()
+  if (!query) return { matches, totalMatches: 0, truncated: false, byLine }
+  const maxMatches = opts?.maxMatches ?? TEXT_SEARCH_MAX_MATCHES
+  const caseSensitive = opts?.caseSensitive ?? false
+  const needle = caseSensitive ? query : query.toLowerCase()
+  const step = Math.max(1, needle.length)
+  let truncated = false
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    const line = lines[lineIndex]!
+    let raw = ''
+    for (let t = 0; t < line.tokens.length; t++) raw += line.tokens[t]!.text
+    if (!raw) continue
+    const hay = caseSensitive ? raw : raw.toLowerCase()
+    let from = 0
+    while (from <= hay.length - needle.length) {
+      const hit = hay.indexOf(needle, from)
+      if (hit === -1) break
+      if (matches.length >= maxMatches) {
+        truncated = true
+        return { matches, totalMatches: matches.length, truncated, byLine }
+      }
+      const m: TextSearchMatch = { index: matches.length, lineIndex, start: hit, end: hit + needle.length }
+      matches.push(m)
+      let bucket = byLine.get(lineIndex)
+      if (!bucket) {
+        bucket = []
+        byLine.set(lineIndex, bucket)
+      }
+      bucket.push(m)
+      from = hit + step
+    }
+  }
+
+  return { matches, totalMatches: matches.length, truncated, byLine }
+}
+
+/** Overlays search match ranges onto syntax tokens without losing token kinds. */
+export function splitTokensWithMatches(
+  tokens: readonly SyntaxToken[],
+  lineMatches: readonly TextSearchMatch[],
+  activeMatchIndex: number,
+): HighlightedSegment[] {
+  if (lineMatches.length === 0) {
+    return tokens.map((tok) => ({ kind: tok.kind, text: tok.text, matchIndex: null, active: false }))
+  }
+  const out: HighlightedSegment[] = []
+  let pos = 0
+  let mIdx = 0
+  for (const tok of tokens) {
+    const tokStart = pos
+    const tokEnd = pos + tok.text.length
+    let cursor = tokStart
+    while (mIdx < lineMatches.length && lineMatches[mIdx]!.end <= cursor) mIdx++
+    let scan = mIdx
+    while (scan < lineMatches.length && lineMatches[scan]!.start < tokEnd) {
+      const m = lineMatches[scan]!
+      if (m.start > cursor) {
+        out.push({ kind: tok.kind, text: tok.text.slice(cursor - tokStart, m.start - tokStart), matchIndex: null, active: false })
+      }
+      const hitStart = Math.max(cursor, m.start)
+      const hitEnd = Math.min(tokEnd, m.end)
+      if (hitEnd > hitStart) {
+        out.push({
+          kind: tok.kind,
+          text: tok.text.slice(hitStart - tokStart, hitEnd - tokStart),
+          matchIndex: m.index,
+          active: m.index === activeMatchIndex,
+        })
+      }
+      cursor = hitEnd
+      if (m.end <= tokEnd) scan++
+      else break
+    }
+    if (cursor < tokEnd) {
+      out.push({ kind: tok.kind, text: tok.text.slice(cursor - tokStart), matchIndex: null, active: false })
+    }
+    pos = tokEnd
+  }
+  return out
+}
+
 function capLineTokens(tokens: SyntaxToken[], maxTokens: number): SyntaxToken[] {
   if (tokens.length <= maxTokens) return tokens
   const head = tokens.slice(0, maxTokens)
@@ -781,24 +1257,27 @@ export function tokenizeText(
   let jsonInBlock = false
   let xmlState: XmlState = { inComment: false, inCdata: false, inTag: false }
   let mdInFence = false
+  let scriptState: ScriptState = { inBlockComment: false, tripleQuote: null }
 
   const lines: TokenizedLine[] = slice.map((raw, idx) => {
     const lineNumber = idx + 1
     if (raw.length > maxLineChars && language !== 'plain') {
       const headRaw = raw.slice(0, maxLineChars)
       const tailRaw = raw.slice(maxLineChars)
-      const headRes = tokenizeSingleLine(headRaw, language, csvDelimiter, idx === 0, jsonInBlock, xmlState, mdInFence)
+      const headRes = tokenizeSingleLine(headRaw, language, csvDelimiter, idx === 0, jsonInBlock, xmlState, mdInFence, scriptState)
       jsonInBlock = headRes.jsonInBlock
       xmlState = headRes.xmlState
       mdInFence = headRes.mdInFence
+      scriptState = headRes.scriptState
       const capped = capLineTokens(headRes.tokens, maxTokensPerLine)
       pushToken(capped, 'plain', tailRaw)
       return { lineNumber, tokens: capped }
     }
-    const res = tokenizeSingleLine(raw, language, csvDelimiter, idx === 0, jsonInBlock, xmlState, mdInFence)
+    const res = tokenizeSingleLine(raw, language, csvDelimiter, idx === 0, jsonInBlock, xmlState, mdInFence, scriptState)
     jsonInBlock = res.jsonInBlock
     xmlState = res.xmlState
     mdInFence = res.mdInFence
+    scriptState = res.scriptState
     return { lineNumber, tokens: capLineTokens(res.tokens, maxTokensPerLine) }
   })
 
@@ -813,7 +1292,8 @@ function tokenizeSingleLine(
   jsonInBlock: boolean,
   xmlState: XmlState,
   mdInFence: boolean,
-): { tokens: SyntaxToken[]; jsonInBlock: boolean; xmlState: XmlState; mdInFence: boolean } {
+  scriptState: ScriptState,
+): { tokens: SyntaxToken[]; jsonInBlock: boolean; xmlState: XmlState; mdInFence: boolean; scriptState: ScriptState } {
   let tokens: SyntaxToken[]
   switch (language) {
     case 'json': {
@@ -846,10 +1326,26 @@ function tokenizeSingleLine(
       tokens = res.tokens
       break
     }
+    case 'gdscript':
+    case 'csharp':
+    case 'lua':
+    case 'gml':
+    case 'python':
+    case 'javascript':
+    case 'c':
+    case 'shader':
+    case 'css':
+    case 'sql': {
+      const cfg = SCRIPT_CONFIGS[language]!
+      const res = tokenizeScriptLine(raw, cfg, scriptState)
+      scriptState = res.state
+      tokens = res.tokens
+      break
+    }
     case 'plain':
     default:
       tokens = raw ? [{ kind: 'plain', text: raw }] : []
       break
   }
-  return { tokens, jsonInBlock, xmlState, mdInFence }
+  return { tokens, jsonInBlock, xmlState, mdInFence, scriptState }
 }

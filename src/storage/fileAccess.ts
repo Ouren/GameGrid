@@ -8,6 +8,7 @@
  */
 import type { Payload } from 'payload'
 
+import { scriptPreviewLanguageForExt } from '../lib/codeFiles'
 import { toStorageSource } from '../model/folderSources'
 import type { File as FileDoc } from '../payload-types'
 import { identityKey } from './paths'
@@ -41,6 +42,8 @@ export interface FileAccess {
   get(fileRecordId: string | number): Promise<FileDoc | null>
   openRead(fileRecordId: string | number, range?: { start: number; end?: number }): Promise<ReadableStream<Uint8Array>>
   readBytes(fileRecordId: string | number, maxBytes?: number): Promise<Uint8Array>
+  /** Bounded leading slice strictly for the read-only text viewer (permits listed script extensions; keeps all other reads blocked). */
+  readTextPreviewSlice?(fileRecordId: string | number, maxBytes: number): Promise<{ doc: FileDoc; bytes: Uint8Array; totalBytes: number }>
   /** `ref` is untrusted: URI-decoded, resolved against the file's folder, kept inside the root, and only an indexed record is returned. */
   resolveSibling(fileRecordId: string | number, ref: string): Promise<FileDoc | null>
   /**
@@ -160,6 +163,19 @@ export function createFileAccess(opts: { payload: Payload; adapter: StorageAdapt
     async readBytes(id, maxBytes) {
       const { doc, root } = await open(id)
       return root.readBytes(doc.relPath as RelPath, maxBytes)
+    },
+
+    async readTextPreviewSlice(id, maxBytes) {
+      const doc = await record(id)
+      if (!doc) throw new FileNotFoundError(String(id))
+      if (doc.status !== 'present' || doc.kind !== 'file') throw new FileNotFoundError(doc.relPath)
+      if (doc.class === 'code' && !scriptPreviewLanguageForExt(doc.ext ?? '')) {
+        throw new CodeFileExcludedError(doc.relPath)
+      }
+      const root = await rootFor(doc.sourceId)
+      if (!root.readTextPreviewSlice) throw new FileNotFoundError(doc.relPath)
+      const { bytes, totalBytes } = await root.readTextPreviewSlice(doc.relPath as RelPath, maxBytes)
+      return { doc, bytes, totalBytes }
     },
 
     async resolveSibling(id, ref) {

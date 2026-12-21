@@ -220,6 +220,24 @@ class LocalRoot implements MountedRoot {
     }
   }
 
+  async readTextPreviewSlice(rel: RelPath, maxBytes: number): Promise<{ bytes: Uint8Array; totalBytes: number }> {
+    const { fh, size } = await this.openReadable(rel, true)
+    try {
+      const target = Math.max(0, Math.min(size, Math.floor(maxBytes)))
+      if (target === 0) return { bytes: new Uint8Array(0), totalBytes: size }
+      const buf = Buffer.allocUnsafe(target)
+      let offset = 0
+      while (offset < target) {
+        const { bytesRead } = await fh.read(buf, offset, target - offset, offset)
+        if (bytesRead <= 0) break
+        offset += bytesRead
+      }
+      return { bytes: new Uint8Array(buf.buffer, buf.byteOffset, offset), totalBytes: size }
+    } finally {
+      await fh.close().catch(() => undefined)
+    }
+  }
+
   async hash(rel: RelPath, signal?: AbortSignal): Promise<string> {
     const { fh } = await this.openReadable(rel, true)
     const h = createHash('sha256')

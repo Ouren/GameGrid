@@ -85,9 +85,15 @@ describe('getPreviewSource', () => {
     expect(await getPreviewSource(p, 3)).toEqual({ kind: 'image', url: '/files/3/raw' })
   })
 
-  it('returns none for code, missing, absent and unknown files', async () => {
+  it('routes previewable scripts to /text-preview and returns none for missing, absent and unknown files', async () => {
     const p = fake([f(1, 'x.gd', { class: 'code' }), f(2, 'a.glb', { status: 'missing' }), f(3, 'a.xyz')], [])
-    expect(await getPreviewSource(p, 1)).toEqual({ kind: 'none', reason: 'excluded (code)' })
+    expect(await getPreviewSource(p, 1)).toEqual({
+      kind: 'text',
+      url: '/files/1/text-preview',
+      fileName: 'x.gd',
+      ext: 'gd',
+      language: 'gdscript',
+    })
     expect((await getPreviewSource(p, 2)).kind).toBe('none')
     expect((await getPreviewSource(p, 3)).kind).toBe('none')
     expect((await getPreviewSource(p, 99)).kind).toBe('none')

@@ -57,7 +57,10 @@ export async function getFilePreviews(
  * asks for them once it has the page. The search's result lives only as long as this call.
  */
 export async function getFilePageWithLinks(payload: Payload, file: LinkedFile): Promise<{ source: PreviewSource | null; links: FilePageQuakeLinks }> {
-  if (file.class === 'code') return { source: null, links: null }
+  if (file.class === 'code') {
+    const source = await getPreviewSource(payload, file.id)
+    return { source: source.kind === 'none' ? null : source, links: null }
+  }
   const joins: FuncGodotJoin[] = []
   const source = await getFilePagePreview(payload, file.id, { onSceneJoin: (join) => void joins.push(join) })
   return { source, links: await filePageQuakeLinks(payload, file, joins[0] ?? null) }

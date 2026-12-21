@@ -9,6 +9,7 @@ import type { Payload } from 'payload'
 
 import { DECODED_IMAGE_EXTS, openImage } from '../analysis/imageDecode'
 import { POSTER_ENGINE_ANALYZER } from '../preview/posterPolicy'
+import { TEXT_PREVIEW_SLICE_BYTES } from '../preview/textDocument'
 import {
   CodeFileExcludedError,
   FileNotFoundError,
@@ -149,6 +150,38 @@ export async function handleRaw(payload: Payload, rawId: string, req: Request): 
     const doc = await access.get(id)
     if (!doc) return fail(404, 'not found')
     return await serveFileDoc(access, doc, req)
+  } catch (e) {
+    return errorResponse(e)
+  }
+}
+
+/**
+ * GET /files/:id/text-preview
+ * Viewer-only bounded leading slice (`TEXT_PREVIEW_SLICE_BYTES`) for text and listed script previews.
+ * Keeps `/files/:id/raw` refusing code files with 403.
+ */
+export async function handleTextPreview(
+  payload: Payload,
+  rawId: string,
+  _req: Request,
+  access: FileAccess = sharedFileAccess(payload),
+): Promise<Response> {
+  const id = parseId(rawId)
+  if (id === null) return fail(400, 'invalid file id')
+  try {
+    if (!access.readTextPreviewSlice) return fail(404, 'not found')
+    const { bytes, totalBytes } = await access.readTextPreviewSlice(id, TEXT_PREVIEW_SLICE_BYTES)
+    const truncated = totalBytes > bytes.length && bytes.length > 0
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/octet-stream',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cache-Control': 'no-store',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Content-Length': String(bytes.length),
+    }
+    if (truncated) headers['Content-Range'] = `bytes 0-${bytes.length - 1}/${totalBytes}`
+    return new Response(new Uint8Array(bytes), { status: truncated ? 206 : 200, headers })
   } catch (e) {
     return errorResponse(e)
   }

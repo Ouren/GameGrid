@@ -77,6 +77,8 @@ export interface MountedRoot {
   openRead(rel: RelPath, range?: { start: number; end?: number }): Promise<ReadableStream<Uint8Array>>
   /** Whole small file, with a hard cap. Same refusals as openRead. */
   readBytes(rel: RelPath, maxBytes?: number): Promise<Uint8Array>
+  /** Bounded leading slice for the read-only text viewer (may read scripts with full containment checks). */
+  readTextPreviewSlice?(rel: RelPath, maxBytes: number): Promise<{ bytes: Uint8Array; totalBytes: number }>
   /** Content hash as "sha256:<hex>". Allowed for code files: bytes are hashed, never parsed. */
   hash(rel: RelPath, signal?: AbortSignal): Promise<string>
   /**

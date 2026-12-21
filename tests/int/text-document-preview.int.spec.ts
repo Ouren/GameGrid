@@ -6,9 +6,12 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { TextDocumentViewer } from '@/components/preview/TextDocumentViewer'
 import { PrefsProvider } from '@/prefs/PrefsProvider'
 import { DEFAULT_PREFS } from '@/prefs/schema'
+import { scriptPreviewLanguageForExt } from '@/lib/codeFiles'
 import {
   TEXT_PREVIEW_SLICE_BYTES,
+  findTextMatches,
   looksBinary,
+  splitTokensWithMatches,
   textLanguageForExt,
   tokenizeText,
   tryFormatJson,
@@ -317,5 +320,166 @@ describe('TextDocumentViewer component', () => {
     const codeCell = host!.querySelector<HTMLElement>('.gg-textdoc-code')!
     expect(codeCell.querySelectorAll('span').length).toBe(0)
     expect(codeCell.textContent).toBe('{"a":1,"b":"two","c":true}')
+  })
+
+  it('supports expanded metadata/script languages, clean-room script tokenizers, and search matching', () => {
+    expect(textLanguageForExt('uxml')).toBe('xml')
+    expect(textLanguageForExt('xlf')).toBe('xml')
+    expect(textLanguageForExt('tx')).toBe('xml')
+    expect(textLanguageForExt('uss')).toBe('css')
+    expect(textLanguageForExt('ink')).toBe('markdown')
+    expect(textLanguageForExt('yarn')).toBe('markdown')
+    expect(textLanguageForExt('fgd')).toBe('ini')
+    expect(textLanguageForExt('vmt')).toBe('ini')
+    expect(textLanguageForExt('arb')).toBe('json')
+    expect(textLanguageForExt('sql')).toBe('sql')
+    expect(textLanguageForExt('uid')).toBe('plain')
+    expect(textLanguageForExt('gdextension')).toBe('ini')
+
+    expect(scriptPreviewLanguageForExt('gd')).toBe('gdscript')
+    expect(scriptPreviewLanguageForExt('.cs')).toBe('csharp')
+    expect(scriptPreviewLanguageForExt('lua')).toBe('lua')
+    expect(scriptPreviewLanguageForExt('gml')).toBe('gml')
+    expect(scriptPreviewLanguageForExt('py')).toBe('python')
+    expect(scriptPreviewLanguageForExt('hlsl')).toBe('shader')
+    expect(scriptPreviewLanguageForExt('asmdef')).toBe('json')
+    expect(scriptPreviewLanguageForExt('vfx')).toBe('yaml')
+
+    const gd = tokenizeText('@export var speed: float = 120.0\n# comment\nfunc _ready() -> void:\n\tvar p: Node2D = $Player', 'gdscript')
+    expect(gd.lines[0].tokens).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'attr', text: '@export' }),
+        expect.objectContaining({ kind: 'keyword', text: 'var' }),
+        expect.objectContaining({ kind: 'type', text: 'float' }),
+        expect.objectContaining({ kind: 'number', text: '120.0' }),
+      ]),
+    )
+    expect(gd.lines[1].tokens[0].kind).toBe('comment')
+    expect(gd.lines[3].tokens).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'type', text: 'Node2D' }),
+        expect.objectContaining({ kind: 'attr', text: '$Player' }),
+      ]),
+    )
+
+    const cs = tokenizeText('[SerializeField]\npublic class Hero : MonoBehaviour { // hi\n  int hp = 10;\n}', 'csharp')
+    expect(cs.lines[0].tokens[0]).toMatchObject({ kind: 'attr', text: '[SerializeField]' })
+    expect(cs.lines[1].tokens).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'keyword', text: 'class' }),
+        expect.objectContaining({ kind: 'type', text: 'MonoBehaviour' }),
+        expect.objectContaining({ kind: 'comment', text: '// hi' }),
+      ]),
+    )
+
+    const lua = tokenizeText('--[[ multi\nline ]] local x: number = 1\nreturn nil', 'lua')
+    expect(lua.lines[0].tokens[0].kind).toBe('comment')
+    expect(lua.lines[1].tokens).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'comment', text: 'line ]]' }),
+        expect.objectContaining({ kind: 'keyword', text: 'local' }),
+      ]),
+    )
+    expect(lua.lines[2].tokens).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'null', text: 'nil' })]))
+
+    const sh = tokenizeText('#pragma vertex vert\nuniform vec4 uColor;\nvoid main() { discard; }', 'shader')
+    expect(sh.lines[0].tokens[0].kind).toBe('section')
+    expect(sh.lines[1].tokens).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'keyword', text: 'uniform' }),
+        expect.objectContaining({ kind: 'type', text: 'vec4' }),
+      ]),
+    )
+
+    const css = tokenizeText('.btn { color: #ff8800; padding: 8px; }', 'css')
+    expect(css.lines[0].tokens).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'key', text: 'color' }),
+        expect.objectContaining({ kind: 'number', text: '#ff8800' }),
+      ]),
+    )
+
+    const sql = tokenizeText('SELECT id, name FROM assets WHERE active = TRUE; -- end', 'sql')
+    expect(sql.lines[0].tokens).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'keyword', text: 'SELECT' }),
+        expect.objectContaining({ kind: 'boolean', text: 'TRUE' }),
+        expect.objectContaining({ kind: 'comment', text: '-- end' }),
+      ]),
+    )
+
+    const found = findTextMatches(gd.lines, 'player', { caseSensitive: false })
+    expect(found.totalMatches).toBe(1)
+    expect(findTextMatches(gd.lines, 'player', { caseSensitive: true }).totalMatches).toBe(0)
+    const segs = splitTokensWithMatches(gd.lines[3].tokens, found.byLine.get(3)!, 0)
+    expect(segs.some((s) => s.matchIndex === 0 && s.active && s.text === 'Player' && s.kind === 'attr')).toBe(true)
+
+    const capped = findTextMatches(tokenizeText('a a a a a', 'plain').lines, 'a', { maxMatches: 3 })
+    expect(capped.truncated).toBe(true)
+    expect(capped.totalMatches).toBe(3)
+  })
+
+  it('supports in-viewer search, case toggle, language/theme selection, and line-numbers toggle', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('func Alpha():\n  var alpha = 1\n  return ALPHA', { status: 200 })))
+    await mountViewer(DEFAULT_PREFS.textPreview, {
+      kind: 'text',
+      url: '/files/55/text-preview',
+      fileName: 'hero.gd',
+      ext: 'gd',
+      language: 'gdscript',
+      size: 46,
+    })
+
+    const viewer = host!.querySelector<HTMLElement>('[data-testid="text-document-viewer"]')!
+    expect(viewer.getAttribute('data-language')).toBe('gdscript')
+    expect(viewer.getAttribute('data-linenumbers')).toBe('true')
+    expect(viewer.querySelectorAll('.gg-textdoc-gutter').length).toBe(3)
+
+    // Toggle line numbers off and back on
+    const linesBtn = host!.querySelector<HTMLButtonElement>('[data-testid="text-toggle-linenumbers"]')!
+    await act(async () => linesBtn.click())
+    expect(viewer.getAttribute('data-linenumbers')).toBe('false')
+    expect(viewer.querySelectorAll('.gg-textdoc-gutter').length).toBe(0)
+    await act(async () => linesBtn.click())
+    expect(viewer.querySelectorAll('.gg-textdoc-gutter').length).toBe(3)
+
+    // Switch syntax language and color theme live
+    const langSelect = host!.querySelector<HTMLSelectElement>('[data-testid="text-select-language"]')!
+    const themeSelect = host!.querySelector<HTMLSelectElement>('[data-testid="text-select-theme"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!
+      setter.call(langSelect, 'python')
+      langSelect.dispatchEvent(new Event('change', { bubbles: true }))
+      setter.call(themeSelect, 'solarized')
+      themeSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(viewer.getAttribute('data-language')).toBe('python')
+    expect(viewer.getAttribute('data-syntax-theme')).toBe('solarized')
+
+    // Search, cycle Next/Prev, toggle Match Case, and Clear
+    const searchInput = host!.querySelector<HTMLInputElement>('[data-testid="text-search-input"]')!
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(searchInput, 'alpha')
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(host!.querySelector('[data-testid="text-search-count"]')?.textContent).toBe('1 of 3')
+    expect(viewer.querySelectorAll('mark.gg-textdoc-match').length).toBe(3)
+
+    const nextBtn = host!.querySelector<HTMLButtonElement>('[data-testid="text-search-next"]')!
+    await act(async () => nextBtn.click())
+    expect(host!.querySelector('[data-testid="text-search-count"]')?.textContent).toBe('2 of 3')
+
+    const prevBtn = host!.querySelector<HTMLButtonElement>('[data-testid="text-search-prev"]')!
+    await act(async () => prevBtn.click())
+    expect(host!.querySelector('[data-testid="text-search-count"]')?.textContent).toBe('1 of 3')
+
+    const caseBtn = host!.querySelector<HTMLButtonElement>('[data-testid="text-search-case"]')!
+    await act(async () => caseBtn.click())
+    expect(host!.querySelector('[data-testid="text-search-count"]')?.textContent).toBe('1 of 1')
+
+    const clearBtn = host!.querySelector<HTMLButtonElement>('[data-testid="text-search-clear"]')!
+    await act(async () => clearBtn.click())
+    expect(viewer.querySelectorAll('mark.gg-textdoc-match').length).toBe(0)
   })
 })

@@ -5,6 +5,7 @@ import { getPayload, Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { createIndexer } from '@/indexer'
+import { handleTextPreview } from '@/runtime/fileResponse'
 import {
   CodeFileExcludedError,
   createCacheStore,
@@ -174,6 +175,35 @@ describe('FileAccess', () => {
     await expect(access.get(id)).rejects.toBeInstanceOf(CodeFileExcludedError)
     await expect(access.readBytes(id)).rejects.toBeInstanceOf(CodeFileExcludedError)
     await expect(access.openRead(id)).rejects.toBeInstanceOf(CodeFileExcludedError)
+  })
+
+  it('serves bounded viewer-only text slices for listed code files with sandbox headers', async () => {
+    const id = ids['models/shader.hlsl']
+    const slice = await access.readTextPreviewSlice!(id, 4)
+    expect(slice.totalBytes).toBeGreaterThan(4)
+    expect(slice.bytes.length).toBe(4)
+
+    const res = await handleTextPreview(payload, String(id), new Request('http://localhost/files/1/text-preview'), access)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(res.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox")
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect((await res.text()).length).toBe(slice.totalBytes)
+
+    const truncatedRes = await handleTextPreview(
+      payload,
+      String(id),
+      new Request('http://localhost/files/1/text-preview'),
+      {
+        ...access,
+        async readTextPreviewSlice(fid) {
+          const s = await access.readTextPreviewSlice!(fid, 4)
+          return s
+        },
+      },
+    )
+    expect(truncatedRes.status).toBe(206)
+    expect(truncatedRes.headers.get('content-range')).toBe(`bytes 0-3/${slice.totalBytes}`)
   })
 
   it('refuses records that are not present, and unknown ids', async () => {

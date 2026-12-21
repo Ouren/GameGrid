@@ -1,17 +1,21 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 
 import { formatSize } from '@/components/app/format'
-import type { TextPreviewPrefs } from '@/prefs/textPreview'
+import { SYNTAX_THEMES, SYNTAX_THEME_LABELS, type SyntaxTheme, type TextPreviewPrefs } from '@/prefs/textPreview'
 import {
+  TEXT_LANGUAGES,
   TEXT_LANGUAGE_LABELS,
   TEXT_PREVIEW_MAX_LINES,
   TEXT_PREVIEW_SLICE_BYTES,
+  findTextMatches,
   looksBinary,
+  splitTokensWithMatches,
   tokenizeText,
   tryFormatJson,
   type TextLanguage,
+  type TextSearchMatch,
   type TokenizedLine,
 } from '@/preview/textDocument'
 import type { PreviewSource } from '@/preview/types'
@@ -36,12 +40,16 @@ export function TokenizedCodeSurface({
   prefs,
   compact = false,
   testId = 'text-document-viewer',
+  matchesByLine,
+  activeMatchIndex = -1,
 }: {
   lines: readonly TokenizedLine[]
   language: TextLanguage
   prefs: TextPreviewPrefs
   compact?: boolean
   testId?: string
+  matchesByLine?: Map<number, TextSearchMatch[]>
+  activeMatchIndex?: number
 }) {
   return (
     <div
@@ -56,34 +64,60 @@ export function TokenizedCodeSurface({
     >
       <div className="gg-textdoc-scroll" tabIndex={0} role="region" aria-label={`${TEXT_LANGUAGE_LABELS[language]} document content`}>
         <div className="gg-textdoc-lines">
-          {lines.map((line) => (
-            <div key={line.lineNumber} className="gg-textdoc-line">
-              {prefs.lineNumbers ? (
-                <span className="gg-textdoc-gutter" aria-hidden="true">
-                  {line.lineNumber}
-                </span>
-              ) : null}
-              <span className="gg-textdoc-code">
-                {line.tokens.length > 0 ? (
-                  prefs.syntaxHighlighting ? (
-                    line.tokens.map((tok, idx) =>
-                      tok.kind !== 'plain' ? (
-                        <span key={idx} className={`gg-tok gg-tok-${tok.kind}`}>
-                          {tok.text}
-                        </span>
-                      ) : (
-                        <span key={idx}>{tok.text}</span>
-                      ),
+          {lines.map((line, lineIdx) => {
+            const lineMatches = matchesByLine?.get(lineIdx)
+            const hasMatches = Boolean(lineMatches && lineMatches.length > 0)
+            return (
+              <div key={line.lineNumber} className="gg-textdoc-line">
+                {prefs.lineNumbers ? (
+                  <span className="gg-textdoc-gutter" aria-hidden="true">
+                    {line.lineNumber}
+                  </span>
+                ) : null}
+                <span className="gg-textdoc-code">
+                  {line.tokens.length > 0 ? (
+                    hasMatches ? (
+                      splitTokensWithMatches(line.tokens, lineMatches!, activeMatchIndex).map((seg, idx) => {
+                        const tokClass = prefs.syntaxHighlighting && seg.kind !== 'plain' ? `gg-tok gg-tok-${seg.kind}` : undefined
+                        if (seg.matchIndex !== null) {
+                          return (
+                            <mark
+                              key={idx}
+                              className={`gg-textdoc-match${seg.active ? ' gg-textdoc-match-active' : ''}${tokClass ? ` ${tokClass}` : ''}`}
+                              data-match-active={seg.active ? 'true' : undefined}
+                            >
+                              {seg.text}
+                            </mark>
+                          )
+                        }
+                        return tokClass ? (
+                          <span key={idx} className={tokClass}>
+                            {seg.text}
+                          </span>
+                        ) : (
+                          <span key={idx}>{seg.text}</span>
+                        )
+                      })
+                    ) : prefs.syntaxHighlighting ? (
+                      line.tokens.map((tok, idx) =>
+                        tok.kind !== 'plain' ? (
+                          <span key={idx} className={`gg-tok gg-tok-${tok.kind}`}>
+                            {tok.text}
+                          </span>
+                        ) : (
+                          <span key={idx}>{tok.text}</span>
+                        ),
+                      )
+                    ) : (
+                      line.tokens.map((tok) => tok.text).join('')
                     )
                   ) : (
-                    line.tokens.map((tok) => tok.text).join('')
-                  )
-                ) : (
-                  '\u00a0'
-                )}
-              </span>
-            </div>
-          ))}
+                    '\u00a0'
+                  )}
+                </span>
+              </div>
+            )
+          })}
         </div>
       </div>
     </div>
@@ -110,7 +144,7 @@ export function SyntaxCodeBlock({
   return <TokenizedCodeSurface lines={lines} language={language} prefs={prefs} compact={compact} testId={testId} />
 }
 
-/** Bounded UTF-8 viewer with clean-room syntax highlighting for structured data, config, markup, and plain text. */
+/** Bounded UTF-8 viewer with clean-room syntax highlighting, search, language/theme pickers, and line-number toggle. */
 export function TextDocumentViewer({ source, onRendered }: { source: TextSource; onRendered: () => void }) {
   return <TextDocumentBody key={source.url} source={source} onRendered={onRendered} />
 }
@@ -118,6 +152,8 @@ export function TextDocumentViewer({ source, onRendered }: { source: TextSource;
 function TextDocumentBody({ source, onRendered }: { source: TextSource; onRendered: () => void }) {
   const { prefs: savedPrefs, sizeMode } = useTextPreviewPrefs()
   const onRenderedRef = useRef(onRendered)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
 
   const [state, setState] = useState<
     | { status: 'loading' }
@@ -126,11 +162,16 @@ function TextDocumentBody({ source, onRendered }: { source: TextSource; onRender
     | { status: 'ready'; text: string; bytesLoaded: number; totalBytes: number | null; bytesTruncated: boolean }
   >({ status: 'loading' })
 
+  const [languageOverride, setLanguageOverride] = useState<TextLanguage | null>(null)
+  const [themeOverride, setThemeOverride] = useState<SyntaxTheme | null>(null)
   const [highlightOverride, setHighlightOverride] = useState<boolean | null>(null)
   const [wrapOverride, setWrapOverride] = useState<boolean | null>(null)
   const [lineNumbersOverride, setLineNumbersOverride] = useState<boolean | null>(null)
   const [prettyJson, setPrettyJson] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [caseSensitive, setCaseSensitive] = useState(false)
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0)
 
   useEffect(() => {
     onRenderedRef.current = onRendered
@@ -200,22 +241,25 @@ function TextDocumentBody({ source, onRendered }: { source: TextSource; onRender
     return () => clearTimeout(t)
   }, [copied])
 
+  const effectiveLanguage: TextLanguage = languageOverride ?? source.language
+
   const effectivePrefs: TextPreviewPrefs = useMemo(
     () => ({
       ...savedPrefs,
+      theme: themeOverride ?? savedPrefs.theme,
       syntaxHighlighting: highlightOverride ?? savedPrefs.syntaxHighlighting,
       wordWrap: wrapOverride ?? savedPrefs.wordWrap,
       lineNumbers: lineNumbersOverride ?? savedPrefs.lineNumbers,
     }),
-    [savedPrefs, highlightOverride, wrapOverride, lineNumbersOverride],
+    [savedPrefs, themeOverride, highlightOverride, wrapOverride, lineNumbersOverride],
   )
 
   // Format lazily only when toggled on so large minified JSON never blocks initial render.
-  const canOfferFormat = state.status === 'ready' && source.language === 'json' && !state.bytesTruncated
+  const canOfferFormat = state.status === 'ready' && effectiveLanguage === 'json' && !state.bytesTruncated
   const formattedJson = useMemo(() => {
-    if (!prettyJson || state.status !== 'ready' || source.language !== 'json' || state.bytesTruncated) return null
+    if (!prettyJson || state.status !== 'ready' || effectiveLanguage !== 'json' || state.bytesTruncated) return null
     return tryFormatJson(state.text, effectivePrefs.tabSize)
-  }, [prettyJson, effectivePrefs.tabSize, source.language, state])
+  }, [prettyJson, effectivePrefs.tabSize, effectiveLanguage, state])
 
   const displayedText =
     state.status === 'ready'
@@ -226,8 +270,24 @@ function TextDocumentBody({ source, onRendered }: { source: TextSource; onRender
 
   const tokenized = useMemo(() => {
     if (state.status !== 'ready') return null
-    return tokenizeText(displayedText, source.language, TEXT_PREVIEW_MAX_LINES, { ext: source.ext })
-  }, [displayedText, source.ext, source.language, state.status])
+    return tokenizeText(displayedText, effectiveLanguage, TEXT_PREVIEW_MAX_LINES, { ext: source.ext })
+  }, [displayedText, source.ext, effectiveLanguage, state.status])
+
+  const searchResult = useMemo(() => {
+    if (!tokenized || !searchQuery) {
+      return { matches: [] as TextSearchMatch[], totalMatches: 0, truncated: false, byLine: new Map<number, TextSearchMatch[]>() }
+    }
+    return findTextMatches(tokenized.lines, searchQuery, { caseSensitive })
+  }, [tokenized, searchQuery, caseSensitive])
+
+  const safeActiveMatch =
+    searchResult.matches.length > 0 ? ((activeMatchIndex % searchResult.matches.length) + searchResult.matches.length) % searchResult.matches.length : -1
+
+  useEffect(() => {
+    if (safeActiveMatch < 0) return
+    const activeEl = rootRef.current?.querySelector<HTMLElement>('[data-match-active="true"]')
+    activeEl?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [safeActiveMatch, searchQuery, caseSensitive])
 
   if (state.status === 'error') {
     return <p role="alert">{state.message}</p>
@@ -258,19 +318,84 @@ function TextDocumentBody({ source, onRendered }: { source: TextSource; onRender
     }
   }
 
+  const stepMatch = (delta: number) => {
+    const count = searchResult.matches.length
+    if (count === 0) return
+    setActiveMatchIndex((prev) => (((prev % count) + count) % count + delta + count) % count)
+  }
+
+  const onRootKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault()
+      searchInputRef.current?.focus()
+      searchInputRef.current?.select()
+    }
+  }
+
+  const onSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      stepMatch(e.shiftKey ? -1 : 1)
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      setSearchQuery('')
+      setActiveMatchIndex(0)
+    }
+  }
+
   const { lines, totalLines, linesTruncated } = tokenized!
   const lineSummary = totalLines === 1 ? '1 line' : `${totalLines.toLocaleString('en-US')} lines`
+  const matchLabel = !searchQuery
+    ? ''
+    : searchResult.totalMatches === 0
+      ? 'No matches'
+      : `${safeActiveMatch + 1} of ${searchResult.totalMatches.toLocaleString('en-US')}${searchResult.truncated ? '+' : ''}`
 
   return (
-    <div data-testid="text-document-root" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div
+      ref={rootRef}
+      data-testid="text-document-root"
+      style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+      onKeyDown={onRootKeyDown}
+    >
       <ViewerBar ariaLabel="Text document preview controls" testId="text-viewer-bar">
         <span style={{ fontSize: 12, fontWeight: 600 }}>
-          {TEXT_LANGUAGE_LABELS[source.language]}
+          {TEXT_LANGUAGE_LABELS[effectiveLanguage]}
         </span>
         <span style={{ fontSize: 12, opacity: 0.85 }} data-testid="text-doc-stats">
           {lineSummary}
           {state.totalBytes !== null ? ` · ${formatSize(state.totalBytes, sizeMode)}` : ''}
         </span>
+        <select
+          className="gg-textdoc-select"
+          aria-label="Syntax highlighting language"
+          data-testid="text-select-language"
+          value={languageOverride ?? 'auto'}
+          onChange={(e) => {
+            const val = e.target.value
+            setLanguageOverride(val === 'auto' ? null : (val as TextLanguage))
+          }}
+        >
+          <option value="auto">Auto ({TEXT_LANGUAGE_LABELS[source.language]})</option>
+          {TEXT_LANGUAGES.map((lang) => (
+            <option key={lang} value={lang}>
+              {TEXT_LANGUAGE_LABELS[lang]}
+            </option>
+          ))}
+        </select>
+        <select
+          className="gg-textdoc-select"
+          aria-label="Syntax color theme"
+          data-testid="text-select-theme"
+          value={effectivePrefs.theme}
+          onChange={(e) => setThemeOverride(e.target.value as SyntaxTheme)}
+        >
+          {SYNTAX_THEMES.map((t) => (
+            <option key={t} value={t}>
+              {SYNTAX_THEME_LABELS[t]}
+            </option>
+          ))}
+        </select>
         <button
           type="button"
           className="gg-viewer-toggle"
@@ -317,7 +442,80 @@ function TextDocumentBody({ source, onRendered }: { source: TextSource; onRender
         </a>
       </ViewerBar>
 
-      <TokenizedCodeSurface lines={lines} language={source.language} prefs={effectivePrefs} testId="text-document-viewer" />
+      <div className="gg-textdoc-search" role="search" aria-label="Search in document">
+        <input
+          ref={searchInputRef}
+          type="search"
+          className="gg-textdoc-search-input"
+          data-testid="text-search-input"
+          aria-label="Search in document"
+          placeholder="Search in file… (Ctrl+F)"
+          value={searchQuery}
+          onChange={(e) => {
+            setSearchQuery(e.target.value)
+            setActiveMatchIndex(0)
+          }}
+          onKeyDown={onSearchKeyDown}
+        />
+        <button
+          type="button"
+          className="gg-viewer-toggle"
+          data-testid="text-search-case"
+          aria-pressed={caseSensitive}
+          title="Match case"
+          onClick={() => {
+            setCaseSensitive((c) => !c)
+            setActiveMatchIndex(0)
+          }}
+        >
+          Aa
+        </button>
+        {searchQuery ? (
+          <span className="gg-textdoc-search-count" data-testid="text-search-count" aria-live="polite">
+            {matchLabel}
+          </span>
+        ) : null}
+        <button
+          type="button"
+          className="gg-viewer-toggle"
+          data-testid="text-search-prev"
+          disabled={searchResult.matches.length === 0}
+          onClick={() => stepMatch(-1)}
+        >
+          Prev
+        </button>
+        <button
+          type="button"
+          className="gg-viewer-toggle"
+          data-testid="text-search-next"
+          disabled={searchResult.matches.length === 0}
+          onClick={() => stepMatch(1)}
+        >
+          Next
+        </button>
+        {searchQuery ? (
+          <button
+            type="button"
+            className="gg-viewer-toggle"
+            data-testid="text-search-clear"
+            onClick={() => {
+              setSearchQuery('')
+              setActiveMatchIndex(0)
+            }}
+          >
+            Clear
+          </button>
+        ) : null}
+      </div>
+
+      <TokenizedCodeSurface
+        lines={lines}
+        language={effectiveLanguage}
+        prefs={effectivePrefs}
+        testId="text-document-viewer"
+        matchesByLine={searchResult.byLine}
+        activeMatchIndex={safeActiveMatch}
+      />
 
       {state.bytesTruncated || linesTruncated ? (
         <p className="gg-textdoc-trunc" role="status" data-testid="text-document-truncated">
