@@ -250,4 +250,38 @@ def Material "CarPaint" {
       transmissionEnabled: true,
     })
   })
+
+  it('regression: handles Allman braces, comments/strings with braces, scientific notation, relative .connect paths, and explicit .connect priority', () => {
+    const usda = `#usda 1.0
+# comment with stray closing brace }
+def Material "Paint"
+{
+    string customData:note = "hello } world"
+    def Shader "S"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor = (.5, 0.1, 1e-2)
+        float inputs:roughness = 1e-05
+        color3f inputs:diffuseColor.connect = <AlbedoTex.outputs:rgb>
+        normal3f inputs:normal.connect = <Normal_Height.outputs:rgb>
+    }
+    def Shader "AlbedoTex"
+    {
+        asset inputs:file = @./tex/albedo.png@
+    }
+    def Shader "Normal_Height"
+    {
+        asset inputs:file = @./tex/normal.png@
+    }
+}
+`
+    const parsed = parseUsdaText(usda)
+    expect(parsed.materials).toHaveLength(1)
+    const mat = parsed.materials![0]!
+    expect(mat.name).toBe('Paint')
+    expect(mat.diffuseColor).toEqual([0.5, 0.1, 0.01])
+    expect(mat.roughness).toBeCloseTo(1e-5, 8)
+    expect(mat.maps?.albedo).toBe('./tex/albedo.png')
+    expect(mat.maps?.normal).toBe('./tex/normal.png')
+  })
 })

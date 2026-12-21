@@ -180,4 +180,46 @@ describe('Blender .blend analyzer and clean-room parser', () => {
     expect(matSrc.engine).toBe('blender')
     expect(matSrc.textures.albedo?.url).toBe('/files/88/raw')
   })
+
+  it('regression: extracts Blender 3.x-5.x ID.name at 5*ptrSize, preserves UTF-8 names, and ignores linked-library refs in missingSlots', async () => {
+    const raw = buildClassicBlend({
+      version: '402',
+      blocks: [
+        { code: 'MA', payload: payloadWithString(40, 'MACafé') },
+        { code: 'IM', payload: payloadWithString(24, '//textures/hero_albedo.png') },
+      ],
+    })
+    const meta = parseBlenderBuffer(raw)
+    expect(meta.materials).toEqual(['Café'])
+
+    const payload = {
+      async find({ collection }: { collection: string }) {
+        if (collection === 'file-references') {
+          return {
+            docs: [
+              { id: 1, kind: 'linked-library', targetPath: 'libs/rig.blend', targetFileId: '77' },
+              { id: 2, kind: 'external-texture', targetPath: 'textures/hero_albedo.png', targetFileId: '88' },
+            ],
+            totalDocs: 2,
+          }
+        }
+        return {
+          docs: [
+            { id: 77, name: 'rig.blend', relPath: 'libs/rig.blend', ext: 'blend', class: 'asset', status: 'present' },
+            { id: 88, name: 'hero_albedo.png', relPath: 'textures/hero_albedo.png', ext: 'png', class: 'asset', status: 'present' },
+          ],
+          totalDocs: 2,
+        }
+      },
+    }
+    const matSrc = await blenderMaterialSource(
+      payload as never,
+      { id: 2, name: 'cafe.blend', relPath: 'cafe.blend', ext: 'blend', class: 'asset', status: 'present' },
+      meta as unknown as Record<string, unknown>,
+    )
+    expect(matSrc?.kind).toBe('material')
+    if (matSrc?.kind !== 'material') return
+    expect(matSrc.textures.albedo?.url).toBe('/files/88/raw')
+    expect(matSrc.missingSlots).toEqual([])
+  })
 })

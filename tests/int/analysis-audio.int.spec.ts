@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest'
 
 import { AUDIO_HEAD_BYTES, AUDIO_MAX_READ_BYTES, audioAnalyzer, AudioParseError, PEAKS_STREAM_MAX_BYTES } from '@/analysis/audio'
 import type { FileDoc } from '@/analysis/types'
-import { computeAudioBufferMetrics, formatDbfs, summarizeServerPeaks } from '@/preview/audioWaveform'
+import {
+  CLIENT_DECODE_MAX_BYTES,
+  computeAudioBufferMetrics,
+  decodeClientWaveform,
+  formatDbfs,
+  summarizeServerPeaks,
+} from '@/preview/audioWaveform'
 import type { FileAccess } from '@/storage/fileAccess'
 
 import {
@@ -454,5 +460,44 @@ describe('client-side audio waveform & clipping metrics', () => {
     expect(summary.clippedBins).toEqual([1, 3])
     expect(summary.peakDbfs).toBeCloseTo(0, 2)
     expect(summarizeServerPeaks([0, 0]).peakDbfs).toBeNull()
+  })
+
+  it('regression: formats positive dBFS overshoots, guards NaN/Infinity samples, avoids short-buffer double counting, and stream-caps missing Content-Length', async () => {
+    expect(formatDbfs(20 * Math.log10(1.5))).toBe('+3.5 dBFS')
+
+    const withNan = computeAudioBufferMetrics([new Float32Array([0.5, Number.NaN, 0.5])], 2)
+    expect(withNan.rmsDbfs).not.toBeNull()
+    expect(Number.isFinite(withNan.rmsDbfs!)).toBe(true)
+
+    const withInf = computeAudioBufferMetrics([new Float32Array([Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])], 2)
+    expect(withInf.peakDbfs).toBeNull()
+    expect(withInf.clippedSamples).toBe(0)
+
+    const short = computeAudioBufferMetrics([new Float32Array([1.0, 0, 0, 0])], 128)
+    expect(short.clippedSamples).toBe(1)
+    expect(short.rmsDbfs).toBeCloseTo(-6.02, 1)
+
+    const origWindow = (globalThis as { window?: unknown }).window
+    const origFetch = globalThis.fetch
+    let cancelled = false
+    const fakeStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(Math.floor(CLIENT_DECODE_MAX_BYTES / 2) + 1024))
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    ;(globalThis as { window?: unknown }).window = { OfflineAudioContext: class {} }
+    globalThis.fetch = (async () => new Response(fakeStream, { status: 200 })) as typeof fetch
+    try {
+      const res = await decodeClientWaveform('/files/huge/raw', new AbortController().signal)
+      expect(res).toBeNull()
+      expect(cancelled).toBe(true)
+    } finally {
+      if (origWindow === undefined) delete (globalThis as { window?: unknown }).window
+      else (globalThis as { window?: unknown }).window = origWindow
+      globalThis.fetch = origFetch
+    }
   })
 })

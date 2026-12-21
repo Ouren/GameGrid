@@ -522,6 +522,7 @@ shader_parameter/intensity = 2.0
       roughMap.image = { width: 512, height: 512 }
       const metalMap = new THREE.Texture()
       const aoMap = new THREE.Texture()
+      aoMap.channel = 1
       const lookdevMatA = new THREE.MeshStandardMaterial({
         color: '#cc8844',
         map: albedoMap,
@@ -1076,7 +1077,7 @@ shader_parameter/intensity = 2.0
           uDetailBlendMode: { value: number }
           uDetailUvScale: { value: THREE.Vector2 }
           uDetailUvOffset: { value: THREE.Vector2 }
-          uDetailNormalScale: { value: number }
+          uDetailNormalScale: { value: THREE.Vector2 }
         }
         expect(du).toBeDefined()
         expect(du.uHasDetailAlbedo.value).toBe(1)
@@ -1085,7 +1086,8 @@ shader_parameter/intensity = 2.0
         expect(du.uDetailBlendMode.value).toBe(3)
         expect(du.uDetailUvScale.value.toArray()).toEqual([3, 5])
         expect(du.uDetailUvOffset.value.toArray()).toEqual([0.1, 0.2])
-        expect(du.uDetailNormalScale.value).toBeCloseTo(0.8)
+        expect(du.uDetailNormalScale.value.x).toBeCloseTo(0.8)
+        expect(du.uDetailNormalScale.value.y).toBeCloseTo(0.8)
 
         built.setTiling(2)
         expect(du.uDetailUvScale.value.toArray()).toEqual([6, 10])
@@ -1094,6 +1096,160 @@ shader_parameter/intensity = 2.0
         vi.unstubAllGlobals()
         vi.restoreAllMocks()
       }
+    })
+
+    it('regression: detail shader avoids USE_UV, transforms detailMask UV, uses Schüler cotangent frame, flips detail normal for DX, and avoids double-blending refraction', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'image/png' } })))
+      vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 4, height: 4, close: vi.fn() })))
+
+      const basePbr = {
+        materialType: 'StandardMaterial3D' as const,
+        previewSupport: 'full' as const,
+        albedoColor: [1, 1, 1, 1] as [number, number, number, number],
+        transparency: 'disabled' as const,
+        alphaScissorThreshold: 0.5,
+        cullMode: 'back' as const,
+        depthDrawMode: 'opaque' as const,
+        shadingMode: 'per-pixel' as const,
+        metallic: 0,
+        metallicSpecular: 0.5,
+        metallicTextureChannel: 2 as const,
+        roughness: 0.5,
+        roughnessTextureChannel: 1 as const,
+        emissionEnabled: false,
+        emissionColor: [0, 0, 0] as [number, number, number],
+        emissionEnergy: 1,
+        emissionOperator: 'add' as const,
+        normalEnabled: false,
+        normalScale: 1,
+        normalFormat: 'dx' as const,
+        detailEnabled: true,
+        detailBlendMode: 'mul' as const,
+        detailUvScale: [3, 5] as [number, number],
+        detailUvOffset: [0.1, 0.2] as [number, number],
+        detailNormalScale: 0.8,
+        aoEnabled: false,
+        aoLightAffect: 0,
+        aoTextureChannel: 0 as const,
+        clearcoatEnabled: false,
+        clearcoat: 1,
+        clearcoatRoughness: 0.5,
+        rimEnabled: false,
+        rim: 1,
+        rimTint: 0.5,
+        blendMode: 'mix' as const,
+        uv1Scale: [2, 2, 1] as [number, number, number],
+        uv1Offset: [0.25, 0.5, 0] as [number, number, number],
+        uv1Triplanar: false,
+        textureFilter: 'linear-mipmap' as const,
+        vertexColorUseAsAlbedo: false,
+        unsupportedFeatures: [],
+      }
+
+      try {
+        const built = await buildMaterialScene(
+          {
+            kind: 'material',
+            engine: 'godot',
+            fileRecordId: 3,
+            material: basePbr,
+            textures: {
+              detailAlbedo: { url: '/files/da/raw' },
+              detailMask: { url: '/files/dm/raw' },
+              detailNormal: { url: '/files/dn/raw' },
+            },
+            missingSlots: [],
+          },
+          new AbortController().signal,
+          'sphere',
+        )
+        expect(built.hasNormalMap).toBe(true)
+        const mat = built.material as THREE.MeshStandardMaterial
+        const fakeShader = {
+          uniforms: {} as Record<string, THREE.IUniform>,
+          vertexShader: '#include <common>\n#include <uv_vertex>\nvoid main() {}',
+          fragmentShader: '#include <common>\n#include <map_fragment>\n#include <normal_fragment_maps>\nvoid main() {}',
+        }
+        mat.onBeforeCompile(fakeShader as never, {} as never)
+
+        expect(fakeShader.vertexShader).not.toContain('#ifdef USE_UV')
+        expect(fakeShader.vertexShader).toContain('uBaseUvScale')
+        expect(fakeShader.vertexShader).toContain('uBaseUvOffset')
+        expect(fakeShader.fragmentShader).toContain('-vViewPosition')
+        expect(fakeShader.uniforms.uDetailNormalScale.value).toBeInstanceOf(THREE.Vector2)
+        expect((fakeShader.uniforms.uDetailNormalScale.value as THREE.Vector2).y).toBeCloseTo(-0.8)
+        built.setNormalFormat('gl')
+        expect((fakeShader.uniforms.uDetailNormalScale.value as THREE.Vector2).y).toBeCloseTo(0.8)
+        built.setTiling(2)
+        expect((fakeShader.uniforms.uBaseUvScale.value as THREE.Vector2).toArray()).toEqual([4, 4])
+        expect((fakeShader.uniforms.uDetailUvScale.value as THREE.Vector2).toArray()).toEqual([6, 10])
+        built.dispose()
+
+        const glass = await buildPbrMaterial(
+          {
+            ...basePbr,
+            detailEnabled: false,
+            transparency: 'alpha',
+            albedoColor: [0.85, 0.95, 1, 0.15],
+            transmissionEnabled: true,
+            transmission: 0.85,
+          },
+          {},
+          new AbortController().signal,
+        )
+        expect(glass.material.transparent).toBe(false)
+        expect(glass.material.opacity).toBe(1)
+        expect((glass.material as THREE.MeshPhysicalMaterial).transmission).toBeCloseTo(0.85)
+        glass.material.dispose()
+      } finally {
+        vi.unstubAllGlobals()
+        vi.restoreAllMocks()
+      }
+    })
+
+    it('regression: lookdev AO omits duplicate attribute vec2 uv1, respects Texture.channel, and preserves manual texture matrices', () => {
+      const geo = new THREE.BoxGeometry()
+      geo.setAttribute('uv1', geo.getAttribute('uv'))
+      const aoCh0 = new THREE.Texture()
+      aoCh0.channel = 0
+      const roughCh1 = new THREE.Texture()
+      roughCh1.channel = 1
+      const manualMap = new THREE.Texture()
+      manualMap.matrixAutoUpdate = false
+      const expectedMatrix = new THREE.Matrix3().set(2, 0, 0.3, 0, 3, 0.4, 0, 0, 1)
+      manualMap.matrix.copy(expectedMatrix)
+
+      const mat0 = new THREE.MeshStandardMaterial({ map: manualMap, aoMap: aoCh0, roughnessMap: roughCh1 })
+      const mesh0 = new THREE.Mesh(geo, mat0)
+      const root0 = new THREE.Group()
+      root0.add(mesh0)
+
+      const cleanAo0 = applySubjectViewMode(root0, 'ao', () => new THREE.Texture())
+      const aoMat0 = mesh0.material as unknown as THREE.ShaderMaterial
+      expect(aoMat0.vertexShader).not.toMatch(/attribute\s+vec2\s+uv1\s*;/)
+      expect(aoMat0.defines?.USE_UV1).toBeUndefined()
+      cleanAo0()
+
+      const cleanRough = applySubjectViewMode(root0, 'roughness', () => new THREE.Texture())
+      const roughMat = mesh0.material as unknown as THREE.ShaderMaterial
+      expect(roughMat.defines).toMatchObject({ USE_UV1: '' })
+      cleanRough()
+
+      const cleanAlbedo = applySubjectViewMode(root0, 'albedo', () => new THREE.Texture())
+      expect(manualMap.matrix.elements).toEqual(expectedMatrix.elements)
+      cleanAlbedo()
+
+      const aoCh1 = new THREE.Texture()
+      aoCh1.channel = 1
+      const mat1 = new THREE.MeshStandardMaterial({ aoMap: aoCh1 })
+      const mesh1 = new THREE.Mesh(geo, mat1)
+      const root1 = new THREE.Group()
+      root1.add(mesh1)
+      const cleanAo1 = applySubjectViewMode(root1, 'ao', () => new THREE.Texture())
+      const aoMat1 = mesh1.material as unknown as THREE.ShaderMaterial
+      expect(aoMat1.vertexShader).not.toMatch(/attribute\s+vec2\s+uv1\s*;/)
+      expect(aoMat1.defines).toMatchObject({ USE_UV1: '' })
+      cleanAo1()
     })
   })
 })

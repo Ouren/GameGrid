@@ -175,29 +175,41 @@ export function AudioPlayer({
   const [playbackRate, setPlaybackRate] = useState(1)
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState(source.durationS ?? 0)
-  const [clientMetrics, setClientMetrics] = useState<ClientAudioMetrics | null>(null)
-  const [decoding, setDecoding] = useState(false)
+  const [waveformState, setWaveformState] = useState<{
+    key: string
+    metrics: ClientAudioMetrics | null
+    decoding: boolean
+  }>({ key: '', metrics: null, decoding: false })
+  const waveformCacheKey = source.cacheKey ? `${source.url}#${source.cacheKey}` : source.url
+  const needsClientWaveform = !source.peaks && source.playable !== false && !failed
+  const clientMetrics = needsClientWaveform && waveformState.key === waveformCacheKey ? waveformState.metrics : null
+  const decoding = needsClientWaveform && waveformState.key === waveformCacheKey ? waveformState.decoding : false
 
   useEffect(() => {
-    if (source.peaks || source.playable === false || failed) return
+    if (!needsClientWaveform) return
     const ctrl = new AbortController()
     void (async () => {
-      const cached = clientWaveformCache.get(source.url)
+      const cached = clientWaveformCache.get(waveformCacheKey)
       if (cached) {
-        if (!ctrl.signal.aborted) setClientMetrics(cached)
+        if (!ctrl.signal.aborted) {
+          setWaveformState({ key: waveformCacheKey, metrics: cached, decoding: false })
+        }
         return
       }
-      if (!ctrl.signal.aborted) setDecoding(true)
+      if (!ctrl.signal.aborted) {
+        setWaveformState({ key: waveformCacheKey, metrics: null, decoding: true })
+      }
       const result = await decodeClientWaveform(source.url, ctrl.signal)
       if (ctrl.signal.aborted) return
       if (result) {
-        cacheWaveform(source.url, result)
-        setClientMetrics(result)
+        cacheWaveform(waveformCacheKey, result)
+        setWaveformState({ key: waveformCacheKey, metrics: result, decoding: false })
+      } else {
+        setWaveformState({ key: waveformCacheKey, metrics: null, decoding: false })
       }
-      setDecoding(false)
     })()
     return () => ctrl.abort()
-  }, [source.peaks, source.playable, source.url, failed])
+  }, [needsClientWaveform, source.url, waveformCacheKey])
 
   // The element's volume and speed are set before anything can play, and follow the controls.
   useEffect(() => {
@@ -361,7 +373,7 @@ export function AudioPlayer({
           Peak {formatDbfs(peakDbfs)}
           {rmsDbfs !== null ? ` · RMS ${formatDbfs(rmsDbfs)}` : ''}
           {hasClipping ? (
-            <span style={{ color: '#dc2626', fontWeight: 600 }}>
+            <span style={{ color: 'var(--mantine-color-error, #dc2626)', fontWeight: 600 }}>
               {' · '}Clipping{clippedSamples > 0 ? ` (${clippedSamples} samples)` : ''}
             </span>
           ) : null}

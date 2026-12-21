@@ -33,7 +33,7 @@ function makeWhiteFallbackTexture(): THREE.DataTexture {
 
 function uvTransformOf(tex: THREE.Texture | null | undefined): THREE.Matrix3 {
   if (!tex) return new THREE.Matrix3()
-  tex.updateMatrix()
+  if (tex.matrixAutoUpdate) tex.updateMatrix()
   return tex.matrix.clone()
 }
 
@@ -58,9 +58,6 @@ function resolveTextureResolution(orig: THREE.Material): { res: number; tex: THR
 const LOOKDEV_VERT = /* glsl */ `
 #include <common>
 #include <skinning_pars_vertex>
-#ifdef USE_UV1
-attribute vec2 uv1;
-#endif
 uniform mat3 uUvTransform;
 varying vec2 vUv;
 void main() {
@@ -174,7 +171,7 @@ function createChannelDebugMaterial(opts: {
 function buildLookdevOverride(
   orig: THREE.Material,
   mode: 'albedo' | 'roughness' | 'metalness' | 'ao' | 'texel-density',
-  useUv1: boolean,
+  hasUv1: boolean,
   fallbackTex: THREE.DataTexture,
 ): THREE.Material {
   const m = orig as MaterialWithMaps
@@ -198,7 +195,7 @@ function buildLookdevOverride(
       channel: 'g',
       scalar: typeof m.roughness === 'number' ? m.roughness : 1.0,
       mode: 'multiply',
-      useUv1: false,
+      useUv1: hasUv1 && m.roughnessMap?.channel === 1,
       side: orig.side,
     })
   }
@@ -209,7 +206,7 @@ function buildLookdevOverride(
       channel: 'b',
       scalar: typeof m.metalness === 'number' ? m.metalness : 0.0,
       mode: 'multiply',
-      useUv1: false,
+      useUv1: hasUv1 && m.metalnessMap?.channel === 1,
       side: orig.side,
     })
   }
@@ -220,7 +217,7 @@ function buildLookdevOverride(
       channel: 'r',
       scalar: typeof m.aoMapIntensity === 'number' ? m.aoMapIntensity : 1.0,
       mode: 'ao',
-      useUv1,
+      useUv1: hasUv1 && m.aoMap?.channel === 1,
       side: orig.side,
     })
   }
@@ -298,11 +295,11 @@ export function applySubjectViewMode(
     const created: THREE.Material[] = []
     const savedMats = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>()
 
-    const getOverride = (orig: THREE.Material, useUv1: boolean): THREE.Material => {
-      const key = `${orig.uuid}:${useUv1 ? 1 : 0}`
+    const getOverride = (orig: THREE.Material, hasUv1: boolean): THREE.Material => {
+      const key = `${orig.uuid}:${hasUv1 ? 1 : 0}`
       const hit = cache.get(key)
       if (hit) return hit
-      const next = buildLookdevOverride(orig, mode, useUv1, fallbackTex)
+      const next = buildLookdevOverride(orig, mode, hasUv1, fallbackTex)
       cache.set(key, next)
       created.push(next)
       return next
@@ -313,11 +310,11 @@ export function applySubjectViewMode(
       if (!mesh.isMesh) return
       const orig = mesh.material
       if (!orig) return
-      const useUv1 = mode === 'ao' && Boolean(mesh.geometry?.getAttribute('uv1'))
+      const hasUv1 = Boolean(mesh.geometry?.getAttribute('uv1'))
       savedMats.set(mesh, orig)
       mesh.material = Array.isArray(orig)
-        ? orig.map((entry) => getOverride(entry, useUv1))
-        : getOverride(orig, useUv1)
+        ? orig.map((entry) => getOverride(entry, hasUv1))
+        : getOverride(orig, hasUv1)
     })
 
     return () => {

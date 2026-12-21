@@ -310,7 +310,7 @@ export type PreviewSource =
    * file states, in seconds. `peaks`: up to 256 values 0-255 for the waveform (uncompressed PCM only).
    * `playable: false`: a format Chromium has no decoder for; the player shows the facts and a message.
    */
-  | { kind: 'audio'; url: string; durationS?: number; loop?: { startS: number; endS: number }; peaks?: number[]; facts?: AudioFacts; playable?: false }
+  | { kind: 'audio'; url: string; cacheKey?: string; durationS?: number; loop?: { startS: number; endS: number }; peaks?: number[]; facts?: AudioFacts; playable?: false }
   /**
    * A Quake .map, drawn by its own viewer: never a ModelSource, so it gets no 3D poster. All URLs are
    * app routes.

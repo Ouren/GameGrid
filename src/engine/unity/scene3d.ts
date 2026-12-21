@@ -440,21 +440,31 @@ export function parseUnityMaterialYaml(text: string): UnityPbrMaterialData | nul
       }
       continue
     }
-    if (currentSlot === '_DetailAlbedoMap' && trimmed.startsWith('m_Scale:')) {
+    if ((currentSlot === '_DetailAlbedoMap' || currentSlot === '_DetailNormalMap') && trimmed.startsWith('m_Scale:')) {
       const xy = INLINE_XY_RE.exec(trimmed)
       if (xy) {
         const sx = Number(xy[1])
         const sy = Number(xy[2])
-        if (Number.isFinite(sx) && Number.isFinite(sy)) detailUvScale = [clamp(sx, 0.01, 100), clamp(sy, 0.01, 100)]
+        if (Number.isFinite(sx) && Number.isFinite(sy)) {
+          const isDefault = Math.abs(sx - 1) < 1e-6 && Math.abs(sy - 1) < 1e-6
+          if (currentSlot === '_DetailAlbedoMap' ? !isDefault || !detailUvScale : !detailUvScale) {
+            detailUvScale = [clamp(sx, 0.01, 100), clamp(sy, 0.01, 100)]
+          }
+        }
       }
       continue
     }
-    if (currentSlot === '_DetailAlbedoMap' && trimmed.startsWith('m_Offset:')) {
+    if ((currentSlot === '_DetailAlbedoMap' || currentSlot === '_DetailNormalMap') && trimmed.startsWith('m_Offset:')) {
       const xy = INLINE_XY_RE.exec(trimmed)
       if (xy) {
         const ox = Number(xy[1])
         const oy = Number(xy[2])
-        if (Number.isFinite(ox) && Number.isFinite(oy)) detailUvOffset = [ox, oy]
+        if (Number.isFinite(ox) && Number.isFinite(oy)) {
+          const isDefault = Math.abs(ox) < 1e-6 && Math.abs(oy) < 1e-6
+          if (currentSlot === '_DetailAlbedoMap' ? !isDefault || !detailUvOffset : !detailUvOffset) {
+            detailUvOffset = [ox, oy]
+          }
+        }
       }
       continue
     }
@@ -493,7 +503,7 @@ export function parseUnityMaterialYaml(text: string): UnityPbrMaterialData | nul
           emissionColor = [r, g, b]
           if (r > 0 || g > 0 || b > 0) emissionEnabled = true
         } else if (key === '_SheenColor') {
-          sheenColor = [r, g, b]
+          if (r > 0 || g > 0 || b > 0) sheenColor = [r, g, b]
         }
       }
     }

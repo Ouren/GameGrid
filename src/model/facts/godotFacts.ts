@@ -116,6 +116,7 @@ function materialRows(mat: RawRecord, rows: FactsRow[], warnings: string[]): God
       ['Refraction', 'refractionTexture'],
       ['Anisotropy', 'anisotropyTexture'],
       ['Detail albedo', 'detailAlbedoTexture'],
+      ['Detail mask', 'detailMaskTexture'],
       ['Detail normal', 'detailNormalTexture'],
     ]
     const items: FactsRow[] = []

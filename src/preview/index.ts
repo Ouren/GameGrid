@@ -35,6 +35,8 @@ interface FileRow {
   class: string
   status: string
   size?: number
+  checksum?: string | null
+  mtimeMs?: number | null
 }
 
 /** Model files (FBX, OBJ, STL, PLY, DAE) above this size are not loaded in the browser (contract: docs/contracts/fbx-support.md §3). */
@@ -290,7 +292,8 @@ async function video(payload: Payload, file: FileRow): Promise<PreviewSource> {
 /** Audio, like video: the browser's own player over /raw; the analyzer's facts are hints only. */
 async function audio(payload: Payload, file: FileRow): Promise<PreviewSource> {
   const meta = await getMetadata(payload, file.id, 'audio').catch(() => null)
-  return audioSource(rawUrl(file.id), extOf(file), meta)
+  const cacheKey = file.checksum ?? (file.size !== undefined || file.mtimeMs !== undefined ? `${file.size ?? ''}:${file.mtimeMs ?? ''}` : undefined)
+  return audioSource(rawUrl(file.id), extOf(file), meta, cacheKey)
 }
 
 /** OBJ, STL, PLY and DAE, loaded with the matching three.js loader (OBJ, STL and PLY carry no units or axes). */

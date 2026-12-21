@@ -74,16 +74,41 @@ const ASCII = (u: Uint8Array, start: number, len: number): string => {
   return out
 }
 
+const USDA_NUM_SRC = '[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?'
 const ASSET_PATH_RE = /@([^@\r\n]{1,512})@/g
 const PRIM_DEF_RE = /^\s*(?:def|over|class)\s+(?:([A-Za-z_][A-Za-z0-9_]*)\s+)?"([^"]+)"/
 const PROP_STR_RE = /^\s*(?:(?:custom\s+)?(?:token|string)\s+)?([A-Za-z_][A-Za-z0-9_:]*)\s*=\s*"([^"]*)"/
-const PROP_NUM_RE = /^\s*(?:(?:custom\s+)?(?:double|float|int)\s+)?([A-Za-z_][A-Za-z0-9_:]*)\s*=\s*(-?\d+(?:\.\d+)?)/
-const USD_INPUT_COLOR_RE = /\binputs:(diffuseColor|emissiveColor)\s*=\s*\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)/
-const USD_INPUT_NUM_RE = /\binputs:(metallic|roughness|clearcoat|clearcoatRoughness|opacity|opacityThreshold|ior)\s*=\s*(-?\d+(?:\.\d+)?)/
+const PROP_NUM_RE = new RegExp(`^\\s*(?:(?:custom\\s+)?(?:double|float|int)\\s+)?([A-Za-z_][A-Za-z0-9_:]*)\\s*=\\s*(${USDA_NUM_SRC})`)
+const USD_INPUT_COLOR_RE = new RegExp(
+  `\\binputs:(diffuseColor|emissiveColor)\\s*=\\s*\\(\\s*(${USDA_NUM_SRC})\\s*,\\s*(${USDA_NUM_SRC})\\s*,\\s*(${USDA_NUM_SRC})\\s*\\)`,
+)
+const USD_INPUT_NUM_RE = new RegExp(
+  `\\binputs:(metallic|roughness|clearcoat|clearcoatRoughness|opacity|opacityThreshold|ior)\\s*=\\s*(${USDA_NUM_SRC})`,
+)
 const USD_INPUT_TEX_RE = /\binputs:([A-Za-z0-9_:]+)\s*=\s*@([^@\r\n]{1,512})@/
-const USD_CONNECT_RE = /\binputs:(diffuseColor|emissiveColor|metallic|roughness|normal|occlusion|opacity|displacement)\.connect\s*=\s*<[^>]*\/([^/>."]+)\.outputs:/
+const USD_CONNECT_RE = /\binputs:(diffuseColor|emissiveColor|metallic|roughness|normal|occlusion|opacity|displacement)\.connect\s*=\s*<(?:[^>]*\/)?([^/>."]+)\.outputs:/
 const VARIANT_SET_RE = /variantSet\s+"([^"]+)"/g
 const MAX_USD_MATERIALS = 16
+
+function stripUsdaCommentsAndStrings(line: string): string {
+  let out = ''
+  let inQuote = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!
+    if (inQuote) {
+      if (ch === '\\') i++
+      else if (ch === '"') inQuote = false
+      continue
+    }
+    if (ch === '#') break
+    if (ch === '"') {
+      inQuote = true
+      continue
+    }
+    out += ch
+  }
+  return out
+}
 
 const USD_SLOT_BY_INPUT: Readonly<Record<string, UsdMapSlot>> = {
   diffuseColor: 'albedo',
@@ -147,6 +172,7 @@ export function parseUsdaText(text: string): UsdMeta {
   const materials: UsdMaterialDef[] = []
   let activeMat: UsdMaterialDef | null = null
   let matBraceDepth = 0
+  let matPendingOpen = false
   let braceDepth = 0
   let activeShaderName = ''
   let pendingShaderFiles = new Map<string, string>()
@@ -158,7 +184,8 @@ export function parseUsdaText(text: string): UsdMeta {
       const tex = pendingShaderFiles.get(shaderName)
       if (tex) {
         activeMat.maps ??= {}
-        activeMat.maps[slot] ??= tex
+        // Explicit `.connect` bindings take precedence over shader-name heuristics.
+        activeMat.maps[slot] = tex
       }
     }
     const hasData =
@@ -173,6 +200,7 @@ export function parseUsdaText(text: string): UsdMeta {
     if (hasData && materials.length < MAX_USD_MATERIALS) materials.push(activeMat)
     activeMat = null
     matBraceDepth = 0
+    matPendingOpen = false
     activeShaderName = ''
     pendingShaderFiles = new Map()
     pendingInputConnections = new Map()
@@ -200,6 +228,7 @@ export function parseUsdaText(text: string): UsdMeta {
           flushActiveMat()
           activeMat = { name: defMatch[2]!.slice(0, 120) }
           matBraceDepth = braceDepth + 1
+          matPendingOpen = true
         } else if (defMatch[1] === 'Shader' && activeMat) {
           activeShaderName = defMatch[2]!
         }
@@ -316,12 +345,20 @@ export function parseUsdaText(text: string): UsdMeta {
       inArray = false
     }
 
-    for (let j = 0; j < line.length; j++) {
-      const ch = line.charCodeAt(j)
-      if (ch === 123) braceDepth++
-      else if (ch === 125 && braceDepth > 0) braceDepth--
+    const structural = stripUsdaCommentsAndStrings(line)
+    for (let j = 0; j < structural.length; j++) {
+      const ch = structural.charCodeAt(j)
+      if (ch === 123) {
+        braceDepth++
+        if (activeMat && matPendingOpen) {
+          matBraceDepth = braceDepth
+          matPendingOpen = false
+        }
+      } else if (ch === 125 && braceDepth > 0) {
+        braceDepth--
+      }
     }
-    if (activeMat && braceDepth < matBraceDepth) {
+    if (activeMat && !matPendingOpen && braceDepth < matBraceDepth) {
       flushActiveMat()
     }
   }

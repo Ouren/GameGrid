@@ -338,4 +338,40 @@ MeshFilter:
     expect((godotBuilt.sceneLights[0] as THREE.DirectionalLight).target.position.z).toBe(-1)
     godotBuilt.dispose()
   })
+
+  it('regression: black default _SheenColor does not enable sheen, and _DetailNormalMap preserves its own UV scale', async () => {
+    const blackSheenMat = parseUnityMaterialYaml(`%YAML 1.1
+--- !u!21 &2100000
+Material:
+  m_Name: MattePlastic
+  m_SavedProperties:
+    m_TexEnvs:
+    - _DetailNormalMap:
+        m_Texture: {fileID: 2800000, guid: 22222222222222222222222222222222, type: 3}
+        m_Scale: {x: 6, y: 6}
+        m_Offset: {x: 0.1, y: 0.2}
+    m_Floats:
+    - _SheenRoughness: 0.5
+    m_Colors:
+    - _SheenColor: {r: 0, g: 0, b: 0, a: 1}
+`)
+    expect(blackSheenMat?.sheenColor).toBeUndefined()
+    expect(blackSheenMat?.detailUvScale).toEqual([6, 6])
+    expect(blackSheenMat?.detailUvOffset).toEqual([0.1, 0.2])
+
+    const fakePayload = {
+      async find() {
+        return { docs: [], totalDocs: 0 }
+      },
+    }
+    const src = await unityMaterialSource(
+      fakePayload as never,
+      { id: 99, name: 'MattePlastic.mat', relPath: 'Assets/MattePlastic.mat', ext: 'mat', class: 'asset', status: 'present' } as never,
+      { pbrMaterial: blackSheenMat },
+    )
+    expect(src?.kind).toBe('material')
+    if (src?.kind === 'material' && src.material.materialType === 'StandardMaterial3D') {
+      expect(src.material.sheenEnabled).toBeFalsy()
+    }
+  })
 })

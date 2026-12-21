@@ -61,22 +61,30 @@ const CODE_FIELD: Record<string, keyof BlenderCounts> = {
   NT: 'nodeTrees',
 }
 
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
+
 function readCString(u: Uint8Array, start: number, maxLen: number): string {
-  let out = ''
   const end = Math.min(u.length, start + maxLen)
+  let nul = end
   for (let i = start; i < end; i++) {
     const b = u[i]!
-    if (b === 0) break
-    if (b >= 0x20 && b < 0x7f) out += String.fromCharCode(b)
-    else return ''
+    if (b === 0) {
+      nul = i
+      break
+    }
+    if (b < 0x20 || b === 0x7f) return ''
   }
-  return out.trim()
+  if (nul <= start) return ''
+  try {
+    return UTF8_DECODER.decode(u.subarray(start, nul)).trim()
+  } catch {
+    return ''
+  }
 }
 
 function readIdName(u: Uint8Array, payloadStart: number, payloadLen: number, ptrSize: 4 | 8, prefix: string): string {
-  // Blender ID struct starts with void *next, *prev (2 * ptrSize), then newid (ptrSize), lib (ptrSize), ... or in 2.x..5.x
-  // ID.name sits reliably at offset 2 * ptrSize in standard IDs, or we check offsets 2*ptrSize .. 4*ptrSize.
-  const candidates = [2 * ptrSize, 3 * ptrSize, 4 * ptrSize]
+  // Blender ID struct starts with pointers (next, prev, newid, lib, and asset_data since 3.0) before char name[].
+  const candidates = [2 * ptrSize, 3 * ptrSize, 4 * ptrSize, 5 * ptrSize]
   for (const rel of candidates) {
     if (rel + 4 > payloadLen) continue
     const s = readCString(u, payloadStart + rel, Math.min(66, payloadLen - rel))

@@ -68,7 +68,7 @@ function toNeutralPbr(m: UnityPbrMaterialData): PbrMaterialData {
     ...(m.transmission !== undefined && m.transmission > 0
       ? { transmissionEnabled: true, transmission: m.transmission, ior: m.ior ?? 1.5, thickness: 0.5 }
       : {}),
-    ...(m.sheenGuid || m.sheenColor
+    ...(m.sheenGuid || (m.sheenColor && (m.sheenColor[0] > 0 || m.sheenColor[1] > 0 || m.sheenColor[2] > 0))
       ? {
           sheenEnabled: true,
           sheen: 1,

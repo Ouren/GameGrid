@@ -113,4 +113,22 @@ describe('engine-neutral Poster Policy', () => {
     const { payload: prefabDepPayload } = mockPayload({ depChecksums: [SHA_B], depKinds: ['prefab'] })
     expect(await posterHexForCandidate(prefabDepPayload, { id: 4, ext: 'prefab', size: 100, checksum: SHA_A })).toBe(expected)
   })
+
+  it('regression: includes mtl, usd*, and blend in poster policy with dependency checksum invalidation', async () => {
+    for (const ext of ['mtl', 'usd', 'usda', 'usdc', 'usdz', 'blend']) {
+      expect(POSTER_EXTENSIONS.has(ext)).toBe(true)
+    }
+    expect(isPosterMetaEligible('mtl', { materialDefs: [{ name: 'M' }] })).toBe(true)
+    expect(isPosterMetaEligible('mtl', {})).toBe(false)
+    expect(isPosterMetaEligible('usda', { materials: [{ name: 'M' }] })).toBe(true)
+    expect(isPosterMetaEligible('usda', {})).toBe(false)
+    expect(isPosterMetaEligible('blend', { materials: ['M'] })).toBe(true)
+    expect(isPosterMetaEligible('blend', {})).toBe(false)
+
+    const expected = createHash('sha256').update('a'.repeat(64)).update('\0').update(SHA_B).digest('hex')
+    const { payload: usdPayload } = mockPayload({ depChecksums: [SHA_B], depKinds: ['usd-texture'] })
+    expect(await posterHexForCandidate(usdPayload, { id: 5, ext: 'usda', size: 100, checksum: SHA_A })).toBe(expected)
+    const { payload: blendPayload } = mockPayload({ depChecksums: [SHA_B], depKinds: ['external-texture'] })
+    expect(await posterHexForCandidate(blendPayload, { id: 6, ext: 'blend', size: 100, checksum: SHA_A })).toBe(expected)
+  })
 })

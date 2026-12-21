@@ -35,6 +35,12 @@ export const POSTER_MAX_BYTES: Readonly<Record<string, number>> = {
   unity: 32 * MB,
   prefab: 32 * MB,
   mat: 32 * MB,
+  mtl: 8 * MB,
+  usd: 32 * MB,
+  usda: 32 * MB,
+  usdc: 32 * MB,
+  usdz: 32 * MB,
+  blend: 64 * MB,
 }
 
 export const POSTER_EXTENSIONS: ReadonlySet<string> = new Set(Object.keys(POSTER_MAX_BYTES))
@@ -49,10 +55,18 @@ export const POSTER_ENGINE_ANALYZER: Readonly<Record<string, string>> = {
   unity: 'unity',
   prefab: 'unity',
   mat: 'unity',
+  mtl: 'mtl',
+  usd: 'usd',
+  usda: 'usd',
+  usdc: 'usd',
+  usdz: 'usd',
+  blend: 'blender',
 }
 
 export const POSTER_DEP_REF_KINDS: ReadonlySet<string> = new Set([
   'texture',
+  'external-texture',
+  'usd-texture',
   'shader',
   'include',
   'material',
@@ -103,6 +117,15 @@ export function isPosterMetaEligible(ext: string, data: Record<string, unknown>)
     const mat = data.material as Record<string, unknown> | undefined
     if (!mat || typeof mat !== 'object') return false
     return mat.previewSupport === 'full' || mat.previewSupport === 'partial' || mat.previewSupport === 'shader'
+  }
+  if (clean === 'mtl') {
+    return (Array.isArray(data.materialDefs) && data.materialDefs.length > 0) || (Array.isArray(data.textures) && data.textures.length > 0)
+  }
+  if (clean === 'usd' || clean === 'usda' || clean === 'usdc' || clean === 'usdz') {
+    return (Array.isArray(data.materials) && data.materials.length > 0) || (Array.isArray(data.texturePaths) && data.texturePaths.length > 0)
+  }
+  if (clean === 'blend') {
+    return (Array.isArray(data.materials) && data.materials.length > 0) || (Array.isArray(data.imageNames) && data.imageNames.length > 0)
   }
   return true
 }

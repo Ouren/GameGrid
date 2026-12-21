@@ -387,4 +387,119 @@ describe('Track 2B: .mtl, 3D references, and GameMaker media refs', () => {
       transmissionEnabled: true,
     })
   })
+
+  it('regression: parses variable-arity MTL options, fixes Tf polarity, prioritizes PBR directives, avoids cross-material texture bleed, and matches path suffixes', async () => {
+    const mtlText = [
+      'newmtl Chrome',
+      'Kd 0.9 0.9 0.9',
+      'Pm 1',
+      'Tf 0 0 0',
+      'illum 2',
+      'map_Kd diffuse.png',
+      'map_Ka diffuse.png',
+      'map_Ns spec.png',
+      'map_Pr rough.png',
+      'bump bump.png',
+      'norm normal.png',
+      'newmtl Brick',
+      'map_Kd -s 2 2 brick.png',
+      'map_Bump -s 2 2 -o 0.5 0.5 brick_n.png',
+      'newmtl TintedGlass',
+      'Tf 0.7 0.8 0.9',
+      'newmtl ClearGlass',
+      'illum 7',
+      'Tf 1 1 1',
+    ].join('\n')
+    const scan = scanMtl(new TextEncoder().encode(mtlText))
+    const chrome = scan.materialDefs[0]!
+    expect(chrome.transmission).toBeUndefined()
+    expect(chrome.maps?.ao).toBeUndefined()
+    expect(chrome.maps?.roughness).toBe('rough.png')
+    expect(chrome.maps?.normal).toBe('normal.png')
+
+    const brick = scan.materialDefs[1]!
+    expect(brick.maps?.albedo).toBe('brick.png')
+    expect(brick.maps?.normal).toBe('brick_n.png')
+
+    const tintedGlass = scan.materialDefs[2]!
+    expect(tintedGlass.transmission).toBeCloseTo(0.8, 4)
+
+    const clearGlass = scan.materialDefs[3]!
+    expect(clearGlass.transmission).toBe(1)
+
+    // Textureless defs[0] must NOT steal textures from defs[1]
+    const bleedScan = scanMtl(new TextEncoder().encode('newmtl SolidChrome\nKd 0.9 0.9 0.9\nPm 1\nnewmtl Brick\nmap_Kd brick_albedo.png\n'))
+    const bleedPayload = {
+      async find({ collection }: { collection: string }) {
+        if (collection === 'file-references') {
+          return {
+            docs: [
+              { id: 1, kind: 'texture', targetKey: null, targetPath: 'brick_albedo.png', targetFileId: '10' },
+              { id: 2, kind: 'mesh', targetKey: null, targetPath: 'scene.obj', targetFileId: '11' },
+            ],
+            totalDocs: 2,
+          }
+        }
+        return {
+          docs: [
+            { id: 10, name: 'brick_albedo.png', relPath: 'tex/brick_albedo.png', ext: 'png', class: 'asset', status: 'present' },
+            { id: 11, name: 'scene.obj', relPath: 'scene.obj', ext: 'obj', class: 'asset', status: 'present' },
+          ],
+          totalDocs: 2,
+        }
+      },
+    }
+    const bleedSrc = await mtlMaterialSource(
+      bleedPayload as never,
+      { id: 5, name: 'multi.mtl', relPath: 'multi.mtl', ext: 'mtl', class: 'asset', status: 'present' },
+      {
+        materials: 2,
+        textures: [{ ref: 'brick_albedo.png', fileRecordId: 10 }],
+        materialDefs: bleedScan.materialDefs,
+      },
+    )
+    if (bleedSrc?.kind === 'material') {
+      expect(bleedSrc.textures.albedo).toBeUndefined()
+      expect(bleedSrc.missingSlots).toEqual([])
+    }
+
+    // Path suffix match avoids colliding basenames across folders
+    const dupScan = scanMtl(new TextEncoder().encode('newmtl Wood\nmap_Kd wood/albedo.png\nnewmtl Metal\nmap_Kd metal/albedo.png\n'))
+    const dupPayload = {
+      async find({ collection }: { collection: string }) {
+        if (collection === 'file-references') {
+          return {
+            docs: [
+              { id: 1, kind: 'texture', targetKey: null, targetPath: 'wood/albedo.png', targetFileId: '20' },
+              { id: 2, kind: 'texture', targetKey: null, targetPath: 'metal/albedo.png', targetFileId: '21' },
+            ],
+            totalDocs: 2,
+          }
+        }
+        return {
+          docs: [
+            { id: 20, name: 'albedo.png', relPath: 'wood/albedo.png', ext: 'png', class: 'asset', status: 'present' },
+            { id: 21, name: 'albedo.png', relPath: 'metal/albedo.png', ext: 'png', class: 'asset', status: 'present' },
+          ],
+          totalDocs: 2,
+        }
+      },
+    }
+    const dupSrc = await mtlMaterialSource(
+      dupPayload as never,
+      { id: 6, name: 'dup.mtl', relPath: 'dup.mtl', ext: 'mtl', class: 'asset', status: 'present' },
+      {
+        materials: 2,
+        textures: [
+          { ref: 'wood/albedo.png', fileRecordId: 20 },
+          { ref: 'metal/albedo.png', fileRecordId: 21 },
+        ],
+        materialDefs: dupScan.materialDefs,
+      },
+    )
+    expect(dupSrc?.kind).toBe('material')
+    if (dupSrc?.kind === 'material') {
+      expect(dupSrc.textures.albedo?.url).toBe('/files/20/raw')
+    }
+  })
 })

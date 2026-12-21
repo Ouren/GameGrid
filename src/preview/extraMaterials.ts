@@ -127,11 +127,45 @@ function classifyLinkedTextures(files: readonly FileRow[]): {
   }
 }
 
+const NON_TEXTURE_REF_KINDS = new Set([
+  'linked-library',
+  'sublayer',
+  'payload',
+  'usd-reference',
+  'mesh',
+  'material',
+  'scene',
+  'prefab',
+  'script',
+  'include',
+  'shader',
+])
+
+function normPath(p: string): string {
+  return p.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/+/g, '/').toLowerCase()
+}
+
+function matchTextureFile(rawRef: string, files: readonly FileRow[]): FileRow | undefined {
+  const refNorm = normPath(rawRef)
+  const exact = files.find((f) => normPath(f.relPath ?? f.name) === refNorm)
+  if (exact) return exact
+  const suffix = `/${refNorm}`
+  const bySuffix = files.find((f) => {
+    const rel = normPath(f.relPath ?? f.name)
+    return rel.endsWith(suffix)
+  })
+  if (bySuffix) return bySuffix
+  const base = basenameLower(rawRef)
+  const baseMatches = files.filter((f) => basenameLower(f.name) === base)
+  return baseMatches.length === 1 ? baseMatches[0] : baseMatches[0]
+}
+
 async function resolveUsedImageFiles(payload: Payload, fileId: Id, limit = 64): Promise<FileRow[]> {
   const uses = await usesOf(payload, String(fileId), { limit }).catch(() => [])
   const out: FileRow[] = []
   const seen = new Set<string>()
   for (const u of uses) {
+    if (u.kind && NON_TEXTURE_REF_KINDS.has(u.kind)) continue
     const t = u.target as unknown as FileRow | null | undefined
     if (!t || t.status !== 'present' || t.class === 'code') continue
     const key = String(t.id)
@@ -195,9 +229,6 @@ export async function mtlMaterialSource(
     }
   }
   const allFiles = [...byId.values()]
-  const byBase = new Map<string, FileRow>()
-  for (const f of allFiles) byBase.set(basenameLower(f.name), f)
-
   const primary = defs[0]
   if (!primary && allFiles.length === 0) return null
 
@@ -208,7 +239,7 @@ export async function mtlMaterialSource(
   if (primary?.maps) {
     for (const [slot, rawRef] of Object.entries(primary.maps)) {
       if (!rawRef) continue
-      const match = byBase.get(basenameLower(rawRef))
+      const match = matchTextureFile(rawRef, allFiles)
       if (!match || !isLoadableImage(match)) {
         missingSlots.push({
           slot,
@@ -222,8 +253,9 @@ export async function mtlMaterialSource(
     }
   }
 
-  // Fill any unmapped slots (or handle v1 metadata without materialDefs) via PBR naming.
-  if (Object.keys(textures).length === 0 && allFiles.length > 0) {
+  // Only fall back to PBR filename matching when no material in the file declared explicit maps.
+  const anyDeclaredMaps = defs.some((d) => d.maps && Object.keys(d.maps).length > 0)
+  if (!anyDeclaredMaps && Object.keys(textures).length === 0 && allFiles.length > 0) {
     const cls = classifyLinkedTextures(allFiles)
     Object.assign(textures, cls.textures)
     missingSlots.push(...cls.missingSlots)
@@ -286,8 +318,6 @@ export async function usdMaterialSource(
 ): Promise<PreviewSource | null> {
   const defs = Array.isArray(meta.materials) ? (meta.materials.filter(isObj) as unknown as UsdMaterialDef[]) : []
   const usedFiles = await resolveUsedImageFiles(payload, file.id)
-  const byBase = new Map<string, FileRow>()
-  for (const f of usedFiles) byBase.set(basenameLower(f.name), f)
 
   const primary = defs[0]
   if (!primary && usedFiles.filter(isLoadableImage).length === 0) return null
@@ -299,7 +329,7 @@ export async function usdMaterialSource(
   if (primary?.maps) {
     for (const [slot, rawRef] of Object.entries(primary.maps)) {
       if (!rawRef) continue
-      const match = byBase.get(basenameLower(rawRef))
+      const match = matchTextureFile(rawRef, usedFiles)
       if (!match || !isLoadableImage(match)) {
         missingSlots.push({
           slot,
@@ -313,7 +343,8 @@ export async function usdMaterialSource(
     }
   }
 
-  if (Object.keys(textures).length === 0 && usedFiles.length > 0) {
+  const anyDeclaredMaps = defs.some((d) => d.maps && Object.keys(d.maps).length > 0)
+  if (!anyDeclaredMaps && Object.keys(textures).length === 0 && usedFiles.length > 0) {
     const cls = classifyLinkedTextures(usedFiles)
     Object.assign(textures, cls.textures)
     missingSlots.push(...cls.missingSlots)

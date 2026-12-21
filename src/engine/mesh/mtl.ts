@@ -59,21 +59,18 @@ const MAP_SLOT_BY_KW: Readonly<Record<string, MtlMapSlot>> = {
 }
 
 /** Option flags and how many arguments follow each. */
-const OPTION_ARGS: Record<string, number> = {
-  '-blendu': 1,
-  '-blendv': 1,
-  '-boost': 1,
-  '-mm': 2,
+/** Option flags whose arguments are numeric and may have fewer values than max (e.g. `-s u [v [w]]`). */
+const VARIABLE_NUMERIC_OPTION_MAX_ARGS: Record<string, number> = {
   '-o': 3,
   '-s': 3,
   '-t': 3,
-  '-texres': 1,
-  '-clamp': 1,
+  '-mm': 2,
   '-bm': 1,
-  '-imfchan': 1,
-  '-type': 1,
-  '-cc': 1,
+  '-boost': 1,
 }
+
+/** Explicit PBR directives override legacy aliases (`map_ns`, `bump`/`map_bump`, `map_ka`). */
+const EXPLICIT_PBR_MAP_KWS = new Set(['map_pr', 'map_pm', 'norm', 'map_kn', 'map_ao', 'map_occlusion'])
 
 const clamp = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, n))
 
@@ -96,6 +93,23 @@ export function scanMtl(bytes: Uint8Array): MtlScan {
   const seen = new Set<string>()
   let cur: MtlMaterialDef | null = null
   let hasExplicitPr = false
+  let curIllum: number | undefined
+  let curTfAvg: number | undefined
+  let explicitSlots = new Set<MtlMapSlot>()
+  let curMapKd: string | undefined
+  let curMapKa: string | undefined
+  const matMeta = new WeakMap<MtlMaterialDef, { illum?: number; tfAvg?: number; mapKd?: string; mapKa?: string; explicitAo: boolean }>()
+
+  const finalizeCur = () => {
+    if (!cur) return
+    matMeta.set(cur, {
+      ...(curIllum !== undefined ? { illum: curIllum } : {}),
+      ...(curTfAvg !== undefined ? { tfAvg: curTfAvg } : {}),
+      ...(curMapKd ? { mapKd: curMapKd } : {}),
+      ...(curMapKa ? { mapKa: curMapKa } : {}),
+      explicitAo: explicitSlots.has('ao'),
+    })
+  }
 
   eachLine(bytes, 'mtl', (line) => {
     const tokens = tokenize(line, 64)
@@ -103,8 +117,14 @@ export function scanMtl(bytes: Uint8Array): MtlScan {
     const kw = tokens[0]!.toLowerCase()
 
     if (kw === 'newmtl') {
+      finalizeCur()
       out.materials++
       hasExplicitPr = false
+      curIllum = undefined
+      curTfAvg = undefined
+      explicitSlots = new Set()
+      curMapKd = undefined
+      curMapKa = undefined
       const name = tokens.slice(1).join(' ').trim().slice(0, 120) || `Material_${out.materials}`
       if (out.materialDefs.length < MAX_MATERIAL_DEFS) {
         cur = { name }
@@ -118,8 +138,22 @@ export function scanMtl(bytes: Uint8Array): MtlScan {
     if (kw.startsWith('map_') || MAP_KEYWORDS.has(kw)) {
       let i = 1
       while (i < tokens.length && tokens[i]!.startsWith('-')) {
-        const args = OPTION_ARGS[tokens[i]!.toLowerCase()]
-        i += 1 + (args ?? 0)
+        const flag = tokens[i]!.toLowerCase()
+        const maxNumArgs = VARIABLE_NUMERIC_OPTION_MAX_ARGS[flag]
+        if (maxNumArgs !== undefined) {
+          i++
+          let consumed = 0
+          while (consumed < maxNumArgs && i < tokens.length && parseNum(tokens[i]) !== undefined) {
+            i++
+            consumed++
+          }
+          continue
+        }
+        const fixedArgs =
+          flag === '-blendu' || flag === '-blendv' || flag === '-texres' || flag === '-clamp' || flag === '-imfchan' || flag === '-type' || flag === '-cc'
+            ? 1
+            : 0
+        i += 1 + fixedArgs
       }
       const name = tokens.slice(i).join(' ').trim()
       if (name) {
@@ -128,10 +162,19 @@ export function scanMtl(bytes: Uint8Array): MtlScan {
           seen.add(capped)
           out.textures.push(capped)
         }
-        const slot = MAP_SLOT_BY_KW[kw]
-        if (cur && slot) {
-          cur.maps ??= {}
-          cur.maps[slot] ??= capped
+        if (cur) {
+          if (kw === 'map_kd') curMapKd = capped
+          if (kw === 'map_ka') curMapKa = capped
+          const slot = MAP_SLOT_BY_KW[kw]
+          if (slot) {
+            cur.maps ??= {}
+            if (EXPLICIT_PBR_MAP_KWS.has(kw)) {
+              cur.maps[slot] = capped
+              explicitSlots.add(slot)
+            } else {
+              cur.maps[slot] ??= capped
+            }
+          }
         }
       }
       return
@@ -181,16 +224,33 @@ export function scanMtl(bytes: Uint8Array): MtlScan {
     } else if (kw === 'anisor') {
       const v = parseNum(tokens[1])
       if (v !== undefined) cur.anisotropyRotation = v * Math.PI * 2
+    } else if (kw === 'illum') {
+      const v = parseNum(tokens[1])
+      if (v !== undefined) curIllum = Math.round(v)
     } else if (kw === 'tf') {
       const rgb = parseRgb(tokens)
       if (rgb) {
-        const avg = (rgb[0] + rgb[1] + rgb[2]) / 3
-        if (avg < 0.99) cur.transmission = clamp(1 - avg, 0, 1)
+        curTfAvg = (rgb[0] + rgb[1] + rgb[2]) / 3
       }
     }
   })
+  finalizeCur()
 
   for (const def of out.materialDefs) {
+    const info = matMeta.get(def)
+    if (info && !info.explicitAo && info.mapKa && info.mapKd && info.mapKa.toLowerCase() === info.mapKd.toLowerCase() && def.maps?.ao === info.mapKa) {
+      delete def.maps.ao
+    }
+    const tfAvg = info?.tfAvg
+    const illum = info?.illum
+    const isTransmissiveIllum = illum === 4 || illum === 6 || illum === 7 || illum === 9
+    if (tfAvg !== undefined) {
+      if (tfAvg > 0.01 && tfAvg < 0.99) {
+        def.transmission = clamp(tfAvg, 0, 1)
+      } else if (tfAvg >= 0.99 && (isTransmissiveIllum || (def.opacity !== undefined && def.opacity < 0.99))) {
+        def.transmission = 1
+      }
+    }
     if (def.transmission === undefined && def.ior !== undefined && def.ior > 1.05 && def.opacity !== undefined && def.opacity < 0.99) {
       def.transmission = clamp(1 - def.opacity, 0, 1)
     }

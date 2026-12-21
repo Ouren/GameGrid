@@ -36,26 +36,23 @@ export function computeAudioBufferMetrics(
   let sumSq = 0
   let sampleCount = 0
 
-  for (let b = 0; b < bins; b++) {
-    const start = Math.floor((b * totalFrames) / bins)
-    const end = Math.max(start + 1, Math.floor(((b + 1) * totalFrames) / bins))
-    let binPeak = 0
+  // Single pass over frames so short buffers (totalFrames < bins) never double-count samples.
+  for (let i = 0; i < totalFrames; i++) {
+    const bin = Math.min(bins - 1, Math.floor((i * bins) / totalFrames))
     for (let ch = 0; ch < numChannels; ch++) {
-      const data = channels[ch]!
-      for (let i = start; i < end && i < totalFrames; i++) {
-        const s = data[i]!
-        const abs = Math.abs(s)
-        if (abs > binPeak) binPeak = abs
-        if (abs > peakLinear) peakLinear = abs
-        if (abs >= CLIP_SAMPLE_THRESHOLD) {
-          clippedSet.add(b)
-          clippedSamples++
-        }
-        sumSq += s * s
-        sampleCount++
+      const s = channels[ch]![i]!
+      if (!Number.isFinite(s)) continue
+      const abs = Math.abs(s)
+      const q = Math.min(255, Math.round(abs * 255))
+      if (q > peaks[bin]!) peaks[bin] = q
+      if (abs > peakLinear) peakLinear = abs
+      if (abs >= CLIP_SAMPLE_THRESHOLD) {
+        clippedSet.add(bin)
+        clippedSamples++
       }
+      sumSq += s * s
+      sampleCount++
     }
-    peaks[b] = Math.min(255, Math.round(binPeak * 255))
   }
 
   const rms = sampleCount > 0 ? Math.sqrt(sumSq / sampleCount) : 0
@@ -86,16 +83,59 @@ export function summarizeServerPeaks(peaks: readonly number[]): { clippedBins: n
 
 export function formatDbfs(db: number | null): string {
   if (db === null || !Number.isFinite(db)) return '-∞ dBFS'
-  return `${db >= -0.05 ? '0.0' : db.toFixed(1)} dBFS`
+  if (db >= -0.05 && db < 0.05) return '0.0 dBFS'
+  return `${db > 0 ? '+' : ''}${db.toFixed(1)} dBFS`
+}
+
+async function readCappedArrayBuffer(res: Response, maxBytes: number, signal: AbortSignal): Promise<ArrayBuffer | null> {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const buf = await res.arrayBuffer()
+    if (signal.aborted || buf.byteLength === 0 || buf.byteLength > maxBytes) return null
+    return buf
+  }
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      if (signal.aborted) {
+        void reader.cancel().catch(() => undefined)
+        return null
+      }
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value || value.byteLength === 0) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        void reader.cancel().catch(() => undefined)
+        return null
+      }
+      chunks.push(value)
+    }
+  } catch {
+    void reader.cancel().catch(() => undefined)
+    return null
+  }
+  if (total === 0) return null
+  const out = new Uint8Array(total)
+  let off = 0
+  for (const c of chunks) {
+    out.set(c, off)
+    off += c.byteLength
+  }
+  return out.buffer
 }
 
 /** Fetches and decodes an audio file in the browser via Web Audio API, bounded by 24 MiB. */
 export async function decodeClientWaveform(url: string, signal: AbortSignal): Promise<ClientAudioMetrics | null> {
   if (typeof window === 'undefined') return null
-  const Ctor =
+  const OfflineCtor =
+    window.OfflineAudioContext ??
+    (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext
+  const LiveCtor =
     window.AudioContext ??
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-  if (!Ctor) return null
+  if (!OfflineCtor && !LiveCtor) return null
 
   let res: Response
   try {
@@ -105,24 +145,27 @@ export async function decodeClientWaveform(url: string, signal: AbortSignal): Pr
   }
   if (!res.ok) return null
 
-  const cl = Number(res.headers.get('content-length') ?? '')
-  if (Number.isFinite(cl) && cl > CLIENT_DECODE_MAX_BYTES) {
-    void res.body?.cancel().catch(() => undefined)
-    return null
+  const clHeader = res.headers.get('content-length')
+  if (clHeader !== null && clHeader.trim() !== '') {
+    const cl = Number(clHeader)
+    if (Number.isFinite(cl) && cl > CLIENT_DECODE_MAX_BYTES) {
+      void res.body?.cancel().catch(() => undefined)
+      return null
+    }
   }
 
-  let buf: ArrayBuffer
+  let buf: ArrayBuffer | null
   try {
-    buf = await res.arrayBuffer()
+    buf = await readCappedArrayBuffer(res, CLIENT_DECODE_MAX_BYTES, signal)
   } catch {
     return null
   }
-  if (signal.aborted || buf.byteLength === 0 || buf.byteLength > CLIENT_DECODE_MAX_BYTES) return null
+  if (!buf || signal.aborted) return null
 
-  let ctx: AudioContext | null = null
+  let liveCtx: AudioContext | null = null
   try {
-    ctx = new Ctor()
-    const audioBuf = await ctx.decodeAudioData(buf)
+    const decoder: BaseAudioContext = OfflineCtor ? new OfflineCtor(1, 1, 44100) : (liveCtx = new LiveCtor!())
+    const audioBuf = await decoder.decodeAudioData(buf)
     if (signal.aborted) return null
     const channels: Float32Array[] = []
     for (let ch = 0; ch < audioBuf.numberOfChannels; ch++) {
@@ -132,6 +175,6 @@ export async function decodeClientWaveform(url: string, signal: AbortSignal): Pr
   } catch {
     return null
   } finally {
-    if (ctx) void ctx.close().catch(() => undefined)
+    if (liveCtx) void liveCtx.close().catch(() => undefined)
   }
 }

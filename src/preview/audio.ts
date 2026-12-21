@@ -65,8 +65,8 @@ function factsOf(meta: Record<string, unknown>): AudioFacts {
 }
 
 /** The player's source. `meta`: the analyzer's data, or null when it has not run or failed. */
-export function audioSource(url: string, ext: string, meta: Record<string, unknown> | null): AudioSource {
-  const out: AudioSource = { kind: 'audio', url }
+export function audioSource(url: string, ext: string, meta: Record<string, unknown> | null, cacheKey?: string): AudioSource {
+  const out: AudioSource = { kind: 'audio', url, ...(cacheKey ? { cacheKey } : {}) }
   if (meta) {
     const durationS = num(meta.durationS, 0.001, 1e8)
     if (durationS !== undefined) out.durationS = durationS

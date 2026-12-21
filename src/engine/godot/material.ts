@@ -245,8 +245,13 @@ export function extractGodotPbrProps(
   const anisotropyEnabled = bool(props.anisotropy_enabled, false)
   const heightmapEnabled = bool(props.heightmap_enabled, false)
   const detailEnabled = bool(props.detail_enabled, false)
-  const uv2Scale = vec3(props.uv2_scale, [4, 4, 1])
+  const detailUvLayer = int(props.detail_uv_layer, 0, 0, 1)
+  const uv1Scale = vec3(props.uv1_scale, [1, 1, 1])
+  const uv1Offset = vec3(props.uv1_offset, [0, 0, 0])
+  const uv2Scale = vec3(props.uv2_scale, [1, 1, 1])
   const uv2Offset = vec3(props.uv2_offset, [0, 0, 0])
+  const detailScaleVec = detailUvLayer === 1 ? uv2Scale : uv1Scale
+  const detailOffsetVec = detailUvLayer === 1 ? uv2Offset : uv1Offset
 
   return {
     materialType: rt,
@@ -308,8 +313,8 @@ export function extractGodotPbrProps(
       ? {
           detailEnabled: true,
           detailBlendMode: DETAIL_BLEND_3D[int(props.detail_blend_mode, 0, 0, 3)] ?? 'mix',
-          detailUvScale: [uv2Scale[0], uv2Scale[1]],
-          detailUvOffset: [uv2Offset[0], uv2Offset[1]],
+          detailUvScale: [detailScaleVec[0], detailScaleVec[1]],
+          detailUvOffset: [detailOffsetVec[0], detailOffsetVec[1]],
           detailNormalScale: 1,
         }
       : {}),

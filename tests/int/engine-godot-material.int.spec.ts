@@ -226,6 +226,7 @@ heightmap_enabled = true
 heightmap_scale = 4.0
 heightmap_texture = ExtResource("1_h")
 detail_enabled = true
+detail_uv_layer = 1
 detail_blend_mode = 3
 detail_albedo = ExtResource("4_da")
 detail_normal = ExtResource("5_dn")
@@ -255,5 +256,33 @@ uv2_offset = Vector3(0.2, 0.1, 0)
       'detailAlbedo',
       'detailNormal',
     ])
+  })
+
+  it('regression: respects detail_uv_layer default (UV1) without fabricating 4x uv2_scale, and shows Detail mask in facts', () => {
+    const texUv1 = `[gd_resource type="StandardMaterial3D" format=3]
+[ext_resource type="Texture2D" path="res://tex/detail_mask.png" id="1_dm"]
+[resource]
+detail_enabled = true
+detail_mask = ExtResource("1_dm")
+uv1_scale = Vector3(2, 2, 1)
+`
+    const m1 = extractGodotMaterial(parseGodotText(texUv1))
+    expect(m1?.materialType).toBe('StandardMaterial3D')
+    if (m1?.materialType !== 'StandardMaterial3D') return
+    expect(m1.detailUvScale).toEqual([2, 2])
+
+    const texUv2 = `[gd_resource type="StandardMaterial3D" format=3]
+[resource]
+detail_enabled = true
+detail_uv_layer = 1
+uv1_scale = Vector3(2, 2, 1)
+`
+    const m2 = extractGodotMaterial(parseGodotText(texUv2))
+    expect(m2?.materialType).toBe('StandardMaterial3D')
+    if (m2?.materialType !== 'StandardMaterial3D') return
+    expect(m2.detailUvScale).toEqual([1, 1])
+
+    const facts = godotFacts('godot', { kind: 'resource', material: m1 })
+    expect(facts?.subList?.items.some((i) => i.label === 'Detail mask')).toBe(true)
   })
 })
