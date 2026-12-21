@@ -76,3 +76,38 @@ export function handleWaiver(payload: Payload, req: Request): Promise<Response> 
     return json(req.method === 'DELETE' ? await removeWaiver(payload, body) : await addWaiver(payload, body))
   })
 }
+
+const methodNotAllowed = () => json({ error: 'method not allowed' }, 405)
+const notFound = () => json({ error: 'not found' }, 404)
+
+/** Single in-process HTTP dispatcher for `/runtime/audits[[...path]]`. */
+export async function dispatchAuditRequest(
+  payload: Payload,
+  req: Request,
+  segments: readonly string[] = [],
+): Promise<Response> {
+  const method = req.method.toUpperCase()
+  const parts = segments.map((s) => s.trim()).filter(Boolean)
+
+  if (parts.length === 0) {
+    return method === 'GET' ? handleListAudits(payload, req) : methodNotAllowed()
+  }
+  if (parts.length === 1 && parts[0] === 'waivers') {
+    if (method === 'GET') return handleListWaivers(payload, req)
+    if (method === 'POST' || method === 'DELETE') return handleWaiver(payload, req)
+    return methodNotAllowed()
+  }
+  if (parts.length === 2 && parts[0] === 'waivers') {
+    return method === 'DELETE' ? handleRemoveWaiver(payload, parts[1]!, req) : methodNotAllowed()
+  }
+  if (parts.length === 2 && parts[0] === 'runs') {
+    return method === 'GET' ? handleRun(payload, parts[1]!, req) : methodNotAllowed()
+  }
+  if (parts.length === 3 && parts[0] === 'runs' && parts[2] === 'export') {
+    return method === 'GET' ? handleExport(payload, parts[1]!, req) : methodNotAllowed()
+  }
+  if (parts.length === 2 && parts[1] === 'run') {
+    return method === 'POST' ? handleStartAudit(payload, parts[0]!, req) : methodNotAllowed()
+  }
+  return notFound()
+}

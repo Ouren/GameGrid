@@ -1,7 +1,7 @@
 'use client'
 
 import { OrbitControls } from '@react-three/drei'
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
@@ -14,7 +14,6 @@ import type { ViewportPrefs } from '@/preview/viewport'
 import {
   SETTLE_FRAMES,
   applyCameraFov,
-  attachWebGlCleanup,
   backgroundCss,
   linkCamera,
   stampFrame,
@@ -24,6 +23,7 @@ import {
 } from '../r3fViewport'
 import { PREVIEW_SHAPES, type PreviewShape } from '../scene3d/buildMaterial'
 import type { BuiltinTestTexture } from '../scene3d/proceduralTextures'
+import { Viewport3dCanvas } from '../Viewport3dCanvas'
 import { ViewportControls } from '../ViewportControls'
 import { buildGodotShaderScene, type BuiltGodotShader, type UniformValueMap } from './buildGodotShader'
 
@@ -240,11 +240,7 @@ export function ShaderViewer({
   const [baseTexKind, setBaseTexKind] = useState<BuiltinTestTexture>('uv-grid')
   const [uniformTick, setUniformTick] = useState(0)
   const [showUniforms, setShowUniforms] = useState(true)
-  const [contextLost, setContextLost] = useState(false)
-  const [canvasKey, setCanvasKey] = useState(0)
   const [resetTick, setResetTick] = useState(0)
-  const unmountingRef = useRef(false)
-  const rendererCleanupRef = useRef<(() => void) | null>(null)
 
   const { prefs, change } = useViewportPrefsState(viewport, onViewportChange)
 
@@ -285,17 +281,6 @@ export function ShaderViewer({
       active?.dispose()
     }
   }, [source, onRendered])
-
-  const showCanvas = !fallbackReason && !contextLost
-  useEffect(() => {
-    if (!showCanvas) return
-    unmountingRef.current = false
-    return () => {
-      unmountingRef.current = true
-      rendererCleanupRef.current?.()
-      rendererCleanupRef.current = null
-    }
-  }, [showCanvas, canvasKey])
 
   const handleCompileError = useCallback(
     (msg: string) => {
@@ -349,50 +334,29 @@ export function ShaderViewer({
           className={`gg-vp${built?.is2d ? ' gg-checker' : ''}`}
           style={built?.is2d ? undefined : { background: backgroundCss(prefs.background) }}
         >
-          {contextLost ? (
-            <div role="alert" className="gg-vp-lost">
-              Shader preview paused: the graphics context was lost.{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  setContextLost(false)
-                  setCanvasKey((k) => k + 1)
-                }}
-              >
-                Reload preview
-              </button>
-            </div>
-          ) : (
-            <Canvas
-              key={canvasKey}
-              frameloop="demand"
-              camera={{ fov: prefs.fov, position: [1.9, 1.65, 2.3] }}
-              gl={{ preserveDrawingBuffer: true, antialias: true, alpha: true }}
-              onCreated={({ gl, scene }) =>
-                attachWebGlCleanup(gl, scene, {
-                  unmountingRef,
-                  rendererCleanupRef,
-                  onLost: () => setContextLost(true),
-                })
-              }
-            >
-              {built && (
-                <ShaderStage
-                  built={built}
-                  shape={shape}
-                  prefs={prefs}
-                  playing={playing}
-                  speed={speed}
-                  timeRef={timeRef}
-                  resetTick={resetTick}
-                  uniformTick={uniformTick}
-                  onFirstFrame={onRendered}
-                  onCompileError={handleCompileError}
-                  sync={sync}
-                />
-              )}
-            </Canvas>
-          )}
+          <Viewport3dCanvas
+            fov={prefs.fov}
+            cameraPosition={[1.9, 1.65, 2.3]}
+            shadows={false}
+            onBeforeDispose={null}
+            lostMessage="Shader preview paused: the graphics context was lost."
+          >
+            {built && (
+              <ShaderStage
+                built={built}
+                shape={shape}
+                prefs={prefs}
+                playing={playing}
+                speed={speed}
+                timeRef={timeRef}
+                resetTick={resetTick}
+                uniformTick={uniformTick}
+                onFirstFrame={onRendered}
+                onCompileError={handleCompileError}
+                sync={sync}
+              />
+            )}
+          </Viewport3dCanvas>
           {built && !built.isSky && !built.is2d && (
             <ViewportControls prefs={prefs} onChange={change} onResetView={() => setResetTick((t) => t + 1)} />
           )}

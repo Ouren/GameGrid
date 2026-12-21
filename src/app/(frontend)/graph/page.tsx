@@ -41,7 +41,7 @@ export default async function WorkspaceGraphPage({
           No indexed asset files are present in this project yet.
         </EmptyState>
       ) : (
-        <WorkspaceGraphClient files={index.files} initialFileId={index.initialFileId} />
+        <WorkspaceGraphClient key={project.id} files={index.files} initialFileId={index.initialFileId} />
       )}
     </>
   )

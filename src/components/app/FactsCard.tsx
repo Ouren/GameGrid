@@ -1,33 +1,11 @@
 import { Table, TableTbody, TableTd, TableTh, TableTr, Text, Title } from '@mantine/core'
 import React from 'react'
 
+import type { FactsBlock, FactsRow } from '@/model/facts'
+
 import { Hint } from './PageHeader'
 
-export interface FactsRow {
-  label: string
-  value: string
-  /** Optional validated hex color swatch displayed beside the value. */
-  swatch?: string
-}
-
-export interface FactsBlock {
-  testId: string
-  title: string
-  rows: FactsRow[]
-  subTable?: { heading: string; rows: FactsRow[] }
-  list?: { heading: string; ariaLabel?: string; items: string[]; scrollable?: boolean }
-  notes?: string[]
-  warnings: string[]
-  warningsHeading?: string
-}
-
-export interface GenericFactsView {
-  title: string
-  rows: FactsRow[]
-  listHeading?: string
-  items: string[]
-  warnings: string[]
-}
+export type { FactsBlock, FactsRow }
 
 function Swatch({ color }: { color: string }) {
   return (
@@ -65,46 +43,44 @@ function FactsRowsTable({ ariaLabel, rows }: { ariaLabel: string; rows: FactsRow
   )
 }
 
-/** Shared tabular Facts Block renderer covering all engine and asset analyzers. */
-export function FactsCard({ facts, testId }: { facts: FactsBlock | GenericFactsView; testId?: string }) {
-  const block: FactsBlock =
-    'testId' in facts
-      ? facts
-      : {
-          testId: testId ?? 'engine-facts',
-          title: facts.title,
-          rows: facts.rows,
-          ...(facts.listHeading && facts.items.length
-            ? { list: { heading: facts.listHeading, items: facts.items, scrollable: true } }
-            : {}),
-          warnings: facts.warnings,
-        }
-
+/** Shared tabular Facts Block renderer covering all 8 engine and asset analyzers. */
+export function FactsCard({ facts, testId }: { facts: FactsBlock; testId?: string }) {
   return (
-    <div data-testid={testId ?? block.testId}>
-      <Title order={3} size="h5" mb={block.subTable || block.list?.scrollable === false ? 4 : undefined}>
-        {block.title}
+    <div data-testid={testId ?? facts.testId}>
+      <Title order={3} size="h5" mb={facts.subTable || facts.list?.scrollable === false ? 4 : undefined}>
+        {facts.title}
       </Title>
-      {block.rows.length ? <FactsRowsTable ariaLabel={`${block.title} facts`} rows={block.rows} /> : null}
-      {block.subTable && block.subTable.rows.length ? (
+      {facts.subtitle && facts.subtitle.breadcrumbs.length ? (
+        <Text size="sm" c="dimmed" data-testid={facts.subtitle.testId}>
+          {facts.subtitle.prefix}{' '}
+          {facts.subtitle.breadcrumbs.map((seg, i) => (
+            <React.Fragment key={`${i}-${seg}`}>
+              {i > 0 ? <span aria-hidden="true"> › </span> : null}
+              {seg}
+            </React.Fragment>
+          ))}
+        </Text>
+      ) : null}
+      {facts.rows.length ? <FactsRowsTable ariaLabel={`${facts.title} facts`} rows={facts.rows} /> : null}
+      {facts.subTable && facts.subTable.rows.length ? (
         <>
           <Title order={4} size="h6" mt="xs" mb={2}>
-            {block.subTable.heading}
+            {facts.subTable.heading}
           </Title>
-          <FactsRowsTable ariaLabel={block.subTable.heading} rows={block.subTable.rows} />
+          <FactsRowsTable ariaLabel={facts.subTable.heading} rows={facts.subTable.rows} />
         </>
       ) : null}
-      {block.list && block.list.items.length ? (
+      {facts.list && facts.list.items.length ? (
         <>
-          <Title order={4} size="h6" mt="xs" mb={block.list.scrollable ? undefined : 2}>
-            {block.list.heading}
+          <Title order={4} size="h6" mt="xs" mb={facts.list.scrollable ? undefined : 2}>
+            {facts.list.heading}
           </Title>
           <ul
-            aria-label={block.list.ariaLabel ?? block.list.heading}
-            tabIndex={block.list.scrollable ? 0 : undefined}
-            style={block.list.scrollable ? { margin: 0, paddingLeft: 18, maxHeight: 240, overflowY: 'auto' } : { margin: 0, paddingLeft: 18 }}
+            aria-label={facts.list.ariaLabel ?? facts.list.heading}
+            tabIndex={facts.list.scrollable ? 0 : undefined}
+            style={facts.list.scrollable ? { margin: 0, paddingLeft: 18, maxHeight: 240, overflowY: 'auto' } : { margin: 0, paddingLeft: 18 }}
           >
-            {block.list.items.map((item) => (
+            {facts.list.items.map((item) => (
               <li key={item}>
                 <Text size="sm">{item}</Text>
               </li>
@@ -112,17 +88,36 @@ export function FactsCard({ facts, testId }: { facts: FactsBlock | GenericFactsV
           </ul>
         </>
       ) : null}
-      {block.notes?.map((n) => (
+      {facts.notes?.map((n) => (
         <Hint key={n}>{n}</Hint>
       ))}
-      {block.warnings.length ? (
-        block.warningsHeading ? (
+      {facts.sections?.map((s) => (
+        <div key={s.heading} data-testid={s.testId}>
+          <Title order={4} size="h6" mt="xs">
+            {s.heading}
+          </Title>
+          <ul
+            tabIndex={s.scrollable ? 0 : undefined}
+            aria-label={s.ariaLabel ?? s.heading}
+            style={s.scrollable ? { margin: 0, paddingLeft: 18, maxHeight: 240, overflowY: 'auto' } : { margin: 0, paddingLeft: 18 }}
+          >
+            {s.items.map((it, i) => (
+              <li key={`${i}-${it}`}>
+                <Text size="sm">{it}</Text>
+              </li>
+            ))}
+          </ul>
+          {s.more ? <Hint>{s.more}</Hint> : null}
+        </div>
+      ))}
+      {facts.warnings.length ? (
+        facts.warningsHeading ? (
           <>
             <Text size="sm" fw={500} mt="xs">
-              {block.warningsHeading}
+              {facts.warningsHeading}
             </Text>
-            <ul aria-label={`${block.title} warnings`} style={{ margin: 0, paddingLeft: 18 }}>
-              {block.warnings.map((w, i) => (
+            <ul aria-label={`${facts.title} warnings`} style={{ margin: 0, paddingLeft: 18 }}>
+              {facts.warnings.map((w, i) => (
                 <li key={i}>
                   <Text size="sm">{w}</Text>
                 </li>
@@ -130,8 +125,8 @@ export function FactsCard({ facts, testId }: { facts: FactsBlock | GenericFactsV
             </ul>
           </>
         ) : (
-          <ul aria-label={`${block.title} warnings`} style={{ margin: 0, paddingLeft: 0, listStyle: 'none', marginTop: block.subTable || block.list ? 6 : 0 }}>
-            {block.warnings.map((w, i) => (
+          <ul aria-label={`${facts.title} warnings`} style={{ margin: 0, paddingLeft: 0, listStyle: 'none', marginTop: facts.subTable || facts.list ? 6 : 0 }}>
+            {facts.warnings.map((w, i) => (
               <li key={i}>
                 <Hint>{w}</Hint>
               </li>

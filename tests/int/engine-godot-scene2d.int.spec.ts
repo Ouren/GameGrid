@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { godotAnalyzer } from '@/analysis/godot'
 import type { FileDoc } from '@/analysis/types'
-import { godotFacts } from '@/components/app/godotFactsView'
+import { godotFacts } from '@/model/facts'
 import { parseGodotText } from '@/engine/godot/parse'
 import { decodeTileMapDataBytes, extractGodotScene2d, MAX_SCENE2D_NODES } from '@/engine/godot/scene2d'
 import { getPreviewSource } from '@/preview'

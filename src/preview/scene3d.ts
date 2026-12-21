@@ -6,6 +6,7 @@
  */
 import type { Payload } from 'payload'
 
+import { DECODED_IMAGE_EXTS } from '@/engine/image/exts'
 import { SCENE_MODEL_MAX_BYTES } from '@/engine/scene3d'
 
 import type { SceneModelAsset } from './types'
@@ -27,6 +28,11 @@ export const MAX_MATERIALS_TOTAL = 64
 export const MODEL_EXTS = new Set(['glb', 'gltf', 'fbx', 'obj', 'stl', 'ply', 'dae'])
 
 export const sceneRawUrl = (id: PreviewId): string => `/files/${id}/raw`
+
+/** Returns `/files/:id/image` for formats needing server PNG decoding, otherwise `/files/:id/raw`. */
+export function imagePreviewUrl(file: { id: PreviewId; name: string; ext?: string | null }): string {
+  return DECODED_IMAGE_EXTS.has(sceneExtOf(file)) ? `/files/${file.id}/image` : `/files/${file.id}/raw`
+}
 
 export const sceneExtOf = (f: { name: string; ext?: string | null }): string => {
   const rawExt = f.ext?.trim()

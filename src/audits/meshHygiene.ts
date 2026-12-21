@@ -7,11 +7,8 @@
 import { z } from 'zod'
 
 import { extractFileSpecs } from '../model/fileSpecs'
-import { CHUNK } from '../model/tx'
 import type { Audit, Finding } from './types'
-import { formatBytes, yieldNow } from './util'
-
-type MetaRow = { fileRecordId?: unknown; analyzer: string; data?: unknown; error?: string | null }
+import { eachMetadataBatch, formatBytes } from './util'
 
 const HIGH_POLY_TRIS = 100_000
 const MAX_MATERIALS = 8
@@ -137,27 +134,7 @@ export const meshHygieneAudit: Audit<Record<string, never>> = {
     const files = await ctx.files()
     if (!files.length) return
 
-    for (let i = 0; i < files.length; i += CHUNK) {
-      await yieldNow(ctx.signal)
-      const batch = files.slice(i, i + CHUNK)
-      const ids = batch.map((f) => String(f.id))
-      const metaRes = await ctx.payload.find({
-        collection: 'file-metadata',
-        where: { fileRecordId: { in: ids } },
-        select: { fileRecordId: true, analyzer: true, data: true, error: true },
-        limit: 0,
-        pagination: false,
-        depth: 0,
-      })
-
-      const byFile = new Map<string, MetaRow[]>()
-      for (const row of metaRes.docs as MetaRow[]) {
-        const fid = String(row.fileRecordId ?? '')
-        const list = byFile.get(fid)
-        if (list) list.push(row)
-        else byFile.set(fid, [row])
-      }
-
+    for await (const { batch, byFile } of eachMetadataBatch(ctx.payload, files, ctx.signal)) {
       for (const file of batch) {
         const rows = byFile.get(String(file.id))
         if (!rows?.length) continue

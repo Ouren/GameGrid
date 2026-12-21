@@ -37,7 +37,12 @@ export function disposeObject(root: THREE.Object3D): void {
     mesh.geometry?.dispose()
     const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
     for (const m of mats) {
-      for (const v of Object.values(m)) if (v instanceof THREE.Texture) v.dispose()
+      for (const v of Object.values(m)) {
+        if (v instanceof THREE.Texture) {
+          if (v.image && typeof (v.image as ImageBitmap).close === 'function') (v.image as ImageBitmap).close()
+          v.dispose()
+        }
+      }
       m.dispose()
     }
   })
@@ -62,24 +67,33 @@ function stage(content: THREE.Object3D, clips: THREE.AnimationClip[]): Loaded {
   return { scene: root, content, clips, staticClips: clips.map(isStaticClip), skippedInFit: skipped, radius, empty: !hasGeometry(content) }
 }
 
-/** Fetches the model through the app's own routes. Sub-resources go through the URI policy. */
-export async function loadModel(source: MeshSource, signal: AbortSignal): Promise<Loaded> {
-  const mainUrl = source.kind === 'mesh' ? source.glbUrl : source.url
+export interface ModelTemplateInput {
+  kind: 'mesh' | 'dae' | 'fbx' | 'obj' | 'stl' | 'ply'
+  url: string
+  resolveBase: string
+  unitScaleCm?: number | null
+  upAxis?: number | null
+}
+
+/**
+ * Fetches and parses a 3D model template through the app's URI policy with abort-path GPU cleanup.
+ * Shared by standalone model previews (`loadModel`) and instanced scene assembly (`buildScene3d`).
+ */
+export async function loadModelTemplate(
+  asset: ModelTemplateInput,
+  signal: AbortSignal,
+  late?: () => void,
+): Promise<{ content: THREE.Object3D; clips: THREE.AnimationClip[] }> {
+  const mainUrl = asset.url
   const res = await fetch(mainUrl, { signal })
   if (!res.ok) throw new Error('model failed to load')
   const data = await res.arrayBuffer()
   const manager = new THREE.LoadingManager()
-  const lateListeners = new Set<() => void>()
-  const late = () => lateListeners.forEach((listener) => listener())
-  const onLateTextures: LateTextures = (listener) => {
-    lateListeners.add(listener)
-    return () => void lateListeners.delete(listener)
-  }
-  const mapUri = source.kind === 'mesh' ? mapGltfUri : source.kind === 'dae' ? mapDaeUri : mapFbxUri
-  manager.setURLModifier((url) => mapUri(url, source.resolveBase, mainUrl) ?? 'data:,') // blocked refs load nothing
+  const mapUri = asset.kind === 'mesh' ? mapGltfUri : asset.kind === 'dae' ? mapDaeUri : mapFbxUri
+  manager.setURLModifier((url) => mapUri(url, asset.resolveBase, mainUrl) ?? 'data:,') // blocked refs load nothing
   // TGA, DDS and PCX textures (common beside FBX and OBJ files) through our own decoders.
   addLegacyTextureHandler(manager)
-  if (source.kind === 'dae') {
+  if (asset.kind === 'dae') {
     const { ColladaLoader } = await import('three/examples/jsm/loaders/ColladaLoader.js')
     const loadingDone = trackLoading(manager, undefined, late)
     // ColladaLoader applies the file's unit and turns a Z-up file Y-up itself.
@@ -91,9 +105,9 @@ export async function loadModel(source: MeshSource, signal: AbortSignal): Promis
       disposeObject(collada.scene)
       throw e
     }
-    return { ...stage(collada.scene, collada.scene.animations ?? []), onLateTextures }
+    return { content: collada.scene, clips: collada.scene.animations ?? [] }
   }
-  if (source.kind === 'fbx') {
+  if (asset.kind === 'fbx') {
     const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
     const loadingDone = trackLoading(manager, undefined, late)
     normalizeFbxPathStrings(data) // keep texture subfolders written with backslashes
@@ -106,15 +120,38 @@ export async function loadModel(source: MeshSource, signal: AbortSignal): Promis
       throw e
     }
     // Display only. FBXLoader already rotates Z-up scenes, so the wrapper must not rotate them again.
-    return { ...stage(wrapFbxForDisplay(model, source.unitScaleCm, source.upAxis), []), onLateTextures } // FBX animation playback is out of v1
+    return { content: wrapFbxForDisplay(model, asset.unitScaleCm ?? undefined, asset.upAxis ?? undefined), clips: [] }
   }
-  if (source.kind === 'obj') return { ...stage(await loadObj(data, source.resolveBase, mainUrl, manager, signal, late), []), onLateTextures }
-  if (source.kind === 'stl') return stage(loadStl(data), [])
-  if (source.kind === 'ply') return stage(loadPly(data), [])
+  if (asset.kind === 'obj') return { content: await loadObj(data, asset.resolveBase, mainUrl, manager, signal, late), clips: [] }
+  if (asset.kind === 'stl') return { content: loadStl(data), clips: [] }
+  if (asset.kind === 'ply') return { content: loadPly(data), clips: [] }
   const loader = new GLTFLoader(manager)
   await attachMeshoptIfNeeded(loader, data)
   const gltf = await new Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }>((resolve, reject) => loader.parse(data, '', resolve, reject))
-  return stage(gltf.scene, gltf.animations)
+  return { content: gltf.scene, clips: gltf.animations }
+}
+
+/** Fetches the model through the app's own routes and stages it on the origin. */
+export async function loadModel(source: MeshSource, signal: AbortSignal): Promise<Loaded> {
+  const lateListeners = new Set<() => void>()
+  const late = () => lateListeners.forEach((listener) => listener())
+  const onLateTextures: LateTextures = (listener) => {
+    lateListeners.add(listener)
+    return () => void lateListeners.delete(listener)
+  }
+  const tpl = await loadModelTemplate(
+    {
+      kind: source.kind,
+      url: source.kind === 'mesh' ? source.glbUrl : source.url,
+      resolveBase: source.resolveBase,
+      unitScaleCm: source.kind === 'fbx' ? source.unitScaleCm : undefined,
+      upAxis: source.kind === 'fbx' ? source.upAxis : undefined,
+    },
+    signal,
+    late,
+  )
+  const hasLate = source.kind === 'dae' || source.kind === 'fbx' || source.kind === 'obj'
+  return hasLate ? { ...stage(tpl.content, tpl.clips), onLateTextures } : stage(tpl.content, tpl.clips)
 }
 
 

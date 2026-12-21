@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { godotAnalyzer } from '@/analysis/godot'
 import type { FileDoc } from '@/analysis/types'
-import { godotFacts } from '@/components/app/godotFactsView'
+import { godotFacts } from '@/model/facts'
 import { extractGodotMaterial, materialExternalTextures } from '@/engine/godot/material'
 import { parseGodotText } from '@/engine/godot/parse'
 import { resolveRef, type FileAccess } from '@/storage/fileAccess'

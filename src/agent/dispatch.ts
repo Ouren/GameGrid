@@ -25,6 +25,16 @@ import { clampLimit, parsePositiveInt } from './sanitize'
 
 const VALID_NOTE_TARGETS = new Set(['assets', 'versions', 'tasks'])
 
+type OptionalIntResult = { ok: true; value: number | null } | { ok: false; error: string }
+
+function parseOptionalPositiveIntParam(p: URLSearchParams, name: string): OptionalIntResult {
+  const raw = p.get(name)
+  if (raw === null || raw.trim() === '') return { ok: true, value: null }
+  const parsed = parsePositiveInt(raw)
+  if (parsed === null) return { ok: false, error: `invalid ${name}` }
+  return { ok: true, value: parsed }
+}
+
 function resolveSegments(reqUrl: string, provided?: readonly string[]): string[] {
   if (provided) return provided.map((s) => s.trim()).filter(Boolean)
   const pathname = new URL(reqUrl).pathname
@@ -62,10 +72,12 @@ export async function dispatchAgentRequest(
 
     // /agent/v1/files/search
     if (parts.length === 2 && parts[0] === 'files' && parts[1] === 'search') {
+      const projectId = parseOptionalPositiveIntParam(p, 'projectId')
+      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
       return agentJson(
         await agentSearchFiles(payload, {
           q: p.get('q') ?? undefined,
-          projectId: parsePositiveInt(p.get('projectId')),
+          projectId: projectId.value,
           ext: p.get('ext') ?? undefined,
           assetType: p.get('assetType') ?? undefined,
           limit: clampLimit(p.get('limit'), 50, 100),
@@ -93,9 +105,11 @@ export async function dispatchAgentRequest(
 
     // /agent/v1/assets
     if (parts.length === 1 && parts[0] === 'assets') {
+      const projectId = parseOptionalPositiveIntParam(p, 'projectId')
+      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
       return agentJson(
         await agentListAssets(payload, {
-          projectId: parsePositiveInt(p.get('projectId')),
+          projectId: projectId.value,
           status: p.get('status') ?? undefined,
           limit: clampLimit(p.get('limit'), 50, 100),
         }),
@@ -104,10 +118,14 @@ export async function dispatchAgentRequest(
 
     // /agent/v1/versions
     if (parts.length === 1 && parts[0] === 'versions') {
+      const assetId = parseOptionalPositiveIntParam(p, 'assetId')
+      if (!assetId.ok) return agentJson({ error: assetId.error }, 400)
+      const projectId = parseOptionalPositiveIntParam(p, 'projectId')
+      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
       return agentJson(
         await agentListVersions(payload, {
-          assetId: parsePositiveInt(p.get('assetId')),
-          projectId: parsePositiveInt(p.get('projectId')),
+          assetId: assetId.value,
+          projectId: projectId.value,
           reviewStatus: p.get('reviewStatus') ?? undefined,
           limit: clampLimit(p.get('limit'), 50, 100),
         }),
@@ -116,23 +134,27 @@ export async function dispatchAgentRequest(
 
     // /agent/v1/review-summary
     if (parts.length === 1 && parts[0] === 'review-summary') {
-      const result = await agentReviewSummary(payload, parsePositiveInt(p.get('projectId')))
+      const projectId = parseOptionalPositiveIntParam(p, 'projectId')
+      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
+      const result = await agentReviewSummary(payload, projectId.value)
       return result ? agentJson(result) : agentNotFound()
     }
 
     // /agent/v1/readiness
     if (parts.length === 1 && parts[0] === 'readiness') {
-      const result = await agentLevelReadiness(
-        payload,
-        parsePositiveInt(p.get('projectId')),
-        parsePositiveInt(p.get('levelFileId')),
-      )
+      const projectId = parseOptionalPositiveIntParam(p, 'projectId')
+      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
+      const levelFileId = parseOptionalPositiveIntParam(p, 'levelFileId')
+      if (!levelFileId.ok) return agentJson({ error: levelFileId.error }, 400)
+      const result = await agentLevelReadiness(payload, projectId.value, levelFileId.value)
       return result ? agentJson(result) : agentNotFound()
     }
 
     // /agent/v1/audits
     if (parts.length === 1 && parts[0] === 'audits') {
-      const result = await agentListAudits(payload, parsePositiveInt(p.get('projectId')), p.get('auditId'))
+      const projectId = parseOptionalPositiveIntParam(p, 'projectId')
+      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
+      const result = await agentListAudits(payload, projectId.value, p.get('auditId'))
       return result ? agentJson(result) : agentNotFound()
     }
 
@@ -142,10 +164,12 @@ export async function dispatchAgentRequest(
       if (targetType && !VALID_NOTE_TARGETS.has(targetType)) {
         return agentJson({ error: 'invalid targetType' }, 400)
       }
+      const targetId = parseOptionalPositiveIntParam(p, 'targetId')
+      if (!targetId.ok) return agentJson({ error: targetId.error }, 400)
       return agentJson(
         await agentListNotes(payload, {
           targetType,
-          targetId: parsePositiveInt(p.get('targetId')),
+          targetId: targetId.value,
           limit: clampLimit(p.get('limit'), 50, 100),
         }),
       )

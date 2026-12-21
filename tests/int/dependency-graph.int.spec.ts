@@ -178,4 +178,39 @@ describe('loadDependencyGraph & layoutDependencyGraph', () => {
       expect(q.args[0]).toBe('42')
     }
   })
+
+  it('excludes upstream ancestors behind absent intermediates and traverses cycles downstream in both mode', async () => {
+    // Bug #7a: Present(1) -> Missing(2) -> Root(3): upstreamCount must be 0 with no orphan node 1
+    const chainPayload = makeFakePayload(
+      [
+        { id: 1, name: 'A.tscn', relPath: 'A.tscn', assetType: 'scene', status: 'present' },
+        { id: 2, name: 'B.tscn', relPath: 'B.tscn', assetType: 'scene', status: 'missing' },
+        { id: 3, name: 'Root.png', relPath: 'Root.png', assetType: 'image', status: 'present' },
+      ],
+      [
+        { id: '1', sourceFileId: '1', targetFileId: '2', targetPath: 'B.tscn', kind: 'scene', via: 'path', ambiguous: false },
+        { id: '2', sourceFileId: '2', targetFileId: '3', targetPath: 'Root.png', kind: 'texture', via: 'path', ambiguous: false },
+      ],
+    )
+    const noOrphans = await loadDependencyGraph(chainPayload, '3', { direction: 'both', maxDepth: 2 })
+    expect(noOrphans?.upstreamCount).toBe(0)
+    expect(noOrphans?.nodes.map((n) => n.id)).toEqual(['3'])
+    expect(noOrphans?.edges).toEqual([])
+
+    // Bug #7b: cycle 1 <-> 2 with 2 -> 3: direction 'both' must still reach node 3 downstream
+    const cyclePayload = makeFakePayload(
+      [
+        { id: 1, name: 'One.tscn', relPath: 'One.tscn', assetType: 'scene', status: 'present' },
+        { id: 2, name: 'Two.tscn', relPath: 'Two.tscn', assetType: 'scene', status: 'present' },
+        { id: 3, name: 'Tex.png', relPath: 'Tex.png', assetType: 'image', status: 'present' },
+      ],
+      [
+        { id: '1', sourceFileId: '1', targetFileId: '2', targetPath: 'Two.tscn', kind: 'scene', via: 'path', ambiguous: false },
+        { id: '2', sourceFileId: '2', targetFileId: '1', targetPath: 'One.tscn', kind: 'scene', via: 'path', ambiguous: false },
+        { id: '3', sourceFileId: '2', targetFileId: '3', targetPath: 'Tex.png', kind: 'texture', via: 'path', ambiguous: false },
+      ],
+    )
+    const cycled = await loadDependencyGraph(cyclePayload, '1', { direction: 'both', maxDepth: 2 })
+    expect(cycled?.nodes.map((n) => n.id)).toContain('3')
+  })
 })

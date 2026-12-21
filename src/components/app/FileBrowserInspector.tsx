@@ -9,12 +9,10 @@ import type { EnginePathHint } from '@/lib/enginePaths'
 import type { FileKind } from '@/lib/fileKind'
 import type { BudgetEvaluation } from '@/model/budgets'
 import type { FileSpecs } from '@/model/fileSpecs'
-import type { GmView } from '@/model/gamemakerView'
 
 import { BudgetStrip } from './BudgetStrip'
 import { FactsCard, type FactsBlock } from './FactsCard'
 import { formatSize } from './format'
-import { GameMakerCard } from './GameMakerCard'
 import { OpenReveal } from './OpenReveal'
 import { REVIEW_ORDER, REVIEW_UI, ReviewBadge, type ReviewStatusUi } from './ReviewBadge'
 import { changeReview } from './reviewActions'
@@ -60,7 +58,6 @@ export interface FileInspectorData {
   specs: FileSpecs
   budgetEval: BudgetEvaluation | null
   facts: FactsBlock[]
-  gamemakerView: GmView | null
 }
 
 export interface FileInspectorRowHint {
@@ -563,12 +560,6 @@ export function FileBrowserInspector({
                     <FactsCard facts={factBlock} />
                   </React.Fragment>
                 ))}
-                {data.gamemakerView ? (
-                  <>
-                    <Divider />
-                    <GameMakerCard view={data.gamemakerView} />
-                  </>
-                ) : null}
 
                 <Divider />
                 <section

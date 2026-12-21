@@ -10,6 +10,8 @@
  */
 import { NativeSelect, Text } from '@mantine/core'
 import { useRouter } from 'next/navigation'
+
+import { getDesktopBridge } from '@/lib/desktopBridge'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { apiSend } from '@/components/app/taskApi'
@@ -225,7 +227,7 @@ export function TaskSyncProvider({
       // First of all, before anything is awaited: the click is what lets main ask for the confirmation, and the
       // save below can take a while. Main keeps the permit for a time; outside the desktop app there is no
       // bridge and nothing to ask.
-      const armed = window.gamegrid?.armGithubSend?.()
+      const armed = getDesktopBridge()?.armGithubSend?.()
       setPhase('sending')
       setError(undefined)
       setNotice(null)

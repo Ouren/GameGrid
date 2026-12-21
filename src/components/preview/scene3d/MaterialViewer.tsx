@@ -23,7 +23,7 @@ import {
 import { applySubjectViewMode } from '../viewModeOverride'
 import { ViewportControls } from '../ViewportControls'
 import { buildMaterialScene, PREVIEW_SHAPES, type BuiltMaterial, type PreviewShape } from './buildMaterial'
-import { Viewport3dCanvas } from './Viewport3dCanvas'
+import { Viewport3dCanvas } from '../Viewport3dCanvas'
 
 function applyMaterialCameraPose(cam: THREE.PerspectiveCamera, controls: Orbit | null, built: BuiltMaterial, fov: number): void {
   if (built.isSky) {

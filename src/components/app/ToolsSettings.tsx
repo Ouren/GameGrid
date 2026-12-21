@@ -3,11 +3,13 @@
 import { Alert, Badge, Button, Group, Paper, Stack, Switch, Text, TextInput, Title } from '@mantine/core'
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 
-import type { ExternalToolInfo } from './AddSourceForm'
+import { getDesktopBridge, type ExternalToolInfo } from '@/lib/desktopBridge'
 
 const never = () => () => undefined
-const hasDesktopTools = () => () =>
-  typeof window !== 'undefined' && typeof window.gamegrid?.listTools === 'function' && typeof window.gamegrid?.saveTools === 'function'
+const hasDesktopTools = () => () => {
+  const bridge = getDesktopBridge()
+  return typeof bridge?.listTools === 'function' && typeof bridge.saveTools === 'function'
+}
 
 function normalizeClientExts(raw: string): string[] {
   const out: string[] = []
@@ -54,9 +56,10 @@ export function ToolsSettings() {
   const [argsText, setArgsText] = useState('{file}')
 
   useEffect(() => {
-    if (!isDesktop || !window.gamegrid?.listTools) return
+    const bridge = getDesktopBridge()
+    if (!isDesktop || !bridge?.listTools) return
     let stop = false
-    void window.gamegrid
+    void bridge
       .listTools()
       .then((list) => {
         if (!stop && Array.isArray(list)) setTools(list)
@@ -68,12 +71,13 @@ export function ToolsSettings() {
   }, [isDesktop])
 
   const persist = async (next: ExternalToolInfo[], message: string) => {
-    if (!window.gamegrid?.saveTools) return
+    const bridge = getDesktopBridge()
+    if (!bridge?.saveTools) return
     setBusy(true)
     setError(null)
     setStatus(null)
     try {
-      const res = await window.gamegrid.saveTools(next)
+      const res = await bridge.saveTools(next)
       if (!res.ok) {
         setError('Could not save external tools.')
         return
@@ -88,12 +92,13 @@ export function ToolsSettings() {
   }
 
   const handleDetect = async () => {
-    if (!window.gamegrid?.detectTools) return
+    const bridge = getDesktopBridge()
+    if (!bridge?.detectTools) return
     setBusy(true)
     setError(null)
     setStatus(null)
     try {
-      const list = await window.gamegrid.detectTools()
+      const list = await bridge.detectTools()
       setDetected(Array.isArray(list) ? list : [])
       setDetectRan(true)
     } catch {
@@ -104,8 +109,9 @@ export function ToolsSettings() {
   }
 
   const handleBrowse = async () => {
-    if (!window.gamegrid?.pickExecutable) return
-    const picked = await window.gamegrid.pickExecutable().catch(() => null)
+    const bridge = getDesktopBridge()
+    if (!bridge?.pickExecutable) return
+    const picked = await bridge.pickExecutable().catch(() => null)
     if (picked?.path) setExecPath(picked.path)
   }
 

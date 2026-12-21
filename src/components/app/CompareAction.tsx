@@ -4,8 +4,7 @@ import { Button, Group, NativeSelect, Text } from '@mantine/core'
 import Link from 'next/link'
 import React, { useState } from 'react'
 
-import { compareHref, counterpart, previousVersion } from './compareTargets'
-import type { CompareFile, CompareVersion } from './compareTargets'
+import { compareHref, counterpart, previousVersion, type CompareFile, type CompareVersion } from '@/model/compareTargets'
 
 /**
  * "Compare" on a version: pick another version of the same asset (the previous one is preselected) and,

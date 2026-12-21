@@ -7,11 +7,8 @@ import { z } from 'zod'
 import { evaluateFileBudget, evaluateGmTextureGroups, type GmSpriteEntry } from '../model/budgets'
 import { getActiveBudgets } from '../model/budgetsActive'
 import { extractFileSpecs } from '../model/fileSpecs'
-import { CHUNK } from '../model/tx'
 import type { Audit } from './types'
-import { yieldNow } from './util'
-
-type MetaRow = { fileRecordId?: unknown; analyzer: string; data?: unknown; error?: string | null }
+import { eachMetadataBatch } from './util'
 
 export const budgetsAudit: Audit<Record<string, never>> = {
   id: 'budgets',
@@ -24,26 +21,7 @@ export const budgetsAudit: Audit<Record<string, never>> = {
     if (!files.length) return
 
     const gmSprites: GmSpriteEntry[] = []
-    for (let i = 0; i < files.length; i += CHUNK) {
-      await yieldNow(ctx.signal)
-      const batch = files.slice(i, i + CHUNK)
-      const ids = batch.map((f) => String(f.id))
-      const metaRes = await ctx.payload.find({
-        collection: 'file-metadata',
-        where: { fileRecordId: { in: ids } },
-        select: { fileRecordId: true, analyzer: true, data: true, error: true },
-        limit: 0,
-        pagination: false,
-        depth: 0,
-      })
-      const byFile = new Map<string, MetaRow[]>()
-      for (const m of metaRes.docs as MetaRow[]) {
-        const fid = String(m.fileRecordId ?? '')
-        const arr = byFile.get(fid)
-        if (arr) arr.push(m)
-        else byFile.set(fid, [m])
-      }
-
+    for await (const { batch, byFile } of eachMetadataBatch(ctx.payload, files, ctx.signal)) {
       for (const file of batch) {
         const rows = byFile.get(String(file.id)) ?? []
         if (!rows.length) continue

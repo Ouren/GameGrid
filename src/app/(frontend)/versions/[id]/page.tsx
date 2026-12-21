@@ -5,7 +5,6 @@ import React from 'react'
 
 import { BackLink } from '@/components/app/BackLink'
 import { CompareAction } from '@/components/app/CompareAction'
-import { counterpart, previousVersion } from '@/components/app/compareTargets'
 import { DeleteEntity } from '@/components/app/DeleteEntity'
 import { VersionForm } from '@/components/app/EntityForms'
 import { GameIcon } from '@/components/app/GameIcon'
@@ -18,15 +17,11 @@ import { fieldDefsFor, loadNotes, loadTaskData } from '@/components/app/serverHe
 import { PublishPanel, ReviewPanel } from '@/components/app/VersionPanels'
 import { VersionLinkedTasks } from '@/components/app/VersionLinkedTasks'
 import { AddFilesBox, RemoveFileButton } from '@/components/app/VersionFiles'
-import { VersionPreview, type VersionPreviewItem } from '@/components/app/VersionPreview'
+import { VersionPreview } from '@/components/app/VersionPreview'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { getPublishState, publishHistory, reviewHistory } from '@/model'
-import { evaluateFileBudget } from '@/model/budgets'
-import { getActiveBudgets } from '@/model/budgetsActive'
-import { diffFileSpecs, extractFileSpecs, type FileSpecs } from '@/model/fileSpecs'
-import { CHUNK } from '@/model/tx'
+import { loadVersionPreview, type VersionPreviewFileDoc } from '@/model/versionPreview'
 import { SplitPane } from '@/components/app/SplitPane'
-import { getFilePreviews } from '@/preview/filePage'
 import { taskSettings } from '@/tasks/actions'
 
 export const dynamic = 'force-dynamic'
@@ -35,7 +30,6 @@ export const metadata = { title: 'Version' }
 
 const idOf = (v: unknown): number => Number(v && typeof v === 'object' ? (v as { id: number }).id : v)
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : '')
-const MAX_VERSION_PREVIEW_FILES = 50
 
 export default async function VersionPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: raw } = await params
@@ -55,111 +49,14 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
     publishHistory(payload, id),
     getPublishState(payload, fileIds),
   ])
-  // The asset's other versions, for the Compare action and inline v(n-1) preview compare.
-  const siblings = (await payload.find({ collection: 'versions', where: { and: [{ asset: { equals: idOf(version.asset) } }, { id: { not_equals: id } }] }, sort: '-number', limit: 200, depth: 0, select: { number: true, files: true } })).docs
-  const siblingFileIds = [...new Set(siblings.flatMap((s) => (s.files ?? []).map(idOf)))]
-  const siblingNames = new Map(
-    (siblingFileIds.length ? (await payload.find({ collection: 'files', where: { id: { in: siblingFileIds } }, limit: 0, pagination: false, depth: 0, select: { name: true, status: true, class: true } })).docs : [])
-      .filter((f) => f.status === 'present' && f.class !== 'code')
-      .map((f) => [Number(f.id), String(f.name)]),
-  )
-  const versionNumber = version.number ?? 0
-  const siblingVersions = siblings.map((s) => ({
-    versionId: Number(s.id),
-    number: s.number ?? 0,
-    files: (s.files ?? []).map(idOf).filter((f) => siblingNames.has(f)).map((f) => ({ id: f, name: siblingNames.get(f)! })),
-  }))
-  const prevCandidate = previousVersion(versionNumber, siblingVersions.filter((v) => v.files.length > 0))
-  const prevVersion = prevCandidate && prevCandidate.number < versionNumber ? prevCandidate : null
-
-  const previewDocs = files.docs.slice(0, MAX_VERSION_PREVIEW_FILES)
-  const truncatedPreviewCount = Math.max(0, files.docs.length - previewDocs.length)
-  const counterparts = new Map<number, { id: number; name: string }>()
-  if (prevVersion) {
-    for (const f of previewDocs) {
-      if (f.status !== 'present' || f.class === 'code') continue
-      const match = counterpart({ id: Number(f.id), name: f.name }, prevVersion.files)
-      if (match) counterparts.set(Number(f.id), match)
-    }
-  }
-  const currentPreviewIds = previewDocs.filter((f) => f.status === 'present' && f.class !== 'code').map((f) => Number(f.id))
-  const prevPreviewIds = [...new Set([...counterparts.values()].map((c) => c.id))]
-  const allMetaIds = [...new Set([...currentPreviewIds, ...prevPreviewIds])].map(String)
-  const [currentPreviews, prevPreviews, activeBudgets, metaDocs] = await Promise.all([
-    getFilePreviews(payload, currentPreviewIds),
-    getFilePreviews(payload, prevPreviewIds, { inCompare: true }),
-    getActiveBudgets(payload, tasks.projectId).catch(() => null),
-    (async () => {
-      const rows: { fileRecordId: string; analyzer: string; data?: unknown; error?: string | null }[] = []
-      for (let i = 0; i < allMetaIds.length; i += CHUNK) {
-        const res = await payload.find({
-          collection: 'file-metadata',
-          where: { fileRecordId: { in: allMetaIds.slice(i, i + CHUNK) } },
-          select: { fileRecordId: true, analyzer: true, data: true, error: true },
-          limit: 0,
-          pagination: false,
-          depth: 0,
-        })
-        for (const m of res.docs) {
-          rows.push({ fileRecordId: String(m.fileRecordId), analyzer: m.analyzer, data: m.data, error: m.error })
-        }
-      }
-      return rows
-    })(),
-  ])
-  const metaByFileId = new Map<number, { analyzer: string; data?: unknown; error?: string | null }[]>()
-  for (const m of metaDocs) {
-    const fid = Number(m.fileRecordId)
-    const list = metaByFileId.get(fid)
-    if (list) list.push(m)
-    else metaByFileId.set(fid, [m])
-  }
-  const prevFileById = new Map(siblingVersions.flatMap((v) => v.files.map((f) => [f.id, f] as const)))
-  const specsById = new Map<number, FileSpecs>()
-  for (const f of previewDocs) {
-    specsById.set(Number(f.id), extractFileSpecs({ ext: f.ext, assetType: f.assetType, size: f.size }, metaByFileId.get(Number(f.id)) ?? []))
-  }
-  for (const prevId of prevPreviewIds) {
-    const pf = prevFileById.get(prevId)
-    const ext = pf?.name.split('.').pop() ?? ''
-    specsById.set(prevId, extractFileSpecs({ ext }, metaByFileId.get(prevId) ?? []))
-  }
-
-  const previewItems: VersionPreviewItem[] = previewDocs.map((f) => {
-    const fid = Number(f.id)
-    const isCode = f.class === 'code'
-    const source = isCode || f.status !== 'present' ? null : (currentPreviews.get(fid) ?? null)
-    const match = prevVersion ? counterparts.get(fid) : undefined
-    const prevSource = match ? prevPreviews.get(match.id) : undefined
-    const currSpecs = specsById.get(fid)
-    const itemRows = metaByFileId.get(fid) ?? []
-    const isGmSprite = itemRows.some((r) => !r.error && r.analyzer === 'gamemaker' && (r.data as Record<string, unknown> | undefined)?.resourceType === 'sprite')
-    const budget =
-      activeBudgets && currSpecs && !isCode && f.status === 'present' && currSpecs.sourceScope !== 'composed' && currSpecs.category !== 'other' && currSpecs.category !== 'engine'
-        ? evaluateFileBudget(currSpecs, activeBudgets.active, { assetType: f.assetType, isGameMakerSprite: isGmSprite })
-        : null
-    const prevSpecs = match ? specsById.get(match.id) ?? null : null
-    const deltas = currSpecs && prevSpecs ? diffFileSpecs(prevSpecs, currSpecs) : undefined
-    return {
-      id: fid,
-      name: f.name,
-      relPath: f.relPath,
-      status: f.status,
-      isCode,
-      source,
-      budget,
-      deltas,
-      previous:
-        prevVersion && match && prevSource
-          ? {
-              versionId: prevVersion.versionId,
-              versionNumber: prevVersion.number,
-              fileId: match.id,
-              fileName: match.name,
-              source: prevSource,
-            }
-          : null,
-    }
+  const {
+    versionNumber,
+    previewItems,
+    truncatedCount: truncatedPreviewCount,
+    siblingVersions,
+  } = await loadVersionPreview(payload, version, {
+    files: files.docs as VersionPreviewFileDoc[],
+    projectId: tasks.projectId,
   })
 
   const nameOf = new Map(files.docs.map((f) => [f.id, f.name]))

@@ -10,6 +10,7 @@ import { rowReader } from '../lib/pagedRows'
 import { getCurrentProfile, IN_USE } from '../profiles'
 import { assertSameOrigin } from '../runtime/http'
 import { HttpError, json, queryError, readBody } from '../runtime/jsonRoute'
+import { handleMilestoneProgress, handleMoveTask } from './http'
 import { mirrorBodyDoc } from './markdownBody'
 import { descriptorFor, trackerFor } from './providers/registry'
 import { describeTracker } from './providers/tracker'
@@ -981,4 +982,104 @@ export function handleTaskTrackerLabels(payload: Payload, rawId: string, req: Re
     if (!conn || !repo) return json({ labels: [], repo: '', capabilities: { labels: 'none' } })
     return json(await labelsForConnection(conn, repo, refresh))
   })
+}
+
+const routeMethodNotAllowed = () => json({ error: 'method not allowed' }, 405)
+const routeNotFound = () => json({ error: 'not found' }, 404)
+
+/** Single in-process HTTP dispatcher for `/runtime/task-connections[[...path]]`. */
+export async function dispatchTaskConnectionsRequest(
+  payload: Payload,
+  req: Request,
+  segments: readonly string[] = [],
+): Promise<Response> {
+  const method = req.method.toUpperCase()
+  const parts = segments.map((s) => s.trim()).filter(Boolean)
+
+  if (parts.length === 0) {
+    if (method === 'GET') return handleListConnections(payload, req)
+    if (method === 'POST') return handleCreateConnection(payload, req)
+    return routeMethodNotAllowed()
+  }
+  if (parts.length === 1 && parts[0] === 'repos') {
+    return method === 'GET' ? handleListRepos(payload, req) : routeMethodNotAllowed()
+  }
+  if (parts.length === 1) {
+    if (method === 'PATCH') return handleUpdateConnection(payload, parts[0]!, req)
+    if (method === 'DELETE') return handleDeleteConnection(payload, parts[0]!, req)
+    return routeMethodNotAllowed()
+  }
+  if (parts.length === 2) {
+    const [id, action] = parts as [string, string]
+    if (action === 'assignable') return method === 'GET' ? handleAssignable(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'check') return method === 'GET' ? handleWriteCheck(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'import') return method === 'POST' ? handleImport(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'items') return method === 'GET' ? handleSearchItems(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'labels') return method === 'GET' ? handleConnectionLabels(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'sync') return method === 'POST' ? handleSyncNow(payload, id, req) : routeMethodNotAllowed()
+  }
+  return routeNotFound()
+}
+
+/** Single in-process HTTP dispatcher for `/runtime/milestones/[id]/[...path]`. */
+export async function dispatchMilestoneRequest(
+  payload: Payload,
+  id: string,
+  req: Request,
+  segments: readonly string[] = [],
+): Promise<Response> {
+  const method = req.method.toUpperCase()
+  const parts = segments.map((s) => s.trim()).filter(Boolean)
+
+  if (parts.length === 1) {
+    const action = parts[0]!
+    if (action === 'delete') return method === 'POST' ? handleMilestoneDelete(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'progress') return method === 'GET' ? handleMilestoneProgress(payload, id) : routeMethodNotAllowed()
+    if (action === 'remote') return method === 'POST' ? handleResolveMilestone(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'resolve-unsure') return method === 'POST' ? handleMilestoneResolveUnsure(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'send') return method === 'POST' ? handleMilestoneSend(payload, id, req) : routeMethodNotAllowed()
+  }
+  return routeNotFound()
+}
+
+/** Single in-process HTTP dispatcher for `/runtime/tasks/[id]/[...path]` (including legacy `github/*` aliases). */
+export async function dispatchTaskItemRequest(
+  payload: Payload,
+  id: string,
+  req: Request,
+  segments: readonly string[] = [],
+): Promise<Response> {
+  const method = req.method.toUpperCase()
+  const parts = segments.map((s) => s.trim()).filter(Boolean)
+
+  if (parts.length === 1) {
+    const action = parts[0]!
+    if (action === 'link') return method === 'POST' ? handleLink(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'unlink') return method === 'POST' ? handleUnlink(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'move') return method === 'POST' ? handleMoveTask(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'github') return method === 'GET' ? handleTaskGithub(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'tracker') return method === 'GET' ? handleTaskTracker(payload, id, req) : routeMethodNotAllowed()
+    return routeNotFound()
+  }
+  if (parts.length === 2) {
+    const [ns, action] = parts as [string, string]
+    if (ns === 'github') {
+      if (action === 'send') return method === 'POST' ? handleGithubSend(payload, id, req) : routeMethodNotAllowed()
+      if (action === 'resolve') return method === 'POST' ? handleGithubResolve(payload, id, req) : routeMethodNotAllowed()
+      return routeNotFound()
+    }
+    if (ns === 'tracker') {
+      if (action === 'send') return method === 'POST' ? handleTrackerSend(payload, id, req) : routeMethodNotAllowed()
+      if (action === 'resolve') return method === 'POST' ? handleTrackerResolve(payload, id, req) : routeMethodNotAllowed()
+      if (action === 'labels') return method === 'GET' ? handleTaskTrackerLabels(payload, id, req) : routeMethodNotAllowed()
+      return routeNotFound()
+    }
+  }
+  if (parts.length === 3 && parts[0] === 'tracker' && parts[1] === 'comments') {
+    const action = parts[2]!
+    if (action === 'opt-in') return method === 'POST' ? handleCommentOptIn(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'delete') return method === 'POST' ? handleCommentDelete(payload, id, req) : routeMethodNotAllowed()
+    if (action === 'resolve') return method === 'POST' ? handleCommentResolve(payload, id, req) : routeMethodNotAllowed()
+  }
+  return routeNotFound()
 }

@@ -37,11 +37,18 @@ export function WorkspaceGraphClient({
   const hasConnected = useMemo(() => files.some((f) => f.totalRefs > 0), [files])
   const hasUnconnected = useMemo(() => files.some((f) => f.totalRefs === 0), [files])
   const [scope, setScope] = useState<'all' | 'connected'>(hasConnected ? 'connected' : 'all')
+  const effectiveScope = hasConnected ? scope : 'all'
+  const effectiveSelectedFileId =
+    selectedFileId && files.some((f) => f.id === selectedFileId)
+      ? selectedFileId
+      : initialFileId && files.some((f) => f.id === initialFileId)
+        ? initialFileId
+        : (files[0]?.id ?? null)
 
   const filteredFiles = useMemo(() => {
     const q = query.trim().toLowerCase()
     return files.filter((file) => {
-      if (scope === 'connected' && file.totalRefs === 0 && file.id !== selectedFileId) return false
+      if (effectiveScope === 'connected' && file.totalRefs === 0 && file.id !== effectiveSelectedFileId) return false
       if (!q) return true
       return (
         file.name.toLowerCase().includes(q) ||
@@ -49,11 +56,11 @@ export function WorkspaceGraphClient({
         file.assetType.toLowerCase().includes(q)
       )
     })
-  }, [files, query, scope, selectedFileId])
+  }, [files, query, effectiveScope, effectiveSelectedFileId])
 
   const activeFile = useMemo(
-    () => (selectedFileId ? files.find((f) => f.id === selectedFileId) ?? null : null),
-    [files, selectedFileId],
+    () => (effectiveSelectedFileId ? files.find((f) => f.id === effectiveSelectedFileId) ?? null : null),
+    [files, effectiveSelectedFileId],
   )
 
   const handleSelect = (id: string) => {
@@ -116,7 +123,7 @@ export function WorkspaceGraphClient({
             size="xs"
             fullWidth
             aria-label="File list filter"
-            value={scope}
+            value={effectiveScope}
             onChange={(v) => setScope(v as 'all' | 'connected')}
             data={[
               { label: 'With links', value: 'connected' },
@@ -141,7 +148,7 @@ export function WorkspaceGraphClient({
             </Text>
           ) : (
             filteredFiles.map((file) => {
-              const isActive = file.id === selectedFileId
+              const isActive = file.id === effectiveSelectedFileId
               return (
                 <button
                   key={file.id}

@@ -8,12 +8,14 @@ import { parseGlb } from '@/analysis/gltf'
 import { POST as demoProjectPost } from '@/app/(frontend)/runtime/demo-project/route'
 import { isCodeFile } from '@/lib/codeFiles'
 import { DEMO_PATHS } from '@/model/demoManifest'
+import { reallyDeleteProject } from '@/model/entityLifecycle'
 import {
   DEMO_PLAYLIST_NAME,
   DEMO_PROJECT_NAME,
   DEMO_SOURCE_NAME,
   loadOrCreateDemoProject,
 } from '@/model/demoProject'
+import { currentOs } from '@/storage'
 import { within } from '@/storage/appData'
 import { DEMO_FOLDER_NAME, materializeDemoProject, resolveDemoProjectDir } from '@/storage/demoProject'
 import { readSetupState, setupStatePath } from '@/storage/setupState'
@@ -296,5 +298,44 @@ describe('loadOrCreateDemoProject', () => {
     expect(okRes.status).toBe(200)
     expect(readSetupState(userDataDir)?.completed).toBe(true)
     expect(DEMO_PATHS.arenaScene).toBe('scenes/arena_01.tscn')
+  })
+
+  it('serializes concurrent calls without creating duplicate projects or hijacking foreign sources', async () => {
+    // Delete any existing demo project so concurrent calls race from cold start.
+    const existing = await payload.find({
+      collection: 'projects',
+      where: { name: { equals: DEMO_PROJECT_NAME } },
+      limit: 10,
+      depth: 0,
+    })
+    for (const p of existing.docs) {
+      const del = await reallyDeleteProject(payload, Number(p.id), { expectedName: DEMO_PROJECT_NAME })
+      expect(del.ok).toBe(true)
+    }
+
+    // Bug #5: unrelated project owning a folder source with DEMO_SOURCE_NAME must never be hijacked
+    const otherProj = await payload.create({
+      collection: 'projects',
+      data: { name: 'User Real Game' },
+      depth: 0,
+    })
+    const otherSource = await payload.create({
+      collection: 'folder-sources',
+      data: { name: DEMO_SOURCE_NAME, project: otherProj.id, mappings: { [currentOs()]: '/real/game' } } as never,
+      depth: 0,
+    })
+
+    // Bug #4: concurrent calls share one singleflight execution
+    const [r1, r2] = await Promise.all([loadOrCreateDemoProject(payload), loadOrCreateDemoProject(payload)])
+    expect(r1.projectId).toBe(r2.projectId)
+    expect(r1.sourceId).toBe(r2.sourceId)
+    expect(r1.sourceId).not.toBe(String(otherSource.id))
+
+    const demoCount = await payload.count({ collection: 'projects', where: { name: { equals: DEMO_PROJECT_NAME } } })
+    expect(demoCount.totalDocs).toBe(1)
+
+    const reloadedOtherSource = await payload.findByID({ collection: 'folder-sources', id: otherSource.id, depth: 0 })
+    expect(Number(reloadedOtherSource.project)).toBe(Number(otherProj.id))
+    expect((reloadedOtherSource.mappings as Record<string, string>)[currentOs()]).toBe('/real/game')
   })
 })

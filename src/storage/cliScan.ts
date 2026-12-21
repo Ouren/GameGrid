@@ -39,6 +39,8 @@ export interface CliScanOptions {
 export interface CliScanResult {
   rootReal: string
   files: CliScannedFile[]
+  /** Root-relative POSIX directory paths discovered during traversal (includes empty dirs). */
+  dirs: string[]
   truncated: boolean
   skippedSymlinks: number
   unreadableDirs: number
@@ -82,6 +84,7 @@ export function scanFolderForCli(rootDir: string, opts: CliScanOptions = {}): Cl
   }
 
   const files: CliScannedFile[] = []
+  const dirs: string[] = []
   const visitedDirs = new Set<string>([rootReal])
   let truncated = false
   let skippedSymlinks = 0
@@ -126,6 +129,7 @@ export function scanFolderForCli(rootDir: string, opts: CliScanOptions = {}): Cl
         if (targetStat.isDirectory()) {
           if (ignoreDirs.has(entry.name) || visitedDirs.has(targetReal)) continue
           visitedDirs.add(targetReal)
+          dirs.push(relPath)
           subDirs.push({ absDir: targetReal, relPrefix: relPath })
           continue
         }
@@ -161,6 +165,7 @@ export function scanFolderForCli(rootDir: string, opts: CliScanOptions = {}): Cl
         }
         if (visitedDirs.has(dirReal)) continue
         visitedDirs.add(dirReal)
+        dirs.push(relPath)
         subDirs.push({ absDir: dirReal, relPrefix: relPath })
         continue
       }
@@ -193,7 +198,7 @@ export function scanFolderForCli(rootDir: string, opts: CliScanOptions = {}): Cl
     }
   }
 
-  return { rootReal, files, truncated, skippedSymlinks, unreadableDirs }
+  return { rootReal, files, dirs, truncated, skippedSymlinks, unreadableDirs }
 }
 
 /** Reads up to `length` bytes starting at `offset` from `absPath`. */

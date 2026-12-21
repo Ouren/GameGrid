@@ -50,9 +50,12 @@ Exit codes:
   2  Invalid arguments, unreadable folder, or live connection failure
 `
 
+const VALUE_FLAGS = new Set(['max-file-mb', 'fail-on', 'format', 'budgets', 'project', 'audit', 'url', 'token', 'endpoint', 'level'])
+
 interface ParsedArgs {
   positionals: string[]
   flags: Map<string, string | true>
+  error?: string
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -79,7 +82,13 @@ function parseArgs(argv: string[]): ParsedArgs {
       } else {
         const key = arg.slice(2)
         const next = argv[i + 1]
-        if (next !== undefined && !next.startsWith('-')) {
+        if (VALUE_FLAGS.has(key)) {
+          if (next === undefined) {
+            return { positionals, flags, error: `Missing value for --${key}.` }
+          }
+          flags.set(key, next)
+          i++
+        } else if (next !== undefined && !next.startsWith('-')) {
           flags.set(key, next)
           i++
         } else {
@@ -155,7 +164,11 @@ export async function runCli(argv: string[], deps: RunCliDeps = {}): Promise<num
   const errOut = deps.stderr ?? ((s) => process.stderr.write(s))
   const runCheck = deps.checkFolderFn ?? checkFolder
 
-  const { positionals, flags } = parseArgs(argv)
+  const { positionals, flags, error: parseError } = parseArgs(argv)
+  if (parseError) {
+    errOut(`Error: ${parseError}\n`)
+    return 2
+  }
   if (flags.has('version')) {
     out(`gamegrid-cli ${CLI_VERSION}\n`)
     return 0
@@ -175,8 +188,14 @@ export async function runCli(argv: string[], deps: RunCliDeps = {}): Promise<num
     }
     try {
       const format = validateFormat(flagString(flags, 'format'))
+      if (format === 'markdown') {
+        throw new Error(`Invalid --format "markdown" for command "${cmd}". Expected text or json.`)
+      }
       const failOn = validateFailOn(flagString(flags, 'fail-on'))
       const budgetsFile = flagString(flags, 'budgets')
+      if (budgetsFile !== undefined && !budgetsFile.trim()) {
+        throw new Error('Invalid --budgets value: path must not be empty.')
+      }
       const maxFileRaw = flagString(flags, 'max-file-mb')
       const maxFileMb = maxFileRaw !== undefined ? Number(maxFileRaw) : undefined
       if (maxFileRaw !== undefined && (!Number.isFinite(maxFileMb) || (maxFileMb as number) <= 0)) {
@@ -194,6 +213,9 @@ export async function runCli(argv: string[], deps: RunCliDeps = {}): Promise<num
   if (cmd === 'status' || cmd === 'readiness' || cmd === 'audits' || cmd === 'review') {
     try {
       const format = validateFormat(flagString(flags, 'format'))
+      if (format === 'markdown') {
+        throw new Error(`Invalid --format "markdown" for command "${cmd}". Expected text or json.`)
+      }
       const client =
         deps.client ??
         createHttpAgentClient({

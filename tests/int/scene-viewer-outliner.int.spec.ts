@@ -113,7 +113,7 @@ vi.mock('@/components/preview/scene3d/buildScene3d', () => ({
 }))
 
 import { SceneStage, SceneViewer } from '@/components/preview/scene3d/SceneViewer'
-import { Viewport3dCanvas } from '@/components/preview/scene3d/Viewport3dCanvas'
+import { Viewport3dCanvas } from '@/components/preview/Viewport3dCanvas'
 import { loadImageBitmaps, useCanvas2dViewport } from '@/components/preview/useCanvas2dViewport'
 import { ViewportControls } from '@/components/preview/ViewportControls'
 import type { Scene3dSource } from '@/preview/types'

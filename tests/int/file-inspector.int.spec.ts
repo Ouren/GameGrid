@@ -141,7 +141,6 @@ const makeInspectorPayload = (overrides: Partial<FileInspectorData> = {}): FileI
     violations: [],
   },
   facts: [],
-  gamemakerView: null,
   ...overrides,
 })
 
@@ -519,7 +518,6 @@ describe('GET /files/[id]/inspector (DB-only route)', () => {
     expect(body.thumbnailUrl).toBeNull()
     expect(body.budgetEval).toBeNull()
     expect(body.facts).toEqual([])
-    expect(body.gamemakerView).toBeNull()
     expect(body.engineHint).toBeNull()
     expect(mocks.getFilePagePreview).not.toHaveBeenCalled()
     expect(mocks.getFilePageWithLinks).not.toHaveBeenCalled()

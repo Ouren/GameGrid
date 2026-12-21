@@ -12,7 +12,9 @@ import { thumbnailKeyFor } from '../runtime/fileResponse'
 import { sharedCache } from '../runtime/shared'
 import { extractFileSpecs, formatBytesCompact, formatCountCompact } from './fileSpecs'
 import { annotationStrokeSchema, type AnnotationStroke } from './noteAnnotation'
-import { EMPTY_NOTE_DOC, NOTE_LIMITS, type NoteDoc } from './noteBody'
+import { noteDocToPlainText, plainTextToNoteDoc } from './noteBody'
+
+export { noteDocToPlainText, plainTextToNoteDoc }
 import { getPlaylist, resolvePlaylistVersions } from './playlists'
 import { setReviewStatus } from './review'
 import { CHUNK, chunked, inTransaction } from './tx'
@@ -25,47 +27,6 @@ export const MAX_THUMB_BYTES = 512 * 1024
 export const MAX_REPLY_BYTES = 2 * 1024 * 1024
 
 const idNum = (v: unknown): number => Number(v && typeof v === 'object' ? (v as { id: number }).id : v)
-
-/** Extracts clean plain text from a ProseMirror/Tiptap `NoteDoc` JSON value. */
-export function noteDocToPlainText(doc: unknown): string {
-  if (!doc || typeof doc !== 'object') return ''
-  const parts: string[] = []
-  const visit = (node: unknown) => {
-    if (!node || typeof node !== 'object') return
-    const n = node as { type?: unknown; text?: unknown; content?: unknown }
-    if (n.type === 'text' && typeof n.text === 'string') {
-      parts.push(n.text)
-    } else if (n.type === 'hardBreak') {
-      parts.push('\n')
-    } else if (Array.isArray(n.content)) {
-      const before = parts.length
-      for (const child of n.content) visit(child)
-      if ((n.type === 'paragraph' || n.type === 'heading' || n.type === 'listItem' || n.type === 'blockquote' || n.type === 'codeBlock') && parts.length > before) {
-        parts.push('\n')
-      }
-    }
-  }
-  visit(doc)
-  return parts.join('').replace(/\n{3,}/g, '\n\n').trim()
-}
-
-/** Converts plain reviewer text into a valid `validateNoteBody`-compatible `NoteDoc`. */
-export function plainTextToNoteDoc(input: string): NoteDoc {
-  const normalized = String(input ?? '')
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
-    .replace(/\r\n?/g, '\n')
-    .slice(0, NOTE_LIMITS.maxTextChars)
-  const lines = normalized.split('\n')
-  const content: NoteDoc['content'] = []
-  for (const line of lines) {
-    if (line.length === 0) {
-      content.push({ type: 'paragraph' })
-    } else {
-      content.push({ type: 'paragraph', content: [{ type: 'text', text: line }] })
-    }
-  }
-  return content.length ? { type: 'doc', content } : EMPTY_NOTE_DOC
-}
 
 function escapeJsonForHtml(json: string): string {
   return json

@@ -15,10 +15,10 @@ import {
 import type { UnityPbrMaterialData, UnityPrimitiveKind, UnityScene3dData } from '@/engine/unity/scene3d'
 import { usesOf } from '@/model/references'
 
-import { imagePreviewUrl } from './godotRefs'
 import {
   createMissingTracker,
   createPreviewLoader,
+  imagePreviewUrl,
   isSceneObj as isObj,
   MAX_MATERIALS_TOTAL,
   resolveSceneModelFile,

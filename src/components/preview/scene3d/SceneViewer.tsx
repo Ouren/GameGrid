@@ -26,7 +26,7 @@ import { SceneOutliner } from '../SceneOutliner'
 import { applySubjectViewMode } from '../viewModeOverride'
 import { ViewportControls } from '../ViewportControls'
 import { buildScene3d, type BuiltScene3d } from './buildScene3d'
-import { Viewport3dCanvas } from './Viewport3dCanvas'
+import { Viewport3dCanvas } from '../Viewport3dCanvas'
 
 function fitSceneCamera(cam: THREE.PerspectiveCamera, controls: Orbit | null, built: BuiltScene3d, fov: number): void {
   const { box } = fitBounds(built.scene)

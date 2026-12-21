@@ -8,7 +8,6 @@ import { DependencyGraph } from '@/components/app/DependencyGraph'
 import { BudgetStrip } from '@/components/app/BudgetStrip'
 import { FileTabs } from '@/components/app/FileTabs'
 import { FileTabsRight } from '@/components/app/FileTabsRight'
-import { GameMakerCard } from '@/components/app/GameMakerCard'
 import { SpecCard } from '@/components/app/SpecCard'
 import { TypeIcon } from '@/components/app/TypeIcon'
 import { Hint } from '@/components/app/PageHeader'
@@ -99,8 +98,6 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
     kindHint,
     specs,
     budgetEval,
-    gamemakerRowId,
-    gamemakerView: gmView,
     godotImportFacts: importFacts,
     unityMetaFacts,
     rows: analysis,
@@ -200,14 +197,6 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
                   {facts ? (
                     <>
                       <FactsCard facts={facts} />
-                      <details data-testid="technical-details">
-                        <summary>Technical details</summary>
-                        {stored}
-                      </details>
-                    </>
-                  ) : m.id === gamemakerRowId && gmView ? (
-                    <>
-                      <GameMakerCard view={gmView} />
                       <details data-testid="technical-details">
                         <summary>Technical details</summary>
                         {stored}

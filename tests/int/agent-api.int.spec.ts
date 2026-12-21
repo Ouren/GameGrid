@@ -18,6 +18,7 @@ delete process.env.GG_AGENT_ACCESS_FORCE
 import { dispatchAgentRequest } from '@/agent/dispatch'
 import { guardAgentRequest } from '@/agent/auth'
 import { cleanUntrustedText, wrapUntrusted } from '@/agent/sanitize'
+import { isCrossOrigin } from '@/lib/requestGuard'
 import {
   agentEndpointPath,
   isAgentAccessEnabled,
@@ -323,5 +324,31 @@ describe('Agent API /agent/v1/* security & contract', () => {
     expect(cleanUntrustedText('a\u202Eb\u200Bc\u0000d\u2069e\nf')).toBe('abcde f')
     const wrapped = wrapUntrusted({ title: '\uFEFFhi\u202Dthere\t\t!' })
     expect(wrapped.title).toBe('hithere !')
+  })
+
+  it('rejects malformed query IDs, scopes /versions by both assetId and projectId, normalizes Host case, and hides 405 when disabled', async () => {
+    // Bug #6: malformed numeric query params return 400 instead of silently falling back
+    expect((await dispatchAgentRequest(makeReq('/agent/v1/review-summary?projectId=abc'), payload)).status).toBe(400)
+    expect((await dispatchAgentRequest(makeReq('/agent/v1/readiness?levelFileId=-1'), payload)).status).toBe(400)
+    expect((await dispatchAgentRequest(makeReq('/agent/v1/files/search?projectId=0'), payload)).status).toBe(400)
+    expect((await dispatchAgentRequest(makeReq('/agent/v1/notes?targetType=assets&targetId=nope'), payload)).status).toBe(400)
+
+    // Bug #6: /versions with both assetId and a non-matching projectId returns empty
+    const otherProj = await payload.create({ collection: 'projects', data: { name: 'OtherAgentProj' }, depth: 0 })
+    const crossRes = await dispatchAgentRequest(makeReq(`/agent/v1/versions?projectId=${otherProj.id}&assetId=${assetId}`), payload)
+    expect(crossRes.status).toBe(200)
+    expect(await crossRes.json()).toEqual({ total: 0, items: [] })
+
+    // Bug #10: case-insensitive / default-port Host matching
+    expect(isCrossOrigin('http://LOCALHOST:4321', 'LOCALHOST:4321')).toBe(false)
+    expect(isCrossOrigin('http://localhost', 'localhost:80')).toBe(false)
+
+    // Bug #10: disabled agent access returns 404 even on POST (never leaks 405)
+    writeAgentAccess(false, userDataDir)
+    const disabledPost = await dispatchAgentRequest(
+      makeReq('/agent/v1/status', { method: 'POST', token: null }),
+      payload,
+    )
+    expect(disabledPost.status).toBe(404)
   })
 })

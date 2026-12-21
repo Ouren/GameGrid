@@ -36,12 +36,15 @@ function parseBearerToken(authHeader: string | null): string | null {
  * that the route handler must return immediately.
  */
 export function guardAgentRequest(req: Request): Response | null {
-  const method = req.method.toUpperCase()
-  if (method !== 'GET' && method !== 'HEAD') {
-    return agentJson({ error: 'method not allowed' }, 405)
+  let hostHeader = req.headers.get('host')
+  if (!hostHeader) {
+    try {
+      hostHeader = new URL(req.url).host
+    } catch {
+      hostHeader = ''
+    }
   }
-
-  if (isCrossOrigin(req.headers.get('origin'), req.headers.get('host') ?? '')) {
+  if (isCrossOrigin(req.headers.get('origin'), hostHeader)) {
     return agentJson({ error: 'cross-origin request refused' }, 403)
   }
 
@@ -49,6 +52,11 @@ export function guardAgentRequest(req: Request): Response | null {
   const expected = process.env.GG_AGENT_TOKEN
   const given = parseBearerToken(req.headers.get('authorization'))
   if (!tokensMatch(given, expected)) return agentNotFound()
+
+  const method = req.method.toUpperCase()
+  if (method !== 'GET' && method !== 'HEAD') {
+    return agentJson({ error: 'method not allowed' }, 405)
+  }
 
   return null
 }

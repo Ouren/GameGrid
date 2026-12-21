@@ -143,7 +143,19 @@ async function ensureTask(
 /**
  * Loads or creates the built-in `Starforge Arena (Demo)` project idempotently.
  */
-export async function loadOrCreateDemoProject(payload: Payload, opts?: DemoProjectOptions): Promise<LoadDemoProjectResult> {
+const demoLocks = new WeakMap<Payload, Promise<LoadDemoProjectResult>>()
+
+export function loadOrCreateDemoProject(payload: Payload, opts?: DemoProjectOptions): Promise<LoadDemoProjectResult> {
+  const inflight = demoLocks.get(payload)
+  if (inflight) return inflight
+  const run = runLoadOrCreateDemoProject(payload, opts).finally(() => {
+    if (demoLocks.get(payload) === run) demoLocks.delete(payload)
+  })
+  demoLocks.set(payload, run)
+  return run
+}
+
+async function runLoadOrCreateDemoProject(payload: Payload, opts?: DemoProjectOptions): Promise<LoadDemoProjectResult> {
   const { dir: demoDir } = await materializeDemoProject(opts)
   const osKey = currentOs()
 
@@ -178,7 +190,7 @@ export async function loadOrCreateDemoProject(payload: Payload, opts?: DemoProje
     limit: 20,
     depth: 0,
   })
-  const matchingSource = sourcesRes.docs.find((s) => idOf(s.project) === projectId) ?? sourcesRes.docs[0]
+  const matchingSource = sourcesRes.docs.find((s) => idOf(s.project) === projectId)
 
   let sourceDoc
   if (matchingSource) {

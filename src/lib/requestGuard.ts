@@ -14,7 +14,8 @@ export function extractHostname(hostHeader: string): string {
 export function isCrossOrigin(originHeader: string | null, hostHeader: string): boolean {
   if (!originHeader) return false
   try {
-    return new URL(originHeader).host !== hostHeader
+    const normalizedHost = new URL(`http://${hostHeader}`).host
+    return new URL(originHeader).host !== normalizedHost
   } catch {
     return true
   }

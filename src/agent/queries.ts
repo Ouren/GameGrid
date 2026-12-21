@@ -285,6 +285,12 @@ export async function agentListVersions(
 ) {
   const clauses: Record<string, unknown>[] = []
   if (opts.assetId) {
+    if (opts.projectId) {
+      const asset = await payload
+        .findByID({ collection: 'assets', id: opts.assetId, depth: 0, overrideAccess: true })
+        .catch(() => null)
+      if (!asset || relId(asset.project) !== opts.projectId) return { total: 0, items: [] }
+    }
     clauses.push({ asset: { equals: opts.assetId } })
   } else if (opts.projectId) {
     const assets = await payload.find({

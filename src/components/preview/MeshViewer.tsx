@@ -1,7 +1,7 @@
 'use client'
 
 import { OrbitControls } from '@react-three/drei'
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 
@@ -14,13 +14,12 @@ import { isStaticClip } from './animationFit'
 import type { ClipInfo } from './ClipControls'
 import { loadClipFile } from './loadClipFiles'
 import type { ClipMatchesResult } from '@/preview/clipMatches'
-import { Lighting, disposeHdriCache } from './Lighting'
+import { Lighting } from './Lighting'
 import { disposeObject, fitCamera, loadModel, type Loaded } from './loadModel'
 import { buildHumanScaleRef, disposeDiagnosticGroup, formatBoundsDimensions, formatMeshStats, hasSkinnedMesh, inspectMeshStats } from './meshDiagnostics'
 import {
   SETTLE_FRAMES,
   applyRenderSettings,
-  attachWebGlCleanup,
   backgroundCss,
   linkCamera,
   makeUvChecker as makeChecker,
@@ -30,6 +29,7 @@ import {
   type OrbitControlsHandle as Orbit,
 } from './r3fViewport'
 import { applySubjectViewMode } from './viewModeOverride'
+import { Viewport3dCanvas } from './Viewport3dCanvas'
 import { ViewportControls } from './ViewportControls'
 
 type MeshSource = ModelSource
@@ -306,14 +306,11 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
   const loadedExtras = useRef(new Map<string, THREE.AnimationClip[] | null>())
   const touched = useRef(false)
   const fileKey = source.kind === 'mesh' ? source.glbUrl : source.url
-  const [contextLost, setContextLost] = useState(false)
-  const [canvasKey, setCanvasKey] = useState(0)
   const [resetTick, setResetTick] = useState(0)
   const [showScaleRef, setShowScaleRef] = useState(false)
   const [showBones, setShowBones] = useState(false)
   const [turntable, setTurntable] = useState(false)
   const [showStats, setShowStats] = useState(false)
-  const unmountingRef = useRef(false)
   const hasSkinned = useMemo(() => (loaded ? hasSkinnedMesh(loaded.content) : false), [loaded])
   const boundsLabel = useMemo(
     () => (loaded && showScaleRef ? formatBoundsDimensions(new THREE.Box3().setFromObject(loaded.scene)) : ''),
@@ -323,7 +320,6 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
     () => (loaded && showStats ? formatMeshStats(inspectMeshStats(loaded.content)) : ''),
     [loaded, showStats],
   )
-  const rendererCleanupRef = useRef<(() => void) | null>(null)
 
   const { prefs, change } = useViewportPrefsState(viewport, onViewportChange)
 
@@ -358,17 +354,6 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
       if (model) disposeObject(model.scene)
     }
   }, [source, fileKey, onEmpty])
-
-  const showCanvas = !loaded?.empty && !error && !contextLost
-  useEffect(() => {
-    if (!showCanvas) return
-    unmountingRef.current = false
-    return () => {
-      unmountingRef.current = true
-      rendererCleanupRef.current?.()
-      rendererCleanupRef.current = null
-    }
-  }, [showCanvas, canvasKey])
 
   useEffect(() => {
     if (!loaded || modelId === null) return
@@ -462,38 +447,9 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
   return (
     <div data-viewport-preset={prefs.lighting.preset} data-view-mode={prefs.viewMode}>
       <div className="gg-vp" style={{ background: backgroundCss(prefs.background) }}>
-        {contextLost ? (
-          <div role="alert" style={{ color: 'white', padding: '72px 16px 16px' }}>
-            Preview paused: the graphics context was lost.{' '}
-            <button
-              type="button"
-              onClick={() => {
-                setContextLost(false)
-                setCanvasKey((k) => k + 1)
-              }}
-            >
-              Reload preview
-            </button>
-          </div>
-        ) : (
-          <Canvas
-            key={canvasKey}
-            frameloop="demand"
-            shadows
-            camera={{ fov: prefs.fov, position: [2, 2, 2] }}
-            gl={{ preserveDrawingBuffer: true, antialias: true, alpha: true }}
-            onCreated={({ gl, scene }) =>
-              attachWebGlCleanup(gl, scene, {
-                unmountingRef,
-                rendererCleanupRef,
-                onLost: () => setContextLost(true),
-                onBeforeDispose: disposeHdriCache,
-              })
-            }
-          >
-            {loaded && <Model loaded={loaded} playback={playback} prefs={prefs} diagnostics={{ showScaleRef, showBones, turntable }} resetTick={resetTick} onFirstFrame={onRendered} sync={sync} />}
-          </Canvas>
-        )}
+        <Viewport3dCanvas fov={prefs.fov} cameraPosition={[2, 2, 2]}>
+          {loaded && <Model loaded={loaded} playback={playback} prefs={prefs} diagnostics={{ showScaleRef, showBones, turntable }} resetTick={resetTick} onFirstFrame={onRendered} sync={sync} />}
+        </Viewport3dCanvas>
         <ViewportControls
           prefs={prefs}
           onChange={change}
@@ -517,7 +473,7 @@ export function MeshViewer({ source, onRendered, onEmpty, viewport, onViewportCh
               : undefined
           }
         />
-        {loaded && !loaded.empty && !error && !contextLost && (
+        {loaded && !loaded.empty && !error && (
           <div
             data-vp-overlay=""
             data-testid="mesh-diagnostics-bar"

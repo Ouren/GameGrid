@@ -4,7 +4,7 @@ import type { Payload } from 'payload'
 import React from 'react'
 
 import { PerfDeltaStrip } from '@/components/app/BudgetStrip'
-import { compareHref } from '@/components/app/compareTargets'
+import { compareHref } from '@/model/compareTargets'
 import { CompareWithPrefs } from '@/components/app/CompareWithPrefs'
 import { EmptyState } from '@/components/app/EmptyState'
 import { formatSize } from '@/components/app/format'

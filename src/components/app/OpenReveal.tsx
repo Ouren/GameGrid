@@ -3,11 +3,10 @@
 import { Button, Group, Text } from '@mantine/core'
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
+import { getDesktopBridge, type ExternalToolInfo } from '@/lib/desktopBridge'
 import { buildEnginePathCopies, type EnginePathHint } from '@/lib/enginePaths'
 
-import type { ExternalToolInfo } from './AddSourceForm'
-
-const has = (name: 'openFile' | 'revealFile' | 'listTools') => () => typeof window !== 'undefined' && typeof window.gamegrid?.[name] === 'function'
+const has = (name: 'openFile' | 'revealFile' | 'listTools') => () => typeof getDesktopBridge()?.[name] === 'function'
 const never = () => () => undefined
 
 /** Plain-language text for the reasons the desktop shell can give. */
@@ -53,9 +52,10 @@ export function OpenReveal({
   const normExt = String(ext ?? '').trim().replace(/^\.+/, '').toLowerCase()
 
   useEffect(() => {
-    if (!canTools || !window.gamegrid?.listTools || typeof window.gamegrid?.openFileWithTool !== 'function') return
+    const bridge = getDesktopBridge()
+    if (!canTools || !bridge?.listTools || typeof bridge.openFileWithTool !== 'function') return
     let stop = false
-    void window.gamegrid
+    void bridge
       .listTools()
       .then((list) => {
         if (!stop && Array.isArray(list)) setTools(list)
@@ -91,10 +91,10 @@ export function OpenReveal({
     try {
       const r =
         kind === 'open'
-          ? await window.gamegrid?.openFile?.(fileId)
+          ? await getDesktopBridge()?.openFile?.(fileId)
           : kind === 'reveal'
-            ? await window.gamegrid?.revealFile?.(fileId)
-            : await window.gamegrid?.openFileWithTool?.(fileId, kind.tool.id)
+            ? await getDesktopBridge()?.revealFile?.(fileId)
+            : await getDesktopBridge()?.openFileWithTool?.(fileId, kind.tool.id)
       if (r?.ok) {
         const text =
           kind === 'open'

@@ -9,8 +9,8 @@ import type { SpecDelta } from '@/model/fileSpecs'
 import type { PreviewSource } from '@/preview'
 import type { ViewSync } from '@/preview/sync'
 
+import { compareHref } from '@/model/compareTargets'
 import { BudgetStrip, PerfDeltaStrip } from './BudgetStrip'
-import { compareHref } from './compareTargets'
 import { CompareWithPrefs } from './CompareWithPrefs'
 import { PreviewWithPrefs } from './PreviewWithPrefs'
 

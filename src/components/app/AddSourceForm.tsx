@@ -4,41 +4,11 @@ import { Alert, Button, Group, Stack, Text, TextInput } from '@mantine/core'
 import { useRouter } from 'next/navigation'
 import React, { useState, useSyncExternalStore } from 'react'
 
+import { getDesktopBridge, type ExternalToolInfo } from '@/lib/desktopBridge'
+
 import { GameIcon } from './GameIcon'
 
-export interface ExternalToolInfo {
-  id: string
-  name: string
-  execPath: string
-  argsTemplate: string[]
-  extensions: string[]
-  enabled: boolean
-}
-
-declare global {
-  interface Window {
-    /** Set by the Electron preload. Absent in a plain browser and in tests. */
-    gamegrid?: {
-      pickFolder(): Promise<{ path: string } | null>
-      /** Open with the OS default app / show in the file manager. The page never sees the path. */
-      openFile?(fileId: number): Promise<{ ok: boolean; reason?: string }>
-      revealFile?(fileId: number): Promise<{ ok: boolean; reason?: string }>
-      listTools?(): Promise<ExternalToolInfo[]>
-      saveTools?(tools: ExternalToolInfo[]): Promise<{ ok: boolean; reason?: string; tools: ExternalToolInfo[] }>
-      detectTools?(): Promise<Omit<ExternalToolInfo, 'id'>[]>
-      pickExecutable?(): Promise<{ path: string } | null>
-      openFileWithTool?(fileId: number, toolId: string): Promise<{ ok: boolean; reason?: string }>
-      openLogFolder?(): Promise<{ ok: boolean; reason?: string }>
-      /** The app confirms in its own dialog. 'busy': a change is already in progress. */
-      githubSetClientId?(clientId: string): Promise<{ ok: boolean; reason?: string }>
-      /** First thing in the Send / Create click, before any save: arms main's next GitHub write for 30 s. */
-      armGithubSend?(): Promise<{ ok: true } | { ok: false; reason: 'no-input' | 'cooling-down' | 'busy'; retryAt?: string }>
-      /** Opt-in read-only local agent (MCP) access toggle. Never exposes the token to the renderer. */
-      getAgentStatus?(): Promise<{ enabled: boolean; url: string | null; mcpScriptPath: string }>
-      setAgentEnabled?(enabled: boolean): Promise<{ enabled: boolean; url: string | null; mcpScriptPath: string }>
-    }
-  }
-}
+export type { ExternalToolInfo }
 
 const OS_LABEL: Record<string, string> = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }
 
@@ -52,13 +22,13 @@ export function AddSourceForm({ os, project }: { os: string; project: { id: numb
 
   const canPick = useSyncExternalStore(
     () => () => undefined,
-    () => typeof window.gamegrid?.pickFolder === 'function',
+    () => typeof getDesktopBridge()?.pickFolder === 'function',
     () => false,
   )
 
   async function pick() {
     try {
-      const r = await window.gamegrid?.pickFolder()
+      const r = await getDesktopBridge()?.pickFolder?.()
       if (r?.path) {
         setPath(r.path)
         if (!name.trim()) setName(r.path.split(/[\\/]/).filter(Boolean).pop() ?? '')

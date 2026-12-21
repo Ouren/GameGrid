@@ -1,6 +1,6 @@
-import { getPayload, type Payload } from 'payload'
+import type { Payload } from 'payload'
 
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { readProfileCookie } from '@/profiles'
 import { HttpError, json, queryError } from '@/runtime/jsonRoute'
 
@@ -34,7 +34,7 @@ async function activeProject(payload: Payload, req: Request): Promise<number | n
  */
 export async function GET(req: Request) {
   return queryError('tasks', async () => {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     const raw = new URL(req.url).searchParams.get('project')
     let project: number | null
     if (raw) {

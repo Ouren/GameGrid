@@ -4,6 +4,7 @@ import { MantineProvider } from '@mantine/core'
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { runFlushHooks } from './flushRegistry'
+import { getDesktopBridge } from '@/lib/desktopBridge'
 import { DEFAULT_PREFS, mergeInitialPrefs } from './constants'
 import { createSaveQueue, type SaveQueue } from './saveQueue'
 import type { Prefs, PrefsSection } from './schema'
@@ -111,10 +112,7 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
     el.dataset.density = prefs.density
     const reduce = prefs.motion === 'reduce' || (prefs.motion === 'system' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
     el.dataset.motion = reduce ? 'reduce' : 'full'
-    const gg = (window as Window & {
-      gamegrid?: { rememberAppearance?: (a: { style: string; theme: string; palette?: string }) => Promise<void> }
-    }).gamegrid
-    void gg?.rememberAppearance?.({ style, theme: prefs.appearance.theme, palette })?.catch?.(() => undefined)
+    void getDesktopBridge()?.rememberAppearance?.({ style, theme: prefs.appearance.theme, palette })?.catch?.(() => undefined)
   }, [prefs.appearance.style, prefs.appearance.theme, prefs.appearance.tournamentPalette, prefs.density, prefs.motion])
 
   const api = useMemo<PrefsApi>(

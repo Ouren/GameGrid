@@ -1,12 +1,10 @@
-import { getPayload } from 'payload'
-
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { handleRecentHistory } from '@/runtime/history'
 
 export const dynamic = 'force-dynamic'
 
 /** GET /runtime/history?source=&type=&since=&limit=&before= : read-only. */
 export async function GET(req: Request) {
-  const payload = await getPayload({ config: await config })
+  const payload = await getAppPayload()
   return handleRecentHistory(payload, req)
 }

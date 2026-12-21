@@ -2,7 +2,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-import { DEFAULT_SPLASH_APPEARANCE, parseSplashAppearance, splashInitScript, splashWindowBg } from '@/desktop/splashAppearance'
+import {
+  DEFAULT_APPEARANCE,
+  appearanceInitScript,
+  parseAppearance,
+  skinBackgroundColor,
+} from '@/prefs/appearance'
 
 const root = process.cwd()
 
@@ -45,29 +50,29 @@ describe('PC splash screen assets', () => {
   })
 
   it('parses allowlisted splash appearance, chooses matching backdrop, and emits safe unified init scripts', () => {
-    expect(parseSplashAppearance(null)).toEqual(DEFAULT_SPLASH_APPEARANCE)
-    expect(parseSplashAppearance({ style: 'ut99', theme: 'midnight', palette: 'bronze' })).toEqual(DEFAULT_SPLASH_APPEARANCE)
-    expect(parseSplashAppearance({ style: 'tournament', theme: 'dark', palette: 'ice' })).toEqual({
+    expect(parseAppearance(null)).toEqual(DEFAULT_APPEARANCE)
+    expect(parseAppearance({ style: 'ut99', theme: 'midnight', palette: 'bronze' })).toEqual(DEFAULT_APPEARANCE)
+    expect(parseAppearance({ style: 'tournament', theme: 'dark', palette: 'ice' })).toEqual({
       style: 'tournament',
       theme: 'dark',
       palette: 'ice',
     })
 
-    expect(splashWindowBg({ style: 'classic', theme: 'light', palette: 'gold' }, false)).toBe('#091d36')
-    expect(splashWindowBg({ style: 'classic', theme: 'system', palette: 'gold' }, true)).toBe('#08162a')
-    expect(splashWindowBg({ style: 'tournament', theme: 'light', palette: 'gold' }, false)).toBe('#1b2217')
-    expect(splashWindowBg({ style: 'tournament', theme: 'dark', palette: 'gold' }, false)).toBe('#0e120c')
-    expect(splashWindowBg({ style: 'tournament', theme: 'light', palette: 'ice' }, false)).toBe('#151b2c')
-    expect(splashWindowBg({ style: 'tournament', theme: 'dark', palette: 'ice' }, false)).toBe('#0c101a')
+    expect(skinBackgroundColor({ style: 'classic', theme: 'light', palette: 'gold' }, false)).toBe('#091d36')
+    expect(skinBackgroundColor({ style: 'classic', theme: 'system', palette: 'gold' }, true)).toBe('#08162a')
+    expect(skinBackgroundColor({ style: 'tournament', theme: 'light', palette: 'gold' }, false)).toBe('#1b2217')
+    expect(skinBackgroundColor({ style: 'tournament', theme: 'dark', palette: 'gold' }, false)).toBe('#0e120c')
+    expect(skinBackgroundColor({ style: 'tournament', theme: 'light', palette: 'ice' }, false)).toBe('#151b2c')
+    expect(skinBackgroundColor({ style: 'tournament', theme: 'dark', palette: 'ice' }, false)).toBe('#0c101a')
 
-    expect(splashInitScript(DEFAULT_SPLASH_APPEARANCE)).toBeNull()
-    expect(splashInitScript({ style: 'tournament', theme: 'system', palette: 'gold' })).toBe(
+    expect(appearanceInitScript(DEFAULT_APPEARANCE)).toBeNull()
+    expect(appearanceInitScript({ style: 'tournament', theme: 'system', palette: 'gold' })).toBe(
       "(() => { document.documentElement.dataset.ggTheme = 'tournament'; })()",
     )
-    expect(splashInitScript({ style: 'tournament', theme: 'dark', palette: 'ice' })).toBe(
+    expect(appearanceInitScript({ style: 'tournament', theme: 'dark', palette: 'ice' })).toBe(
       "(() => { document.documentElement.dataset.ggTheme = 'tournament'; document.documentElement.dataset.ggPalette = 'ice'; document.documentElement.dataset.mantineColorScheme = 'dark'; })()",
     )
-    expect(splashInitScript(parseSplashAppearance({ style: 'x\';alert(1)', theme: 'dark', palette: 'ice' }))).toBe(
+    expect(appearanceInitScript(parseAppearance({ style: 'x\';alert(1)', theme: 'dark', palette: 'ice' }))).toBe(
       "(() => { document.documentElement.dataset.mantineColorScheme = 'dark'; })()",
     )
   })

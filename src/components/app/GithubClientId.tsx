@@ -3,10 +3,11 @@
 import { Button, Group, Stack, Text, TextInput } from '@mantine/core'
 import React, { useState, useSyncExternalStore } from 'react'
 
+import { getDesktopBridge } from '@/lib/desktopBridge'
 import { clientIdMessage } from './githubView'
 
 const subscribe = () => () => undefined
-const canSet = () => typeof window.gamegrid?.githubSetClientId === 'function'
+const canSet = () => typeof getDesktopBridge()?.githubSetClientId === 'function'
 
 /**
  * The GitHub App's Client ID. This page only asks: the desktop app shows its own confirmation, which

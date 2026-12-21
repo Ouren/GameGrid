@@ -28,6 +28,14 @@ describe('evaluateTextureHygiene & registry parity', () => {
     expect(nextPowerOfTwo(1920)).toBe(2048)
     expect(nextPowerOfTwo(1024)).toBe(1024)
     expect(nextPowerOfTwo(0)).toBe(1)
+    expect(nextPowerOfTwo(1_073_741_825)).toBe(2_147_483_648)
+    expect(nextPowerOfTwo(Number.NaN)).toBe(1)
+    const huge = evaluateTextureHygiene(
+      { id: 99, sourceId: '1', relPath: 'Art/Huge.png', assetType: 'image', size: 100 },
+      [{ analyzer: 'image', data: { width: 4_294_967_297, height: 64 } }],
+    )
+    expect(huge.map((f) => f.code)).toContain('npot-texture')
+    expect(huge.map((f) => f.code)).toContain('oversize-texture')
   })
 
   it('flags NPOT, oversize, heavy VRAM, and Unity Read/Write textures', () => {

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { unrealAnalyzer } from '@/analysis/unreal'
 import { unrealProjectAnalyzer } from '@/analysis/unrealProject'
-import { unrealFacts, unrealSubtypeAndKind } from '@/components/app/unrealFactsView'
+import { unrealFacts, unrealSubtypeAndKind } from '@/model/facts'
 import { EngineParseError } from '@/engine/errors'
 import { LIMITS } from '@/engine/limits'
 import {

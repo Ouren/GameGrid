@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { audioMiddlewareAnalyzer } from '@/analysis/audioMiddleware'
 import type { FileDoc } from '@/analysis/types'
-import { audioMiddlewareFacts } from '@/components/app/audioMiddlewareView'
+import { audioMiddlewareFacts } from '@/model/facts'
 import { extractFileSpecs } from '@/model/fileSpecs'
 import type { FileAccess } from '@/storage/fileAccess'
 

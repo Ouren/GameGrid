@@ -7,15 +7,13 @@
  */
 import type { Payload } from 'payload'
 
-import type { FactsBlock } from '@/components/app/FactsCard'
-import { deriveEnginePathHint, formatFactsBlock } from '@/components/app/factsRegistry'
+import { deriveEnginePathHint, formatFactsBlock, type FactsBlock } from '@/model/facts'
 import { EXPORT_LINKS_ANALYZER } from '@/indexer/exportLinks'
 import type { EnginePathHint } from '@/lib/enginePaths'
 import type { FileKind } from '@/lib/fileKind'
 import { DEFAULT_BUDGETS, evaluateFileBudget, type BudgetEvaluation } from '@/model/budgets'
 import { getActiveBudgets } from '@/model/budgetsActive'
 import { deriveEngineSubtype, extractFileSpecs, type FileSpecs } from '@/model/fileSpecs'
-import { describeGameMakerView, type GmView } from '@/model/gamemakerView'
 import { usedBy } from '@/model/references'
 
 const REFERENCE_EMITTING_ANALYZERS = new Set([
@@ -81,8 +79,6 @@ export interface FileInspectionResult {
   kindHint: FileKind | null
   specs: FileSpecs
   budgetEval: BudgetEvaluation | null
-  gamemakerRowId: number | string | null
-  gamemakerView: GmView | null
   godotImportFacts: FactsBlock | null
   unityMetaFacts: FactsBlock | null
   rows: AnalyzedRowView[]
@@ -193,20 +189,15 @@ export async function loadFileInspection(
     skipData ? [] : analysis,
   )
 
-  let gamemakerRowId: number | string | null = null
-  let gamemakerView: GmView | null = null
   const rows: AnalyzedRowView[] = []
   const facts: FactsBlock[] = []
 
   if (!skipData) {
+    const relPath = String(file.relPath)
     for (const m of analysis) {
-      const f = m.error ? null : formatFactsBlock(m.analyzer, m.data)
+      const f = m.error ? null : formatFactsBlock(m.analyzer, m.data, { relPath })
       rows.push({ doc: m, facts: f })
       if (f) facts.push(f)
-      if (!m.error && !gamemakerView && m.analyzer === 'gamemaker') {
-        gamemakerView = describeGameMakerView(String(file.relPath), m.data)
-        if (gamemakerView) gamemakerRowId = m.id
-      }
     }
     if (godotImportFacts && !facts.some((f) => f.testId === 'godot-facts' && f.title === godotImportFacts.title)) {
       facts.push(godotImportFacts)
@@ -234,7 +225,7 @@ export async function loadFileInspection(
     : deriveEnginePathHint(metaMap, {
         hasGodotImport: Boolean(godotImportFacts),
         hasUnityMeta: Boolean(unityMetaFacts),
-        hasGameMakerView: Boolean(gamemakerView),
+        hasGameMakerView: facts.some((f) => f.testId === 'gm-card'),
       })
 
   const emitsReferences = allMeta.some((m) => REFERENCE_EMITTING_ANALYZERS.has(m.analyzer))
@@ -248,8 +239,6 @@ export async function loadFileInspection(
     kindHint: kindHint ?? null,
     specs,
     budgetEval,
-    gamemakerRowId,
-    gamemakerView,
     godotImportFacts,
     unityMetaFacts,
     rows,

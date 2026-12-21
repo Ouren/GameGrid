@@ -32,7 +32,13 @@ import { buildServerEnv } from './serverEnv'
 import { stopServer, type StoppableServer } from './shutdown'
 import { healthOrExit, ServerStoppedError, startupFailure } from './startup'
 import { resolveInitialRoute } from './setupTrigger'
-import { DEFAULT_SPLASH_APPEARANCE, parseSplashAppearance, splashInitScript, splashWindowBg, type SplashAppearance } from '../src/desktop/splashAppearance'
+import {
+  DEFAULT_APPEARANCE,
+  appearanceInitScript,
+  parseAppearance,
+  skinBackgroundColor,
+  type Appearance,
+} from '../src/prefs/appearance'
 import { MIN_HEIGHT, MIN_WIDTH, parseSavedBounds, placeWindow, type WindowPlacement } from '../src/desktop/windowBounds'
 import { windowKeyAction, ZOOM_STEP } from './windowKeys'
 
@@ -656,11 +662,11 @@ function splashBg(): string {
 
 const splashAppearanceFile = () => path.join(app.getPath('userData'), 'splash-appearance.json')
 
-function loadSplashAppearance(): SplashAppearance {
+function loadSplashAppearance(): Appearance {
   try {
-    return parseSplashAppearance(JSON.parse(fs.readFileSync(splashAppearanceFile(), 'utf8')))
+    return parseAppearance(JSON.parse(fs.readFileSync(splashAppearanceFile(), 'utf8')))
   } catch {
-    return DEFAULT_SPLASH_APPEARANCE
+    return DEFAULT_APPEARANCE
   }
 }
 
@@ -669,7 +675,7 @@ function saveSplashAppearance(raw: unknown): void {
     const file = splashAppearanceFile()
     fs.mkdirSync(path.dirname(file), { recursive: true })
     const tmp = `${file}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(parseSplashAppearance(raw)))
+    fs.writeFileSync(tmp, JSON.stringify(parseAppearance(raw)))
     fs.renameSync(tmp, file)
   } catch {
     // non-fatal: splash just uses Classic on the next launch
@@ -679,7 +685,7 @@ function saveSplashAppearance(raw: unknown): void {
 function createSplashWindow(): BrowserWindow {
   const testArea = testDisplayArea()
   const appearance = loadSplashAppearance()
-  const initJs = splashInitScript(appearance)
+  const initJs = appearanceInitScript(appearance)
   const win = new BrowserWindow({
     width: SPLASH_WIDTH,
     height: SPLASH_HEIGHT,
@@ -694,7 +700,7 @@ function createSplashWindow(): BrowserWindow {
     maximizable: false,
     minimizable: false,
     show: false,
-    backgroundColor: splashWindowBg(appearance, nativeTheme.shouldUseDarkColors),
+    backgroundColor: skinBackgroundColor(appearance, nativeTheme.shouldUseDarkColors),
     title: 'GameGrid',
     icon: APP_ICON,
     webPreferences: {

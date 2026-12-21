@@ -3,13 +3,15 @@
 import { Button, Group, Radio, Stack, Text, TextInput, Textarea } from '@mantine/core'
 import React, { useState, useSyncExternalStore } from 'react'
 
+import { getDesktopBridge } from '@/lib/desktopBridge'
+
 export interface WizardFolderRow {
   id: number | string
   name: string
 }
 
 const subscribe = () => () => undefined
-const hasNativePicker = () => typeof window !== 'undefined' && typeof window.gamegrid?.pickFolder === 'function'
+const hasNativePicker = () => typeof getDesktopBridge()?.pickFolder === 'function'
 
 export function ProjectStep({
   showModeChoice,
@@ -46,7 +48,7 @@ export function ProjectStep({
   async function browseFolder() {
     setFolderError(null)
     try {
-      const picked = await window.gamegrid?.pickFolder()
+      const picked = await getDesktopBridge()?.pickFolder?.()
       if (picked?.path) {
         setFolderPath(picked.path)
         if (!folderName.trim()) {

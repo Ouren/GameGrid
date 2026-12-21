@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { godotShaderAnalyzer } from '@/analysis/godotShader'
 import type { FileDoc } from '@/analysis/types'
-import { godotFacts } from '@/components/app/godotFactsView'
+import { godotFacts } from '@/model/facts'
 import { EngineParseError } from '@/engine/errors'
 import { parseGodotShader, SHADER_LIMITS } from '@/engine/godot/shaderParse'
 import { transpileGodotShader } from '@/engine/godot/shaderTranspile'

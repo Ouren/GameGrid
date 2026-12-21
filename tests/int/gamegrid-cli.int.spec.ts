@@ -297,4 +297,44 @@ describe('gamegrid-cli headless checks & live commands', () => {
     expect(requested).toEqual(['/agent/v1/review-summary?projectId=7'])
     expect(JSON.parse(stdout)).toMatchObject({ projectId: 7, counts: { approved: 3 } })
   })
+
+  it('dedupes oversized textures, handles huge PNG widths, skips empty Unity folder meta, and rejects invalid flags', async () => {
+    // Bug #2: oversized texture reports budget-texture-dimensions without duplicate oversize-texture
+    const dirtyReport = await checkFolder(dirtyDir, { failOn: 'error' })
+    const oversizeFindings = dirtyReport.findings.filter((f) => f.relPath === 'textures/oversized.png')
+    expect(oversizeFindings.some((f) => f.code === 'budget-texture-dimensions')).toBe(true)
+    expect(oversizeFindings.some((f) => f.code === 'oversize-texture')).toBe(false)
+
+    // Bug #1: PNG with width > 2^30 must not hang nextPowerOfTwo
+    const hugeDir = path.join(tmpRoot, 'huge-png')
+    writeFile(hugeDir, 'huge.png', fakePng(0x40000001, 64))
+    const hugeReport = await checkFolder(hugeDir)
+    expect(hugeReport.findings.some((f) => f.code === 'budget-texture-dimensions')).toBe(true)
+
+    // Bug #8: empty Unity directory with sibling .meta must not emit orphan-unity-meta
+    const unityDir = path.join(tmpRoot, 'unity-empty')
+    fs.mkdirSync(path.join(unityDir, 'Assets', 'EmptyFolder'), { recursive: true })
+    writeFile(
+      unityDir,
+      'Assets/EmptyFolder.meta',
+      'fileFormatVersion: 2\nguid: 0123456789abcdef0123456789abcdef\nfolderAsset: yes\n',
+    )
+    const unityReport = await checkFolder(unityDir)
+    expect(unityReport.findings.some((f) => f.code === 'orphan-unity-meta')).toBe(false)
+
+    // Bug #9: negative/missing flag values and unsupported markdown on live commands exit 2
+    const capture = async (args: string[]) => {
+      let stderr = ''
+      const status = await runCliInProcess(args, {
+        client: { async getJson() { return {} } },
+        stdout: () => {},
+        stderr: (s) => { stderr += s },
+      })
+      return { status, stderr }
+    }
+    expect((await capture(['check', cleanDir, '--max-file-mb', '-5'])).status).toBe(2)
+    expect((await capture(['check', cleanDir, '--budgets'])).status).toBe(2)
+    expect((await capture(['review', '--project', '-1'])).status).toBe(2)
+    expect((await capture(['review', '--format', 'markdown'])).status).toBe(2)
+  })
 })

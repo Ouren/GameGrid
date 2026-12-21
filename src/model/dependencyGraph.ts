@@ -181,21 +181,46 @@ export async function loadDependencyGraph(
     })
   }
 
+  const knownRecords = new Map<string, FileRecord>([[rootId, rootDoc]])
+  const visitedUp = new Set<string>([rootId])
+  const visitedDown = new Set<string>([rootId])
+
   if (direction === 'both' || direction === 'usedBy') {
     let frontier = [rootId]
     for (let hop = 1; hop <= maxDepth && frontier.length > 0 && !truncated; hop++) {
       const incoming = await incomingForMany(payload, frontier, { excludeKinds: SIDECAR_KINDS })
+      const candidateIds = new Set<string>()
+      for (const targetId of frontier) {
+        for (const edge of incoming.get(targetId) ?? []) {
+          const srcId = String(edge.sourceFileId)
+          if (!knownRecords.has(srcId)) candidateIds.add(srcId)
+        }
+      }
+      if (candidateIds.size > 0) {
+        const fetched = await loadFileRecords(payload, [...candidateIds])
+        for (const id of candidateIds) {
+          const doc = fetched.get(id)
+          if (doc) knownRecords.set(id, doc)
+        }
+      }
       const nextFrontier: string[] = []
       for (const targetId of frontier) {
         const list = incoming.get(targetId) ?? []
         for (const edge of list) {
           const srcId = String(edge.sourceFileId)
-          if (!nodeDepth.has(srcId)) {
-            if (totalNodes() >= maxNodes) {
-              truncated = true
-              continue
+          const srcDoc = knownRecords.get(srcId)
+          const srcAbsent = !srcDoc || (typeof srcDoc.status === 'string' && srcDoc.status !== 'present')
+          // Upstream consumers match usedBy(): non-present source files never count or expand.
+          if (srcAbsent) continue
+          if (!visitedUp.has(srcId)) {
+            if (!nodeDepth.has(srcId)) {
+              if (totalNodes() >= maxNodes) {
+                truncated = true
+                continue
+              }
+              nodeDepth.set(srcId, -hop)
             }
-            nodeDepth.set(srcId, -hop)
+            visitedUp.add(srcId)
             nextFrontier.push(srcId)
           }
           if (edge.ambiguous) ambiguousNodes.add(srcId)
@@ -216,12 +241,15 @@ export async function loadDependencyGraph(
         for (const edge of list) {
           if (edge.targetFileId !== null && edge.targetFileId !== undefined) {
             const toId = String(edge.targetFileId)
-            if (!nodeDepth.has(toId)) {
-              if (totalNodes() >= maxNodes) {
-                truncated = true
-                continue
+            if (!visitedDown.has(toId)) {
+              if (!nodeDepth.has(toId)) {
+                if (totalNodes() >= maxNodes) {
+                  truncated = true
+                  continue
+                }
+                nodeDepth.set(toId, hop)
               }
-              nodeDepth.set(toId, hop)
+              visitedDown.add(toId)
               nextFrontier.push(toId)
             }
             if (edge.ambiguous) ambiguousNodes.add(toId)
@@ -258,17 +286,18 @@ export async function loadDependencyGraph(
     }
   }
 
-  const otherIds = [...nodeDepth.keys()].filter((id) => id !== rootId)
-  const fileRecords = otherIds.length > 0 ? await loadFileRecords(payload, otherIds) : new Map<string, FileRecord>()
-  fileRecords.set(rootId, rootDoc)
+  const missingIds = [...nodeDepth.keys()].filter((id) => !knownRecords.has(id))
+  if (missingIds.length > 0) {
+    const fetched = await loadFileRecords(payload, missingIds)
+    for (const [id, doc] of fetched.entries()) knownRecords.set(id, doc)
+  }
 
   const nodes: DependencyGraphNode[] = []
   const droppedNodeIds = new Set<string>()
   for (const [id, depth] of nodeDepth.entries()) {
-    const doc = fileRecords.get(id)
+    const doc = knownRecords.get(id)
     const absent = !doc || (typeof doc.status === 'string' && doc.status !== 'present')
     if (absent && depth < 0) {
-      // Upstream consumers match usedBy(): non-present source files never count.
       droppedNodeIds.add(id)
       continue
     }

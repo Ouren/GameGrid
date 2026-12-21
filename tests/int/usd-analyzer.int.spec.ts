@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { usdAnalyzer } from '@/analysis/usd'
 import type { FileDoc } from '@/analysis/types'
-import { usdFacts } from '@/components/app/usdFactsView'
+import { usdFacts } from '@/model/facts'
 import { extractFileSpecs } from '@/model/fileSpecs'
 import type { FileAccess } from '@/storage/fileAccess'
 

@@ -13,16 +13,14 @@ import { usesOf } from '@/model/references'
 
 import {
   createPreviewLoader,
+  imagePreviewUrl,
   isSceneObj as isObj,
   sceneExtOf as extOf,
   type PreviewId as Id,
   type SceneFileRow as FileRow,
 } from './scene3d'
 
-/** Returns `/files/:id/image` for formats needing server PNG decoding, otherwise `/files/:id/raw`. */
-export function imagePreviewUrl(file: { id: Id; name: string; ext?: string | null }): string {
-  return DECODED_IMAGE_EXTS.has(extOf(file)) ? `/files/${file.id}/image` : `/files/${file.id}/raw`
-}
+export { imagePreviewUrl }
 
 /** Alias kept for clarity inside Godot preview modules. */
 export const godotTextureUrl = imagePreviewUrl

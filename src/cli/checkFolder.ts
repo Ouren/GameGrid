@@ -167,6 +167,9 @@ export async function checkFolder(rootDir: string, opts: CliCheckOptions = {}): 
   const fileSet = new Set<string>()
   const fileSetLower = new Set<string>()
   const dirSetLower = new Set<string>()
+  for (const d of scan.dirs) {
+    dirSetLower.add(d.toLowerCase())
+  }
   for (const f of scan.files) {
     fileSet.add(f.relPath)
     fileSetLower.add(f.relPath.toLowerCase())
@@ -242,7 +245,7 @@ export async function checkFolder(rootDir: string, opts: CliCheckOptions = {}): 
         let sawOversize = false
         for (const v of evalRes.violations) {
           if (v.code === 'budget-non-pot') sawNonPot = true
-          if (v.code === 'budget-texture-width' || v.code === 'budget-texture-height') sawOversize = true
+          if (v.code === 'budget-texture-dimensions') sawOversize = true
           findings.push({
             severity: 'warn',
             code: v.code,

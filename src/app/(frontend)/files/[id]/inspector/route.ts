@@ -1,4 +1,4 @@
-import type { FactsBlock } from '@/components/app/FactsCard'
+import type { FactsBlock } from '@/model/facts'
 import type { ReviewStatusUi } from '@/components/app/ReviewBadge'
 import type { EditableTag } from '@/components/app/TagEditor'
 import type { EnginePathHint } from '@/lib/enginePaths'
@@ -9,7 +9,6 @@ import { effectiveTags, versionsForFile } from '@/model'
 import type { BudgetEvaluation } from '@/model/budgets'
 import { loadFileInspection } from '@/model/fileInspection'
 import type { FileSpecs } from '@/model/fileSpecs'
-import type { GmView } from '@/model/gamemakerView'
 
 export const dynamic = 'force-dynamic'
 
@@ -44,7 +43,6 @@ interface InspectorPayload {
   specs: FileSpecs
   budgetEval: BudgetEvaluation | null
   facts: FactsBlock[]
-  gamemakerView: GmView | null
 }
 
 const NO_STORE = { 'Cache-Control': 'no-store' } as const
@@ -150,7 +148,6 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       specs: inspection.specs,
       budgetEval: inspection.budgetEval,
       facts: inspection.facts,
-      gamemakerView: inspection.gamemakerView,
     }
 
     return json(body, 200)

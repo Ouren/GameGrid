@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { blenderAnalyzer } from '@/analysis/blender'
 import type { FileDoc } from '@/analysis/types'
-import { blenderFacts } from '@/components/app/blenderFactsView'
+import { blenderFacts } from '@/model/facts'
 import { parseBlenderBuffer } from '@/engine/blender/parse'
 import { extractFileSpecs } from '@/model/fileSpecs'
 import type { FileAccess } from '@/storage/fileAccess'

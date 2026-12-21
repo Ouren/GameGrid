@@ -4,6 +4,7 @@ import { Button, Group, Stack, Switch, Text, Title } from '@mantine/core'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
+import { getDesktopBridge } from '@/lib/desktopBridge'
 import { usePrefs } from '@/prefs/PrefsProvider'
 import { ConfirmAction } from './ConfirmAction'
 import { applyDebugLogging, clearCache, getDiskStats, type DiagnosticsDiskStats } from './debugActions'
@@ -40,7 +41,7 @@ function asWriter(body: unknown): WriterFigures | null {
   return { transactions: w.transactions, waited: w.waited, maxQueue: w.maxQueue, thread: w.thread === true }
 }
 
-const canOpenFolder = () => typeof window !== 'undefined' && typeof window.gamegrid?.openLogFolder === 'function'
+const canOpenFolder = () => typeof getDesktopBridge()?.openLogFolder === 'function'
 const never = () => () => undefined
 
 /** The log lines: only the visible ones are in the page. Opens at the newest line. */
@@ -163,7 +164,7 @@ export function DiagnosticsSettings({ debugForced = false }: { debugForced?: boo
     }
   }
   const openFolder = async () => {
-    const r = await window.gamegrid?.openLogFolder?.().catch(() => undefined)
+    const r = await getDesktopBridge()?.openLogFolder?.().catch(() => undefined)
     setNote(r?.ok ? null : { text: 'Could not open the log folder.', bad: true })
   }
 

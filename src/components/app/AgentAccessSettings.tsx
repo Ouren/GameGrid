@@ -3,6 +3,8 @@
 import { Button, Code, Group, Stack, Switch, Text, Title } from '@mantine/core'
 import React, { useEffect, useState, useSyncExternalStore } from 'react'
 
+import { getDesktopBridge } from '@/lib/desktopBridge'
+
 const emptySubscribe = () => () => undefined
 
 interface AgentStatusState {
@@ -35,7 +37,7 @@ function buildMcpConfigJson(mcpScriptPath: string): string {
 export function AgentAccessSettings() {
   const available = useSyncExternalStore(
     emptySubscribe,
-    () => Boolean(window.gamegrid?.getAgentStatus),
+    () => Boolean(getDesktopBridge()?.getAgentStatus),
     () => false,
   )
   const [status, setStatus] = useState<AgentStatusState>({ enabled: false, url: null, mcpScriptPath: '' })

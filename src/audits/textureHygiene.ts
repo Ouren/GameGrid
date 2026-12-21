@@ -7,11 +7,9 @@ import { z } from 'zod'
 import { evaluateTextureHygiene, nextPowerOfTwo } from '../model/textureHygiene'
 import { CHUNK } from '../model/tx'
 import type { Audit } from './types'
-import { yieldNow } from './util'
+import { eachMetadataBatch, type AuditMetaRow } from './util'
 
 export { evaluateTextureHygiene, nextPowerOfTwo }
-
-type MetaRow = { fileRecordId?: unknown; analyzer: string; data?: unknown; error?: string | null }
 
 export const textureHygieneAudit: Audit<Record<string, never>> = {
   id: 'texture-hygiene',
@@ -23,36 +21,15 @@ export const textureHygieneAudit: Audit<Record<string, never>> = {
     const files = await ctx.files()
     if (!files.length) return
 
-    for (let i = 0; i < files.length; i += CHUNK) {
-      await yieldNow(ctx.signal)
-      const batch = files.slice(i, i + CHUNK)
-      const ids = batch.map((f) => String(f.id))
-      const [metaRes, metaRefsRes] = await Promise.all([
-        ctx.payload.find({
-          collection: 'file-metadata',
-          where: { fileRecordId: { in: ids } },
-          select: { fileRecordId: true, analyzer: true, data: true, error: true },
-          limit: 0,
-          pagination: false,
-          depth: 0,
-        }),
-        ctx.payload.find({
-          collection: 'file-references',
-          where: { and: [{ targetFileId: { in: ids } }, { kind: { equals: 'meta-of' } }] },
-          select: { sourceFileId: true, targetFileId: true },
-          limit: 0,
-          pagination: false,
-          depth: 0,
-        }),
-      ])
-
-      const byFile = new Map<string, MetaRow[]>()
-      for (const row of metaRes.docs as MetaRow[]) {
-        const fid = String(row.fileRecordId ?? '')
-        const list = byFile.get(fid)
-        if (list) list.push(row)
-        else byFile.set(fid, [row])
-      }
+    for await (const { batch, ids, byFile } of eachMetadataBatch(ctx.payload, files, ctx.signal)) {
+      const metaRefsRes = await ctx.payload.find({
+        collection: 'file-references',
+        where: { and: [{ targetFileId: { in: ids } }, { kind: { equals: 'meta-of' } }] },
+        select: { sourceFileId: true, targetFileId: true },
+        limit: 0,
+        pagination: false,
+        depth: 0,
+      })
 
       // Resolve hidden Unity `.meta` sidecar rows attached via `meta-of` references so
       // `unity-readable-texture` fires on the texture asset even though `.meta` files are excluded from `ctx.files()`.
@@ -69,7 +46,7 @@ export const textureHygieneAudit: Audit<Record<string, never>> = {
       }
       if (sidecarIds.length > 0) {
         const uniqueSidecars = [...new Set(sidecarIds)]
-        const sidecarMetaById = new Map<string, MetaRow>()
+        const sidecarMetaById = new Map<string, AuditMetaRow>()
         for (let j = 0; j < uniqueSidecars.length; j += CHUNK) {
           const part = uniqueSidecars.slice(j, j + CHUNK)
           const sidecarMetaRes = await ctx.payload.find({
@@ -80,7 +57,7 @@ export const textureHygieneAudit: Audit<Record<string, never>> = {
             pagination: false,
             depth: 0,
           })
-          for (const row of sidecarMetaRes.docs as MetaRow[]) {
+          for (const row of sidecarMetaRes.docs as AuditMetaRow[]) {
             sidecarMetaById.set(String(row.fileRecordId ?? ''), row)
           }
         }

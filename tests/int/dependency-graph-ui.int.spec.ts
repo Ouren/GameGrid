@@ -18,6 +18,7 @@ vi.mock('next/navigation', () => ({
 }))
 
 import { DependencyGraph } from '@/components/app/DependencyGraph'
+import { WorkspaceGraphClient } from '@/components/app/WorkspaceGraphClient'
 import {
   computeImpactChain,
   dependencyEdgeKey,
@@ -324,5 +325,57 @@ describe('DependencyGraph interactive UI', () => {
       viewport.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true }))
     })
     expect(svg.style.transform).toContain('scale(1)')
+  })
+
+  it('recovers selection and scope when rerendered with unconnected files from another project', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          rootId: '20',
+          direction: 'both',
+          maxDepth: 2,
+          nodes: [{ id: '20', fileId: '20', name: 'Solo.png', relPath: 'Solo.png', assetType: 'image', kind: 'image', depth: 0, missing: false, ambiguous: false }],
+          edges: [],
+          upstreamCount: 0,
+          downstreamCount: 0,
+          missingCount: 0,
+          truncated: false,
+        }),
+      })),
+    )
+
+    await mount(
+      React.createElement(WorkspaceGraphClient, {
+        files: [
+          { id: '1', name: 'Hero.tscn', relPath: 'scenes/Hero.tscn', assetType: 'scene', outgoingCount: 1, incomingCount: 0, totalRefs: 1 },
+          { id: '2', name: 'Loose.png', relPath: 'art/Loose.png', assetType: 'image', outgoingCount: 0, incomingCount: 0, totalRefs: 0 },
+        ],
+        initialFileId: '1',
+      }),
+    )
+    await flushFetch()
+
+    await act(async () => {
+      root.render(
+        React.createElement(
+          MantineProvider,
+          { env: 'test' } as React.ComponentProps<typeof MantineProvider>,
+          React.createElement(WorkspaceGraphClient, {
+            files: [
+              { id: '20', name: 'Solo.png', relPath: 'Solo.png', assetType: 'image', outgoingCount: 0, incomingCount: 0, totalRefs: 0 },
+            ],
+            initialFileId: '20',
+          }),
+        ),
+      )
+    })
+    await flushFetch()
+
+    expect(document.body.textContent).toContain('Solo.png')
+    expect(document.body.textContent).toContain('1 file')
+    expect(document.body.textContent).not.toContain('No files match this filter.')
   })
 })

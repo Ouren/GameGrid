@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import React, { useRef, useState, useTransition } from 'react'
 
+import { getDesktopBridge } from '@/lib/desktopBridge'
 import { CustomFieldsForm, customFieldsToSend } from './CustomFieldsForm'
 import type { CustomValues, FieldDef } from './CustomFieldsForm'
 import { AssignTo } from './AssignTo'
@@ -112,7 +113,7 @@ function TaskForm({ projectId, assets, versions, profiles, milestones, labels, d
       if (r.ok) {
         if (createOnline && effectiveTarget && typeof r.doc?.id === 'number') {
           try {
-            const armed = window.gamegrid?.armGithubSend?.()
+            const armed = getDesktopBridge()?.armGithubSend?.()
             const permit = armed ? await armed : null
             if (!permit || permit.ok) {
               const sendRes = await fetch(`/runtime/tasks/${r.doc.id}/tracker/send`, {

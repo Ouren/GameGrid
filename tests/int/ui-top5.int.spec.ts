@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { compareHref, counterpart, previousVersion } from '@/components/app/compareTargets'
+import { compareHref, counterpart, previousVersion } from '@/model/compareTargets'
 import { DiagnosticsSettings } from '@/components/app/DiagnosticsSettings'
 import { FilterBar } from '@/components/app/FilterBar'
 import { formatSize, relativeTime } from '@/components/app/format'

@@ -14,7 +14,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { analyzePending, defaultAnalyzers, runAnalysis } from '@/analysis'
 import { godotAnalyzer } from '@/analysis/godot'
 import { godotSidecarAnalyzer } from '@/analysis/godotSidecar'
-import { godotFacts } from '@/components/app/godotFactsView'
+import { godotFacts } from '@/model/facts'
 import type { Analyzer, FileDoc } from '@/analysis/types'
 import { EngineParseError } from '@/engine/errors'
 import { parseImportRecord, parseUidFile, SIDECAR_MAX_BYTES } from '@/engine/godot/sidecar'

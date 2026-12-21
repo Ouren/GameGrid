@@ -5,19 +5,14 @@
  * 3D lights, then stages the scene once at the origin. Disposes all owned GPU resources on cleanup.
  */
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js'
 
 import type { SceneLight, SceneNodeTransform, ScenePrimitiveMesh } from '@/engine/scene3d'
-import { hasGeometry, wrapFbxForDisplay } from '@/preview/fbxDisplay'
-import { captureObjectUrls, normalizeFbxPathStrings, revokeObjectUrls } from '@/preview/fbxPaths'
+import { hasGeometry } from '@/preview/fbxDisplay'
 import type { Scene3dSource, SceneModelAsset } from '@/preview/types'
-import { mapDaeUri, mapFbxUri, mapGltfUri } from '@/preview/uri'
 
 import { fitBounds } from '../animationFit'
-import { addLegacyTextureHandler } from '../legacyTextureLoader'
-import { loadObj, loadPly, loadStl, trackLoading } from '../loadSimpleModels'
-import { attachMeshoptIfNeeded } from '../meshoptGuard'
+import { disposeObject, loadModelTemplate } from '../loadModel'
 import { buildPbrMaterial } from './buildMaterial'
 
 export interface BuiltScene3d {
@@ -150,60 +145,6 @@ function makeThreeLight(def: SceneLight, forwardZ: 1 | -1 = -1): THREE.Light {
   if (def.shadow) light.castShadow = true
   light.visible = false // Studio lighting is on by default; user toggle reveals scene lights.
   return light
-}
-
-async function loadAssetTemplate(asset: SceneModelAsset, signal: AbortSignal): Promise<THREE.Object3D> {
-  const res = await fetch(asset.url, { signal })
-  if (!res.ok) throw new Error(`model failed to load: ${res.status}`)
-  const data = await res.arrayBuffer()
-  const manager = new THREE.LoadingManager()
-  const mapUri = asset.kind === 'mesh' ? mapGltfUri : asset.kind === 'dae' ? mapDaeUri : mapFbxUri
-  manager.setURLModifier((url) => mapUri(url, asset.resolveBase, asset.url) ?? 'data:,')
-  addLegacyTextureHandler(manager)
-
-  if (asset.kind === 'dae') {
-    const { ColladaLoader } = await import('three/examples/jsm/loaders/ColladaLoader.js')
-    const loadingDone = trackLoading(manager)
-    const collada = new ColladaLoader(manager).parse(new TextDecoder().decode(data), '')
-    if (!collada) throw new Error('not a readable COLLADA file')
-    await loadingDone(signal)
-    return collada.scene
-  }
-  if (asset.kind === 'fbx') {
-    const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js')
-    const loadingDone = trackLoading(manager)
-    normalizeFbxPathStrings(data)
-    const { result: model, urls } = captureObjectUrls(() => new FBXLoader(manager).parse(data, ''))
-    model.userData.objectUrls = urls
-    await loadingDone(signal)
-    return wrapFbxForDisplay(model, asset.unitScaleCm, asset.upAxis)
-  }
-  if (asset.kind === 'obj') return loadObj(data, asset.resolveBase, asset.url, manager, signal)
-  if (asset.kind === 'stl') return loadStl(data)
-  if (asset.kind === 'ply') return loadPly(data)
-
-  const loader = new GLTFLoader(manager)
-  await attachMeshoptIfNeeded(loader, data)
-  const gltf = await new Promise<{ scene: THREE.Object3D }>((resolve, reject) => loader.parse(data, '', resolve, reject))
-  return gltf.scene
-}
-
-function disposeObjectTree(root: THREE.Object3D): void {
-  root.traverse((o) => {
-    if (Array.isArray(o.userData.objectUrls)) revokeObjectUrls(o.userData.objectUrls as string[])
-    const mesh = o as THREE.Mesh
-    mesh.geometry?.dispose()
-    const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
-    for (const m of mats) {
-      for (const v of Object.values(m)) {
-        if (v instanceof THREE.Texture) {
-          if (v.image && typeof (v.image as ImageBitmap).close === 'function') (v.image as ImageBitmap).close()
-          v.dispose()
-        }
-      }
-      m.dispose()
-    }
-  })
 }
 
 function normalizeSubNodeName(name: string): string {
@@ -384,7 +325,7 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
       if (t.image && typeof (t.image as ImageBitmap).close === 'function') (t.image as ImageBitmap).close()
       t.dispose()
     }
-    for (const tpl of loadedTemplates) disposeObjectTree(tpl)
+    for (const tpl of loadedTemplates) disposeObject(tpl)
   }
 
   try {
@@ -498,7 +439,7 @@ export async function buildScene3d(source: Scene3dSource, signal: AbortSignal): 
       [...uniqueAssets.entries()].map(async ([key, asset]) => {
         if (signal.aborted) return
         try {
-          const tpl = await loadAssetTemplate(asset, signal)
+          const { content: tpl } = await loadModelTemplate(asset, signal)
           loadedTemplates.push(tpl)
           templates.set(key, tpl)
         } catch {

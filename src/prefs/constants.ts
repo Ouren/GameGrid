@@ -6,6 +6,26 @@
 import type { ViewportPrefs } from '@/preview/viewport'
 import { isTheme, isTournamentPalette, isUiStyle } from './appearance'
 import {
+  cleanAppearancePref,
+  cleanAudio,
+  cleanColumnMap,
+  cleanCurrentProject,
+  cleanDensity,
+  cleanDiagnostics,
+  cleanFileBrowserScalars,
+  cleanLayout,
+  cleanTaskForm,
+  cleanMotion,
+  cleanUnits,
+  DEFAULT_AUDIO_VOLUME,
+  LAYOUT_BOUNDS,
+  LAYOUT_REGIONS,
+  MAX_COLUMN_KEY_LENGTH,
+  MAX_COLUMN_KEYS,
+  MAX_COLUMNS_PER_KEY,
+  type LayoutRegion,
+} from './cleaners'
+import {
   DEFAULT_TEXT_PREVIEW,
   SYNTAX_THEMES,
   SYNTAX_THEME_LABELS,
@@ -37,20 +57,15 @@ export {
 }
 
 export const PREFS_VERSION = 1
-export const DEFAULT_AUDIO_VOLUME = 0.25
-
-export const LAYOUT_REGIONS = ['sidebar', 'tree', 'meta', 'aside'] as const
-export type LayoutRegion = (typeof LAYOUT_REGIONS)[number]
-export const LAYOUT_BOUNDS: Record<LayoutRegion, { min: number; max: number; def: number }> = {
-  sidebar: { min: 12, max: 30, def: 16 },
-  tree: { min: 12, max: 40, def: 22 },
-  meta: { min: 20, max: 55, def: 36 },
-  aside: { min: 20, max: 55, def: 30 },
+export {
+  DEFAULT_AUDIO_VOLUME,
+  LAYOUT_BOUNDS,
+  LAYOUT_REGIONS,
+  MAX_COLUMN_KEYS,
+  MAX_COLUMN_KEY_LENGTH,
+  MAX_COLUMNS_PER_KEY,
+  type LayoutRegion,
 }
-
-export const MAX_COLUMN_KEYS = 100
-export const MAX_COLUMN_KEY_LENGTH = 200
-export const MAX_COLUMNS_PER_KEY = 20
 
 /** Active workbench pins (`prefs.pinnedWork`): up to 6 items with app-relative links only. */
 export const MAX_PINNED_WORK = 6
@@ -254,42 +269,26 @@ export function mergeInitialPrefs(raw: unknown): Prefs {
   }
   const mergeObj = <T extends object>(def: T, cand: unknown): T => (isObj(cand) ? { ...def, ...(cand as Partial<T>) } : { ...def })
   const r = value
-  const themeVal = isObj(r.appearance) && (r.appearance.theme === 'light' || r.appearance.theme === 'dark' || r.appearance.theme === 'system')
-    ? r.appearance.theme
-    : DEFAULT_PREFS.appearance.theme
-  const styleVal =
-    isObj(r.appearance) && isUiStyle(r.appearance.style)
-      ? r.appearance.style
-      : DEFAULT_PREFS.appearance.style
-  const paletteVal =
-    isObj(r.appearance) && isTournamentPalette(r.appearance.tournamentPalette)
-      ? r.appearance.tournamentPalette
-      : DEFAULT_PREFS.appearance.tournamentPalette
-  const densityVal = r.density === 'compact' || r.density === 'comfortable' || r.density === 'spacious' ? r.density : DEFAULT_PREFS.density
-  const motionVal = r.motion === 'system' || r.motion === 'reduce' || r.motion === 'allow' ? r.motion : DEFAULT_PREFS.motion
-  const projectVal = typeof r.currentProject === 'number' && Number.isInteger(r.currentProject) && r.currentProject > 0 ? r.currentProject : null
-  const layoutCand = isObj(r.layout) ? r.layout : {}
   const vpCand = isObj(r.viewport) ? r.viewport : {}
+  const fbCand = isObj(r.fileBrowser) ? r.fileBrowser : {}
   return {
     version: PREFS_VERSION,
-    appearance: { theme: themeVal, style: styleVal, tournamentPalette: paletteVal },
-    density: densityVal,
-    motion: motionVal,
-    currentProject: projectVal,
-    units: mergeObj(DEFAULT_PREFS.units, r.units),
-    diagnostics: mergeObj(DEFAULT_PREFS.diagnostics, r.diagnostics),
+    appearance: cleanAppearancePref(r.appearance),
+    density: cleanDensity(r.density),
+    motion: cleanMotion(r.motion),
+    currentProject: cleanCurrentProject(r.currentProject),
+    units: cleanUnits(r.units),
+    diagnostics: cleanDiagnostics(r.diagnostics),
     naming: mergeObj(DEFAULT_PREFS.naming, r.naming),
-    taskForm: mergeObj(DEFAULT_PREFS.taskForm, r.taskForm),
-    columns: isObj(r.columns) ? { ...(r.columns as Record<string, number[]>) } : {},
-    fileBrowser: mergeObj(DEFAULT_PREFS.fileBrowser, r.fileBrowser),
-    layout: {
-      sidebar: mergeObj(DEFAULT_PREFS.layout.sidebar, layoutCand.sidebar),
-      tree: mergeObj(DEFAULT_PREFS.layout.tree, layoutCand.tree),
-      meta: mergeObj(DEFAULT_PREFS.layout.meta, layoutCand.meta),
-      aside: mergeObj(DEFAULT_PREFS.layout.aside, layoutCand.aside),
+    taskForm: cleanTaskForm(r.taskForm),
+    columns: cleanColumnMap(r.columns),
+    fileBrowser: {
+      ...cleanFileBrowserScalars(fbCand),
+      savedViews: Array.isArray(fbCand.savedViews) ? (fbCand.savedViews as Prefs['fileBrowser']['savedViews']) : [],
     },
+    layout: cleanLayout(r.layout),
     highlights: Array.isArray(r.highlights) ? (r.highlights as Prefs['highlights']) : [],
-    audio: mergeObj(DEFAULT_PREFS.audio, r.audio),
+    audio: cleanAudio(r.audio),
     paletteRecents: cleanPaletteRecents(r.paletteRecents),
     pinnedWork: cleanPinnedWork(r.pinnedWork),
     viewport: {

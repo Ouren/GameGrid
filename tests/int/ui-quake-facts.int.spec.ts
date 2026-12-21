@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { quakeFacts } from '@/components/app/quakeFactsView'
+import { quakeFacts } from '@/model/facts'
 import { levelFacts } from '@/components/preview/quake/levelFacts'
 import { analyzeQuakeMap } from '@/engine/quake/analyze'
 import { buildViewerScene } from '@/engine/quake/viewerScene'

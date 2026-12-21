@@ -11,14 +11,15 @@ export const NPOT_MIN_SIDE = 64
 export const HIGH_VRAM_BYTES = 16 * 1024 * 1024
 export const UI_PATH_RE = /(?:^|\/)(?:ui|hud|icons?|sprites?|screenshots?|thumbnails?|fonts?)\//i
 
-const isPowerOfTwo = (n: number): boolean => Number.isInteger(n) && n > 0 && (n & (n - 1)) === 0
+const isPowerOfTwo = (n: number): boolean => Number.isSafeInteger(n) && n > 0 && (BigInt(n) & (BigInt(n) - 1n)) === 0n
 
 /** Smallest power of two greater than or equal to `n` (clamped at 1). */
 export function nextPowerOfTwo(n: number): number {
-  const safe = Math.max(1, Math.ceil(n))
+  if (!Number.isFinite(n) || n <= 1) return 1
+  const safe = Math.ceil(n)
   let p = 1
-  while (p < safe) p <<= 1
-  return p
+  while (p < safe && p <= Number.MAX_SAFE_INTEGER / 2) p *= 2
+  return p < safe ? p * 2 : p
 }
 
 /** Pure per-file texture & VRAM evaluator shared by the audit runner, CLI, and tests. */

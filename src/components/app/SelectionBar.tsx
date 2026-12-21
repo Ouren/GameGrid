@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState, useTransition } from 'react'
 
 import { sameNamedAsset } from '@/naming/assetFromFiles'
 
-import { compareHref } from './compareTargets'
+import { compareHref } from '@/model/compareTargets'
 import { Hint } from './PageHeader'
 import { addVersionToAsset, createAssetFromFiles, listAssets, referencedDependenciesForFiles, suggestAssetFromFiles } from './assetActions'
 import { bulkReviewFiles } from './reviewActions'

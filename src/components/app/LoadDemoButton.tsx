@@ -2,7 +2,7 @@
 
 import { Button } from '@mantine/core'
 import { useRouter } from 'next/navigation'
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 
 import { usePrefs } from '@/prefs/PrefsProvider'
 
@@ -50,9 +50,11 @@ export function LoadDemoButton({
   const { syncCurrentProject, set } = usePrefs()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const busyRef = useRef(false)
 
   const handleClick = async () => {
-    if (loading || disabled) return
+    if (busyRef.current || loading || disabled) return
+    busyRef.current = true
     setLoading(true)
     onBusyChange?.(true)
     setError(null)
@@ -75,6 +77,7 @@ export function LoadDemoButton({
     } catch {
       setError('Could not load the demo project.')
     } finally {
+      busyRef.current = false
       setLoading(false)
       onBusyChange?.(false)
     }
