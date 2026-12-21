@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import type { Payload } from 'payload'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { buildPbrMaterial } from '@/components/preview/scene3d/buildMaterial'
+import { buildMaterialScene, buildPbrMaterial } from '@/components/preview/scene3d/buildMaterial'
 import * as buildScene3dMod from '@/components/preview/scene3d/buildScene3d'
 import { fitCamera } from '@/components/preview/loadModel'
 import { applySubjectViewMode } from '@/components/preview/viewModeOverride'
@@ -807,6 +807,98 @@ shader_parameter/intensity = 2.0
         ).rejects.toThrow('network boom')
 
         expect(closeSpy).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.unstubAllGlobals()
+        vi.restoreAllMocks()
+      }
+    })
+
+    it('supports normalFormat dx/gl flip, height displacement, and opacity alphaMap in buildPbrMaterial and buildMaterialScene', async () => {
+      const closeSpy = vi.fn()
+      vi.stubGlobal(
+        'createImageBitmap',
+        vi.fn(async () => ({ width: 2, height: 2, close: closeSpy })),
+      )
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 })),
+      )
+
+      const pbr = {
+        materialType: 'StandardMaterial3D' as const,
+        previewSupport: 'full' as const,
+        albedoColor: [1, 1, 1, 1] as [number, number, number, number],
+        metallic: 0,
+        metallicSpecular: 0.5,
+        metallicTextureChannel: 2,
+        roughness: 0.8,
+        roughnessTextureChannel: 1,
+        normalEnabled: true,
+        normalScale: 1,
+        normalFormat: 'dx' as const,
+        heightEnabled: true,
+        heightScale: 0.12,
+        opacityMapEnabled: true,
+        emissionEnabled: false,
+        emissionColor: [0, 0, 0] as [number, number, number],
+        emissionEnergy: 1,
+        emissionOperator: 'add' as const,
+        aoEnabled: false,
+        aoTextureChannel: 0,
+        aoLightAffect: 0,
+        clearcoatEnabled: false,
+        clearcoat: 0,
+        clearcoatRoughness: 0.5,
+        rimEnabled: false,
+        rim: 0,
+        rimTint: 0.5,
+        transparency: 'alpha' as const,
+        alphaScissorThreshold: 0.5,
+        cullMode: 'disabled' as const,
+        shadingMode: 'per-pixel' as const,
+        blendMode: 'mix' as const,
+        uv1Scale: [1, 1, 1] as [number, number, number],
+        uv1Offset: [0, 0, 0] as [number, number, number],
+        uv1Triplanar: false,
+        textureFilter: 'linear-mipmap' as const,
+        vertexColorUseAsAlbedo: false,
+        unsupportedFeatures: [],
+      }
+      const textures = {
+        normal: { url: '/files/n/raw' },
+        height: { url: '/files/h/raw' },
+        opacity: { url: '/files/o/raw' },
+      }
+
+      try {
+        const direct = await buildPbrMaterial(pbr, textures, new AbortController().signal)
+        const dMat = direct.material as THREE.MeshPhysicalMaterial
+        expect(direct.hasNormalMap).toBe(true)
+        expect(direct.hasHeightMap).toBe(true)
+        expect(dMat.normalScale.y).toBe(-1)
+        expect(dMat.displacementMap).toBeTruthy()
+        expect(dMat.displacementScale).toBe(0.12)
+        expect(dMat.displacementBias).toBe(-0.06)
+        expect(dMat.alphaMap).toBeTruthy()
+        expect(dMat.transparent).toBe(true)
+        dMat.dispose()
+        for (const t of direct.ownedTextures) t.dispose()
+
+        const built = await buildMaterialScene(
+          { kind: 'material', engine: 'pbr-set', fileRecordId: 1, material: pbr, textures, missingSlots: [] },
+          new AbortController().signal,
+          'sphere',
+        )
+        const sMat = built.material as THREE.MeshPhysicalMaterial
+        expect(built.hasNormalMap).toBe(true)
+        expect(built.hasHeightMap).toBe(true)
+        built.setNormalFormat('gl')
+        expect(sMat.normalScale.y).toBe(1)
+        built.setDisplacementScale(0.2)
+        expect(sMat.displacementScale).toBe(0.2)
+        expect(sMat.displacementBias).toBe(-0.1)
+        built.dispose()
+        expect(closeSpy).toHaveBeenCalled()
       } finally {
         vi.unstubAllGlobals()
         vi.restoreAllMocks()

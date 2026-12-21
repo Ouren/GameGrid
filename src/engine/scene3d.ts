@@ -4,7 +4,7 @@
  * Pure types and numeric caps: zero runtime imports, zero engine-parser dependencies.
  */
 
-export type ScenePreviewEngine = 'godot' | 'unity'
+export type ScenePreviewEngine = 'godot' | 'unity' | 'pbr-set'
 
 export const MAX_SCENE_NODES = 256
 export const MAX_SCENE_MATERIALS = 32
@@ -70,6 +70,11 @@ export interface PbrMaterialData {
   roughnessTextureChannel: number
   normalEnabled: boolean
   normalScale: number
+  /** Tangent-space normal convention (`gl` OpenGL +Y, `dx` DirectX -Y). Defaults to `'gl'`. */
+  normalFormat?: 'gl' | 'dx'
+  heightEnabled?: boolean
+  heightScale?: number
+  opacityMapEnabled?: boolean
   emissionEnabled: boolean
   emissionColor: [number, number, number]
   emissionEnergy: number

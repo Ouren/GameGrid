@@ -27,31 +27,47 @@ export interface BuiltMaterial {
   radius: number
   isSky: boolean
   is2d: boolean
+  hasNormalMap: boolean
+  hasHeightMap: boolean
   /** Disposes all GPU resources created for this preview. */
   dispose: () => void
   /** Rebuilds only the mesh geometry when the user switches shapes (no texture reload). */
   setShape: (shape: PreviewShape) => void
-  /** Updates UV repeat multiplier (1x / 2x) live. */
+  /** Updates UV repeat multiplier (1x / 2x / 4x) live. */
   setTiling: (mult: number) => void
+  /** Switches tangent-space normal map Y convention live (`gl` = +Y, `dx` = -Y). */
+  setNormalFormat: (format: 'gl' | 'dx') => void
+  /** Updates vertex displacement scale live when a height map is attached. */
+  setDisplacementScale: (scale: number) => void
 }
 
-function makeGeometry(shape: PreviewShape): THREE.BufferGeometry {
+function makeGeometry(shape: PreviewShape, highDetail = false): THREE.BufferGeometry {
   let g: THREE.BufferGeometry
   switch (shape) {
     case 'cube':
-      g = new THREE.BoxGeometry(1.5, 1.5, 1.5, 16, 16, 16)
+      g = highDetail
+        ? new THREE.BoxGeometry(1.5, 1.5, 1.5, 48, 48, 48)
+        : new THREE.BoxGeometry(1.5, 1.5, 1.5, 16, 16, 16)
       break
     case 'cylinder':
-      g = new THREE.CylinderGeometry(0.85, 0.85, 1.65, 64, 16)
+      g = highDetail
+        ? new THREE.CylinderGeometry(0.85, 0.85, 1.65, 96, 48)
+        : new THREE.CylinderGeometry(0.85, 0.85, 1.65, 64, 16)
       break
     case 'plane':
-      g = new THREE.PlaneGeometry(2.0, 2.0, 32, 32)
+      g = highDetail
+        ? new THREE.PlaneGeometry(2.0, 2.0, 96, 96)
+        : new THREE.PlaneGeometry(2.0, 2.0, 32, 32)
       break
     case 'torus-knot':
-      g = new THREE.TorusKnotGeometry(0.62, 0.22, 160, 32)
+      g = highDetail
+        ? new THREE.TorusKnotGeometry(0.62, 0.22, 192, 48)
+        : new THREE.TorusKnotGeometry(0.62, 0.22, 160, 32)
       break
     default:
-      g = new THREE.SphereGeometry(0.95, 64, 48)
+      g = highDetail
+        ? new THREE.SphereGeometry(0.95, 128, 96)
+        : new THREE.SphereGeometry(0.95, 64, 48)
       break
   }
   // AO maps in Three.js sample uv1 (or uv in newer versions); duplicating uv ensures compatibility.
@@ -233,7 +249,13 @@ export async function buildPbrMaterial(
   textures: MaterialSource['textures'],
   signal: AbortSignal,
   options?: { flipY?: boolean },
-): Promise<{ material: THREE.Material; ownedTextures: THREE.Texture[]; uvScaledTextures: THREE.Texture[] }> {
+): Promise<{
+  material: THREE.Material
+  ownedTextures: THREE.Texture[]
+  uvScaledTextures: THREE.Texture[]
+  hasNormalMap: boolean
+  hasHeightMap: boolean
+}> {
   const flipY = options?.flipY ?? true
   const ownedTextures: THREE.Texture[] = []
   const uvScaledTextures: THREE.Texture[] = []
@@ -286,13 +308,15 @@ export async function buildPbrMaterial(
       pbr.emissionEnabled ? loadSlot('emission', true, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
       pbr.aoEnabled ? loadSlot('ao', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
       pbr.clearcoatEnabled ? loadSlot('clearcoat', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+      pbr.heightEnabled ? loadSlot('height', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
+      pbr.opacityMapEnabled ? loadSlot('opacity', false, pbr.textureFilter, pbr.uv1Scale, pbr.uv1Offset) : Promise.resolve(null),
     ])
 
     const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
     if (rejected) throw rejected.reason
     if (ac.signal.aborted) throw new DOMException('Aborted', 'AbortError')
 
-    const [albedoTex, ormTex, metalRaw, roughRaw, normalTex, emissionTex, aoRaw, clearcoatTex] = settled.map(
+    const [albedoTex, ormTex, metalRaw, roughRaw, normalTex, emissionTex, aoRaw, clearcoatTex, heightTex, opacityTex] = settled.map(
       (r) => (r as PromiseFulfilledResult<THREE.Texture | null>).value,
     )
 
@@ -302,7 +326,8 @@ export async function buildPbrMaterial(
     const color = new THREE.Color().setRGB(ar, ag, ab, THREE.SRGBColorSpace)
     const side = toThreeSide(pbr.cullMode)
     const blending = toThreeBlending(pbr.blendMode)
-    const transparent = pbr.transparency === 'alpha' || pbr.transparency === 'alpha-depth-pre-pass' || pbr.blendMode !== 'mix'
+    const transparent =
+      pbr.transparency === 'alpha' || pbr.transparency === 'alpha-depth-pre-pass' || pbr.blendMode !== 'mix' || Boolean(opacityTex)
     const alphaTest = pbr.transparency === 'alpha-scissor' ? pbr.alphaScissorThreshold : 0
     const alphaHash = pbr.transparency === 'alpha-hash'
 
@@ -335,6 +360,8 @@ export async function buildPbrMaterial(
       const [er, eg, eb] = pbr.emissionColor
       const emissive = pbr.emissionEnabled ? new THREE.Color().setRGB(er, eg, eb, THREE.SRGBColorSpace) : new THREE.Color(0x000000)
 
+      const normalY = pbr.normalFormat === 'dx' ? -pbr.normalScale : pbr.normalScale
+      const dispScale = pbr.heightScale ?? 0.08
       material = new THREE.MeshPhysicalMaterial({
         color,
         opacity: aa,
@@ -349,7 +376,9 @@ export async function buildPbrMaterial(
         ...(mapTex ? { map: mapTex } : {}),
         ...(metalnessMap ? { metalnessMap } : {}),
         ...(roughnessMap ? { roughnessMap } : {}),
-        ...(normalTex ? { normalMap: normalTex, normalScale: new THREE.Vector2(pbr.normalScale, pbr.normalScale) } : {}),
+        ...(normalTex ? { normalMap: normalTex, normalScale: new THREE.Vector2(pbr.normalScale, normalY) } : {}),
+        ...(heightTex ? { displacementMap: heightTex, displacementScale: dispScale, displacementBias: -dispScale * 0.5 } : {}),
+        ...(opacityTex ? { alphaMap: opacityTex } : {}),
         ...(pbr.emissionEnabled ? { emissive, emissiveIntensity: pbr.emissionEnergy, ...(emissionTex ? { emissiveMap: emissionTex } : {}) } : {}),
         ...(aoMap ? { aoMap, aoMapIntensity: Math.max(0.25, 1 - pbr.aoLightAffect) } : {}),
         ...(pbr.clearcoatEnabled
@@ -363,7 +392,13 @@ export async function buildPbrMaterial(
       })
     }
 
-    return { material, ownedTextures, uvScaledTextures }
+    return {
+      material,
+      ownedTextures,
+      uvScaledTextures,
+      hasNormalMap: Boolean(normalTex),
+      hasHeightMap: Boolean(heightTex),
+    }
   } catch (err) {
     ac.abort()
     for (const t of ownedTextures) disposeTexture(t)
@@ -429,8 +464,12 @@ export async function buildMaterialScene(
       radius: 1.5,
       isSky: true,
       is2d: false,
+      hasNormalMap: false,
+      hasHeightMap: false,
       setShape: () => undefined,
       setTiling: () => undefined,
+      setNormalFormat: () => undefined,
+      setDisplacementScale: () => undefined,
       dispose: () => {
         geo.dispose()
         threeMat.dispose()
@@ -459,8 +498,12 @@ export async function buildMaterialScene(
       radius: 1.2,
       isSky: false,
       is2d: true,
+      hasNormalMap: false,
+      hasHeightMap: false,
       setShape: () => undefined,
       setTiling: () => undefined,
+      setNormalFormat: () => undefined,
+      setDisplacementScale: () => undefined,
       dispose: () => {
         geo.dispose()
         threeMat.dispose()
@@ -477,7 +520,7 @@ export async function buildMaterialScene(
   ownedTextures.push(...builtPbr.ownedTextures)
   uvScaledTextures.push(...builtPbr.uvScaledTextures)
 
-  let currentGeo = makeGeometry(initialShape)
+  let currentGeo = makeGeometry(initialShape, builtPbr.hasHeightMap)
   const mesh = new THREE.Mesh(currentGeo, threeMat)
   mesh.position.y = 1.0
   mesh.castShadow = true
@@ -490,8 +533,10 @@ export async function buildMaterialScene(
     radius: 1.0,
     isSky,
     is2d,
+    hasNormalMap: builtPbr.hasNormalMap,
+    hasHeightMap: builtPbr.hasHeightMap,
     setShape: (nextShape: PreviewShape) => {
-      const nextGeo = makeGeometry(nextShape)
+      const nextGeo = makeGeometry(nextShape, builtPbr.hasHeightMap)
       mesh.geometry = nextGeo
       currentGeo.dispose()
       currentGeo = nextGeo
@@ -500,6 +545,19 @@ export async function buildMaterialScene(
       for (const t of uvScaledTextures) {
         t.repeat.set(baseUvScale[0] * mult, baseUvScale[1] * mult)
         t.needsUpdate = true
+      }
+    },
+    setNormalFormat: (format: 'gl' | 'dx') => {
+      if (threeMat instanceof THREE.MeshPhysicalMaterial && threeMat.normalMap) {
+        threeMat.normalScale.set(pbr.normalScale, format === 'dx' ? -pbr.normalScale : pbr.normalScale)
+        threeMat.needsUpdate = true
+      }
+    },
+    setDisplacementScale: (scale: number) => {
+      if (threeMat instanceof THREE.MeshPhysicalMaterial && threeMat.displacementMap) {
+        const clamped = Math.max(0, Math.min(0.3, Number.isFinite(scale) ? scale : 0))
+        threeMat.displacementScale = clamped
+        threeMat.displacementBias = -clamped * 0.5
       }
     },
     dispose: () => {

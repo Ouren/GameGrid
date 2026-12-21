@@ -8,6 +8,7 @@ import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { detectPbrTextureSet, evaluatePbrSetIssues, parsePbrTextureName, type PbrSetMember } from '@/model/pbrSets'
+import { buildPbrSetMaterialSource, detectNormalFormat } from '@/preview/pbrSetMaterial'
 import { currentOs } from '@/storage'
 
 import { boot, mkFile, tempDb } from '../helpers/reviewFixtures'
@@ -109,5 +110,43 @@ describe('PBR texture set parsing & sibling detection', () => {
 
     const none = await detectPbrTextureSet(payload, { id: Number(lone.id), sourceId, relPath: 'props/floor/Floor_Albedo.png', name: 'Floor_Albedo.png' })
     expect(none).toBeNull()
+  })
+
+  it('detects GL/DX normal format and converts sibling PBR sets into a MaterialSource', () => {
+    expect(detectNormalFormat('Brick_NormalGL.png')).toBe('gl')
+    expect(detectNormalFormat('Brick_NormalDX.png')).toBe('dx')
+    expect(detectNormalFormat('Brick_Normal_DX.png')).toBe('dx')
+    expect(detectNormalFormat('Brick_Normal_DirectX.png')).toBe('dx')
+    expect(detectNormalFormat('Brick_Normal.png')).toBe('gl')
+
+    const members: PbrSetMember[] = [
+      { fileId: 1, name: 'Wall_Albedo.png', relPath: 'tex/Wall_Albedo.png', channel: 'albedo', size: 100, url: '/files/1/raw', loadable: true },
+      { fileId: 2, name: 'Wall_Normal_DX.png', relPath: 'tex/Wall_Normal_DX.png', channel: 'normal', size: 100, url: '/files/2/raw', loadable: true },
+      { fileId: 3, name: 'Wall_ORM.png', relPath: 'tex/Wall_ORM.png', channel: 'orm', size: 100, url: '/files/3/raw', loadable: true },
+      { fileId: 4, name: 'Wall_Emissive.png', relPath: 'tex/Wall_Emissive.png', channel: 'emissive', size: 100, url: '/files/4/raw', loadable: true },
+      { fileId: 5, name: 'Wall_Height.png', relPath: 'tex/Wall_Height.png', channel: 'height', size: 100, url: '/files/5/raw', loadable: true },
+      { fileId: 6, name: 'Wall_Opacity.png', relPath: 'tex/Wall_Opacity.png', channel: 'opacity', size: 100, url: '/files/6/raw', loadable: true },
+      { fileId: 7, name: 'Wall_Roughness.ktx2', relPath: 'tex/Wall_Roughness.ktx2', channel: 'roughness', size: 100, url: '/files/7/raw', loadable: false },
+    ]
+    const src = buildPbrSetMaterialSource(members, 99)
+    expect(src.kind).toBe('material')
+    expect(src.engine).toBe('pbr-set')
+    expect(src.fileRecordId).toBe(99)
+    expect(src.material).toMatchObject({
+      materialType: 'ORMMaterial3D',
+      normalEnabled: true,
+      normalFormat: 'dx',
+      emissionEnabled: true,
+      heightEnabled: true,
+      opacityMapEnabled: true,
+      transparency: 'alpha',
+      cullMode: 'disabled',
+    })
+    expect(src.textures.height?.url).toBe('/files/5/raw')
+    expect(src.textures.opacity?.url).toBe('/files/6/raw')
+    expect(src.textures.emission?.url).toBe('/files/4/raw')
+    expect(src.missingSlots).toEqual([
+      { slot: 'roughness', rawPath: 'Wall_Roughness.ktx2', reason: 'format not loadable in browser preview' },
+    ])
   })
 })
