@@ -5,10 +5,12 @@
  */
 import type { EnginePathHint } from '@/lib/enginePaths'
 
+import { alembicFacts } from './alembicFacts'
 import { audioMiddlewareFacts } from './audioMiddlewareFacts'
 import { blenderFacts, type GenericFactsView } from './blenderFacts'
 import { gamemakerFacts } from './gamemakerFacts'
 import { godotFacts } from './godotFacts'
+import { localizationFacts } from './localizationFacts'
 import { quakeFacts } from './quakeFacts'
 import { cleanFactString, cleanFactText, FACT_CONTROL_RE, FACT_MAX_TEXT } from './sanitize'
 import type { FactsBlock, FactsRow, FactsSection, FactsSubtitle } from './types'
@@ -97,6 +99,12 @@ export function formatFactsBlock(
 
   const mw = audioMiddlewareFacts(analyzer, data)
   if (mw) return fromGeneric('audio-middleware-facts', mw)
+
+  const abc = alembicFacts(analyzer, data)
+  if (abc) return fromGeneric('alembic-facts', abc)
+
+  const loc = localizationFacts(analyzer, data)
+  if (loc) return fromGeneric('localization-facts', loc)
 
   return null
 }

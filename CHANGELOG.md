@@ -2,6 +2,14 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
+## Unreleased (1.5.x)
+
+- **Binary VCS Lock Visibility & Smart Auto-Asset Grouping:** Read-only lock/checkout badges across Git LFS, Perforce (`p4 -ztag opened -a ...`), and Unity VCS / Plastic (`cm lock list`) in Files, Inspector, File Detail, Asset Detail, and Overview, plus 1-click dry-run/apply auto-grouping of version chains, PBR texture sets, and authoring-source links.
+- **Opt-in Local Publish Vault:** Off-by-default content-addressed snapshots under `userData/publish-vault/` with disk cap, LRU eviction, attachment download, and non-overwriting `flag: 'wx'` sibling copy-restore.
+- **Alembic, Deep UE5 Specs & Localization:** Added clean-room bounded analyzers and facts cards for Alembic (`.abc` Ogawa/HDF5) and Localization (`.po`/`.pot`/`.locres`), plus deep Unreal Engine 5 StaticMesh/Texture2D `AssetRegistryData` inspection (`unrealAnalyzer` v6) and GPU VRAM estimation.
+- **Multi-Tracker Adapters & Scoped Agent Writes (MCP Phase 2):** Added `TaskProvider` adapters for GitLab, Gitea/Forgejo, Linear, and Jira; added opt-in, audited, reversible MCP Phase 2 write actions (`POST /agent/v1/{tags,review-queues,ship-gate/report,actions/:id/undo}`) behind a separate Settings toggle; added historical project telemetry sparklines on `/readiness`; and added MIT companion editor bridge starters under `companion-plugins/`.
+- **v1.5.0 bug sweep & deepening:** Fixed 10 confirmed v1.5.0 bugs and completed 6 post-`b3651a7` architectural deepenings (`0feac58`).
+
 ## 1.5.0 (2026-12-20)
 
 - **Read-only Agent API & stdio MCP server:** Added opt-in loopback `/agent/v1/*` endpoints behind a Settings toggle with bearer token auth, origin/method guards, OS-path/code-content stripping, and untrusted-text sanitization, plus a zero-dependency stdio MCP server (`gamegrid-mcp`) and agent skill guide (`docs/agents/SKILL.md`).

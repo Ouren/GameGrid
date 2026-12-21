@@ -1,5 +1,6 @@
 import type { EngineName } from '@/lib/engineFiles'
 
+import { alembicAnalyzer } from './alembic'
 import { audioAnalyzer } from './audio'
 import { audioMiddlewareAnalyzer } from './audioMiddleware'
 import { blenderAnalyzer } from './blender'
@@ -12,6 +13,7 @@ import { godotAnalyzer } from './godot'
 import { godotShaderAnalyzer } from './godotShader'
 import { godotSidecarAnalyzer } from './godotSidecar'
 import { imageAnalyzer } from './image'
+import { localizationAnalyzer } from './localization'
 import { objAnalyzer } from './obj'
 import { mtlAnalyzer } from './mtl'
 import { plyAnalyzer } from './ply'
@@ -29,9 +31,9 @@ import { videoAnalyzer } from './video'
 
 export { analyzePending, runAnalysis } from './runner'
 export type { AnalysisDeps, AnalysisResult, Analyzer, FileDoc, RunReport } from './types'
-export { audioAnalyzer, audioMiddlewareAnalyzer, blenderAnalyzer, daeAnalyzer, fbxAnalyzer, fontAnalyzer, gamemakerAnalyzer, gltfAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, imageAnalyzer, mtlAnalyzer, objAnalyzer, plyAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer, stlAnalyzer, unityAnalyzer, unityMetaAnalyzer, unityProjectAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, usdAnalyzer, videoAnalyzer }
+export { alembicAnalyzer, audioAnalyzer, audioMiddlewareAnalyzer, blenderAnalyzer, daeAnalyzer, fbxAnalyzer, fontAnalyzer, gamemakerAnalyzer, gltfAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, imageAnalyzer, localizationAnalyzer, mtlAnalyzer, objAnalyzer, plyAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer, stlAnalyzer, unityAnalyzer, unityMetaAnalyzer, unityProjectAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, usdAnalyzer, videoAnalyzer }
 
-export const defaultAnalyzers: Analyzer[] = [imageAnalyzer, gltfAnalyzer, fbxAnalyzer, objAnalyzer, mtlAnalyzer, daeAnalyzer, stlAnalyzer, plyAnalyzer, blenderAnalyzer, usdAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, gamemakerAnalyzer, unityAnalyzer, unityMetaAnalyzer, unityProjectAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, videoAnalyzer, audioAnalyzer, audioMiddlewareAnalyzer, fontAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer]
+export const defaultAnalyzers: Analyzer[] = [imageAnalyzer, gltfAnalyzer, fbxAnalyzer, objAnalyzer, mtlAnalyzer, daeAnalyzer, stlAnalyzer, plyAnalyzer, blenderAnalyzer, usdAnalyzer, alembicAnalyzer, godotAnalyzer, godotShaderAnalyzer, godotSidecarAnalyzer, gamemakerAnalyzer, unityAnalyzer, unityMetaAnalyzer, unityProjectAnalyzer, unrealAnalyzer, unrealProjectAnalyzer, videoAnalyzer, audioAnalyzer, audioMiddlewareAnalyzer, fontAnalyzer, localizationAnalyzer, quakeMapAnalyzer, quakeWadAnalyzer]
 
 export interface InvalidationTarget {
   analyzer: string

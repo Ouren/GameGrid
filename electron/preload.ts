@@ -30,9 +30,9 @@ const bridge: DesktopBridge = {
   openLogFolder: () => ipcRenderer.invoke('gamegrid:open-log-folder'),
   /** Persists the current UI style/theme words so the boot splash matches on the next launch. */
   rememberAppearance: (appearance) => ipcRenderer.invoke('gamegrid:remember-appearance', appearance),
-  /** Reads and updates the opt-in read-only local agent (MCP) access toggle. */
+  /** Reads and updates the opt-in local agent (MCP) access toggles. */
   getAgentStatus: () => ipcRenderer.invoke('gamegrid:agent-status'),
-  setAgentEnabled: (enabled) => ipcRenderer.invoke('gamegrid:agent-set-enabled', enabled),
+  setAgentEnabled: (enabled, opts) => ipcRenderer.invoke('gamegrid:agent-set-enabled', enabled, opts),
   /** Asks to use another GitHub App. The main process shows the id, and the user confirms or not. */
   githubSetClientId: (clientId) => ipcRenderer.invoke('gamegrid:github-set-client-id', clientId),
   /**

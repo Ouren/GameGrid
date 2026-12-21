@@ -5,6 +5,7 @@ import { NoProjectFolders } from '@/components/app/NoProjectFolders'
 import { PageHeader } from '@/components/app/PageHeader'
 import { ProjectBuildGateCard } from '@/components/app/ProjectBuildGateCard'
 import { ReadinessView } from '@/components/app/ReadinessView'
+import { TelemetryCard } from '@/components/app/TelemetryCard'
 import { currentProject, projectHasFolders } from '@/components/app/serverHelpers'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { evaluateProjectBuildGate } from '@/model/buildGate'
@@ -53,6 +54,7 @@ export default async function ReadinessPage({
           <ReadinessView levels={levels} report={report} />
         </>
       )}
+      <TelemetryCard projectId={Number(project.id)} />
     </>
   )
 }

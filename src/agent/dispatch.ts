@@ -22,6 +22,7 @@ import {
   agentStatus,
 } from './queries'
 import { clampLimit, parsePositiveInt } from './sanitize'
+import { agentAddTag, agentCreateReviewQueue, agentDraftShipGateReport, agentListActions, agentUndoAction } from './writes'
 
 const VALID_NOTE_TARGETS = new Set(['assets', 'versions', 'tasks'])
 
@@ -173,6 +174,40 @@ export async function dispatchAgentRequest(
           limit: clampLimit(p.get('limit'), 50, 100),
         }),
       )
+    }
+
+    // /agent/v1/actions (GET)
+    if (req.method.toUpperCase() === 'GET' && parts.length === 1 && parts[0] === 'actions') {
+      const out = agentListActions(clampLimit(p.get('limit'), 50, 200))
+      return agentJson(out.body, out.status)
+    }
+
+    // Scoped POST actions (already gated by isAgentWritesEnabled() inside guardAgentRequest)
+    if (req.method.toUpperCase() === 'POST') {
+      let jsonBody: Record<string, unknown> = {}
+      try {
+        const raw = (await req.json()) as unknown
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) jsonBody = raw as Record<string, unknown>
+      } catch {
+        return agentJson({ error: 'invalid JSON body' }, 400)
+      }
+
+      if (parts.length === 1 && parts[0] === 'tags') {
+        const out = await agentAddTag(payload, jsonBody)
+        return agentJson(out.body, out.status)
+      }
+      if (parts.length === 1 && parts[0] === 'review-queues') {
+        const out = await agentCreateReviewQueue(payload, jsonBody)
+        return agentJson(out.body, out.status)
+      }
+      if (parts.length === 2 && parts[0] === 'ship-gate' && parts[1] === 'report') {
+        const out = await agentDraftShipGateReport(payload, jsonBody)
+        return agentJson(out.body, out.status)
+      }
+      if (parts.length === 3 && parts[0] === 'actions' && parts[2] === 'undo') {
+        const out = await agentUndoAction(payload, parts[1] ?? '')
+        return agentJson(out.body, out.status)
+      }
     }
 
     return agentNotFound()

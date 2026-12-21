@@ -32,6 +32,15 @@ export interface UnrealAssetSpecs {
   /** UE `CompressionSettings` tag: the author's compression choice (`TC_Default`, `TC_Normalmap`, ...), not a pixel format. */
   compressionSettings?: string
   lodGroup?: string
+  numMips?: number
+  mipGenSettings?: string
+  neverStream?: boolean
+  estimatedVramBytes?: number
+  uvChannels?: number
+  lightMapResolution?: number
+  collisionPrimitives?: number
+  naniteTriangles?: number
+  hasVertexColors?: boolean
   srgb?: boolean
   hasAlpha?: boolean
   bones?: number
@@ -262,6 +271,48 @@ function tryParseAt(bytes: Uint8Array, startOffset: number): ParsedAssetRegistry
           if (g && specs.lodGroup === undefined) specs.lodGroup = g
           break
         }
+        case 'NumMips':
+        case 'MipCount': {
+          const n = parseIntSpec(val)
+          if (n !== undefined && specs.numMips === undefined) specs.numMips = n
+          break
+        }
+        case 'MipGenSettings': {
+          const m = cleanStr(val, 128)
+          if (m && specs.mipGenSettings === undefined) specs.mipGenSettings = m
+          break
+        }
+        case 'NeverStream': {
+          const b = parseBoolSpec(val)
+          if (b !== undefined && specs.neverStream === undefined) specs.neverStream = b
+          break
+        }
+        case 'NumUVChannels': {
+          const n = parseIntSpec(val)
+          if (n !== undefined && specs.uvChannels === undefined) specs.uvChannels = n
+          break
+        }
+        case 'LightMapResolution': {
+          const n = parseIntSpec(val)
+          if (n !== undefined && specs.lightMapResolution === undefined) specs.lightMapResolution = n
+          break
+        }
+        case 'CollisionPrims':
+        case 'NumCollisionPrimitives': {
+          const n = parseIntSpec(val)
+          if (n !== undefined && specs.collisionPrimitives === undefined) specs.collisionPrimitives = n
+          break
+        }
+        case 'NaniteTriangles': {
+          const n = parseIntSpec(val)
+          if (n !== undefined && specs.naniteTriangles === undefined) specs.naniteTriangles = n
+          break
+        }
+        case 'HasVertexColors': {
+          const b = parseBoolSpec(val)
+          if (b !== undefined && specs.hasVertexColors === undefined) specs.hasVertexColors = b
+          break
+        }
         case 'SRGB': {
           const b = parseBoolSpec(val)
           if (b !== undefined && specs.srgb === undefined) specs.srgb = b
@@ -306,7 +357,46 @@ function tryParseAt(bytes: Uint8Array, startOffset: number): ParsedAssetRegistry
     }
   }
 
+  if (specs.width !== undefined && specs.height !== undefined) {
+    const vram = estimateUnrealTextureVram(
+      specs.width,
+      specs.height,
+      specs.pixelFormat ?? specs.compressionSettings,
+      specs.mipGenSettings === 'TMGS_NoMipmaps' ? 1 : specs.numMips,
+    )
+    if (vram !== undefined) specs.estimatedVramBytes = vram
+  }
   return { specs, rawImportPaths }
+}
+
+/**
+ * Estimates GPU VRAM footprint for an Unreal Texture2D from its dimensions, pixel format
+ * (`PF_*` / `TC_*`), and mip count.
+ */
+export function estimateUnrealTextureVram(
+  width: number,
+  height: number,
+  format?: string,
+  numMips?: number,
+): number | undefined {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return undefined
+  const f = (format ?? '').toUpperCase()
+  let bpp = 4
+  if (/DXT1|BC1|BC4/.test(f)) bpp = 0.5
+  else if (/DXT5|BC3|BC5|BC6H|BC7|TC_NORMALMAP|PF_G8\b/.test(f)) bpp = 1
+  else if (/FLOATRGBA|R16G16B16A16/.test(f)) bpp = 8
+  else if (/TC_DEFAULT/.test(f)) bpp = 0.5
+  else if (/PF_G16\b|R16F/.test(f)) bpp = 2
+  const baseBytes = width * height * bpp
+  if (numMips === 1) return Math.round(baseBytes)
+  if (numMips !== undefined && numMips > 1) {
+    let total = 0
+    for (let i = 0; i < Math.min(numMips, 16); i++) {
+      total += Math.max(1, width >> i) * Math.max(1, height >> i) * bpp
+    }
+    return Math.round(total)
+  }
+  return Math.round(baseBytes * (4 / 3))
 }
 
 /**

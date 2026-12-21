@@ -3,7 +3,7 @@
  * No server, database or fs imports live here so both server code and React UI can share them.
  */
 
-export type TrackerKind = 'github' | 'gitlab' | 'forgejo' | 'gitea' | (string & {})
+export type TrackerKind = 'github' | 'gitlab' | 'forgejo' | 'gitea' | 'linear' | 'jira' | (string & {})
 
 /** What a tracker supports natively or through its configured integration. */
 export interface TrackerCapabilities {
@@ -202,11 +202,93 @@ function makeForgeDescriptor(kind: 'forgejo' | 'gitea', name: string): TrackerDe
 export const forgejoDescriptor: TrackerDescriptor = makeForgeDescriptor('forgejo', 'Forgejo')
 export const giteaDescriptor: TrackerDescriptor = makeForgeDescriptor('gitea', 'Gitea')
 
+export const linearDescriptor: TrackerDescriptor = {
+  kind: 'linear',
+  name: 'Linear',
+  itemNoun: 'issue',
+  containerNoun: 'team',
+  changeRequestNoun: 'pull request',
+  defaultBaseUrl: 'https://linear.app',
+  capabilities: {
+    customFields: false,
+    milestones: true,
+    labels: 'apply',
+    assignees: true,
+    comments: true,
+    pullRequests: false,
+    stepStatus: true,
+    selfHosted: false,
+    maxBody: MIRROR_BODY_MAX,
+  },
+  parseRef(input, containers) {
+    const s = String(input ?? '').trim()
+    let m = /^([A-Z][A-Z0-9]{0,11})-(\d{1,9})$/.exec(s)
+    if (!m) m = /^https:\/\/linear\.app\/[^/\s]+\/issue\/([A-Z][A-Z0-9]{0,11})-(\d{1,9})(?:\/[^?\s]*)?$/i.exec(s)
+    if (!m) return null
+    const team = m[1]!.toUpperCase()
+    const num = Number(m[2])
+    if (num < 1) return null
+    const container = matchConnected(team, containers)
+    if (!container) return null
+    return { container, key: `${container}-${num}`, number: num }
+  },
+  itemUrl(ref, baseUrl = 'https://linear.app') {
+    const key = ref.key.includes('-') ? ref.key : `${ref.container}-${ref.number ?? ref.key}`
+    return `${trimSlash(baseUrl)}/issue/${key}`
+  },
+  containerUrl(container, baseUrl = 'https://linear.app') {
+    return `${trimSlash(baseUrl)}/team/${container}`
+  },
+}
+
+export const jiraDescriptor: TrackerDescriptor = {
+  kind: 'jira',
+  name: 'Jira',
+  itemNoun: 'issue',
+  containerNoun: 'project',
+  changeRequestNoun: 'pull request',
+  capabilities: {
+    customFields: false,
+    milestones: false,
+    labels: 'apply',
+    assignees: true,
+    comments: true,
+    pullRequests: false,
+    stepStatus: true,
+    selfHosted: true,
+    maxBody: MIRROR_BODY_MAX,
+  },
+  parseRef(input, containers, baseUrl) {
+    const s = String(input ?? '').trim()
+    let m = /^([A-Z][A-Z0-9_]{0,15})-(\d{1,9})$/.exec(s)
+    if (!m && baseUrl) {
+      const origin = escapeRe(trimSlash(baseUrl))
+      m = new RegExp(`^${origin}/browse/([A-Z][A-Z0-9_]{0,15})-(\\d{1,9})/?$`, 'i').exec(s)
+    }
+    if (!m) return null
+    const proj = m[1]!.toUpperCase()
+    const num = Number(m[2])
+    if (num < 1) return null
+    const container = matchConnected(proj, containers)
+    if (!container) return null
+    return { container, key: `${container}-${num}`, number: num }
+  },
+  itemUrl(ref, baseUrl = '') {
+    const key = ref.key.includes('-') ? ref.key : `${ref.container}-${ref.number ?? ref.key}`
+    return baseUrl ? `${trimSlash(baseUrl)}/browse/${key}` : ''
+  },
+  containerUrl(container, baseUrl = '') {
+    return baseUrl ? `${trimSlash(baseUrl)}/jira/software/projects/${container}/boards` : ''
+  },
+}
+
 export const BUILT_IN_DESCRIPTORS: Readonly<Record<string, TrackerDescriptor>> = {
   github: githubDescriptor,
   gitlab: gitlabDescriptor,
   forgejo: forgejoDescriptor,
   gitea: giteaDescriptor,
+  linear: linearDescriptor,
+  jira: jiraDescriptor,
 }
 
 /** Safe fallback descriptor for an unregistered/removed tracker kind so the UI degrades cleanly. */

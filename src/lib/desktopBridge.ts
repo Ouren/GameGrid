@@ -18,6 +18,7 @@ export interface DesktopShellResult {
 
 export interface DesktopAgentStatus {
   enabled: boolean
+  allowWrites?: boolean
   url: string | null
   mcpScriptPath: string
 }
@@ -48,9 +49,9 @@ export interface DesktopBridge {
   openLogFolder(): Promise<DesktopShellResult>
   /** Persists the current UI style/theme words so the boot splash matches on the next launch. */
   rememberAppearance(appearance: { style?: string; theme?: string; palette?: string }): Promise<void>
-  /** Reads and updates the opt-in read-only local agent (MCP) access toggle. */
+  /** Reads and updates the opt-in local agent (MCP) access toggles. */
   getAgentStatus(): Promise<DesktopAgentStatus>
-  setAgentEnabled(enabled: boolean): Promise<DesktopAgentStatus>
+  setAgentEnabled(enabled: boolean, opts?: { allowWrites?: boolean }): Promise<DesktopAgentStatus>
   /** Asks to use another GitHub App. The main process shows the id, and the user confirms or not. */
   githubSetClientId(clientId: string): Promise<DesktopShellResult>
   /** First thing in Send/Create clicks: checks real user input and arms main's next GitHub write for 30 s. */

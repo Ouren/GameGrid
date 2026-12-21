@@ -430,16 +430,20 @@ export function extractFileSpecs(
       out.pixelFormat = str(arSpecs.pixelFormat)
       out.compressionSettings = str(arSpecs.compressionSettings)
       out.hasAlpha = bool(arSpecs.hasAlpha)
-      out.estimatedVramBytes = estimateVramBytes(out.width, out.height, {
-        pixelFormat: out.pixelFormat,
-        compressionSettings: out.compressionSettings,
-        // Rows stored before `pixelFormat` and `compressionSettings` were split hold one `compression` label.
-        compression: str(arSpecs.compression),
-        hasAlpha: out.hasAlpha,
-        depth: out.depth,
-        cubemap: cls === 'TextureCube',
-        volume: cls === 'VolumeTexture',
-      })
+      const noMips = arSpecs.mipGenSettings === 'TMGS_NoMipmaps' || num(arSpecs.numMips) === 1
+      out.estimatedVramBytes =
+        num(arSpecs.estimatedVramBytes) ??
+        estimateVramBytes(out.width, out.height, {
+          pixelFormat: out.pixelFormat,
+          compressionSettings: out.compressionSettings,
+          // Rows stored before `pixelFormat` and `compressionSettings` were split hold one `compression` label.
+          compression: str(arSpecs.compression),
+          hasAlpha: out.hasAlpha,
+          depth: out.depth,
+          mipmaps: noMips ? false : num(arSpecs.numMips),
+          cubemap: cls === 'TextureCube',
+          volume: cls === 'VolumeTexture',
+        })
       return out
     }
     if (cls === 'StaticMesh' || cls === 'SkeletalMesh' || num(arSpecs.triangles) !== undefined || num(arSpecs.vertices) !== undefined) {

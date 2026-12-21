@@ -111,6 +111,40 @@ function unrealAssetFacts(d: RawRecord): UnrealFacts | null {
     rows.push({ label: 'Actors in PersistentLevel', value: formatFactNum(actorCount) })
   }
 
+  if (isRawRecord(d.specs)) {
+    const sp = d.specs
+    const tris = factCount(sp.triangles)
+    const lods = factCount(sp.lods)
+    const mats = factCount(sp.materials)
+    const uv = factCount(sp.uvChannels)
+    const lmRes = factCount(sp.lightMapResolution)
+    const coll = factCount(sp.collisionPrimitives)
+    const naniteTris = factCount(sp.naniteTriangles)
+    const mips = factCount(sp.numMips)
+    const vram = factCount(sp.estimatedVramBytes)
+    const fmt = text(sp.pixelFormat, 48)
+    const comp = text(sp.compressionSettings, 48)
+    const mipGen = text(sp.mipGenSettings, 48)
+    if (tris !== null) rows.push({ label: 'Triangles', value: formatFactNum(tris) })
+    if (naniteTris !== null) rows.push({ label: 'Nanite triangles', value: formatFactNum(naniteTris) })
+    if (lods !== null) rows.push({ label: 'LODs', value: formatFactNum(lods) })
+    if (mats !== null) rows.push({ label: 'Material slots', value: formatFactNum(mats) })
+    if (uv !== null) rows.push({ label: 'UV channels', value: formatFactNum(uv) })
+    if (lmRes !== null) rows.push({ label: 'Lightmap resolution', value: formatFactNum(lmRes) })
+    if (coll !== null) rows.push({ label: 'Collision primitives', value: formatFactNum(coll) })
+    if (sp.naniteEnabled === true) rows.push({ label: 'Nanite', value: 'Enabled' })
+    if (sp.hasVertexColors === true) rows.push({ label: 'Vertex colors', value: 'Yes' })
+    if (fmt) rows.push({ label: 'Pixel format', value: fmt })
+    if (comp) rows.push({ label: 'Compression', value: comp })
+    if (mips !== null) rows.push({ label: 'Mip levels', value: formatFactNum(mips) })
+    if (mipGen) rows.push({ label: 'Mip gen settings', value: mipGen })
+    if (sp.neverStream === true) rows.push({ label: 'Streaming', value: 'Disabled (NeverStream)' })
+    if (vram !== null) {
+      const mb = vram / (1024 * 1024)
+      rows.push({ label: 'Est. VRAM', value: mb >= 1 ? `${mb.toFixed(1)} MiB` : `${(vram / 1024).toFixed(1)} KiB` })
+    }
+  }
+
   let listHeading: string | undefined
   let items: string[] = []
   if (isMap) {

@@ -254,6 +254,9 @@ export const FILE_FORMATS: Readonly<Record<string, FormatEntry>> = {
   acf: f('data', 'safe', { textLanguage: 'ini' }),
   csv: f('data', 'safe', { textLanguage: 'csv' }),
   tsv: f('data', 'safe', { textLanguage: 'csv' }),
+  po: f('data', 'safe', { assetType: 'localization', textLanguage: 'plain' }),
+  pot: f('data', 'safe', { assetType: 'localization', textLanguage: 'plain' }),
+  locres: f('data', 'blocked', { assetType: 'localization', engineBinary: true }),
 
   // Documents
   txt: f('document', 'safe', { textLanguage: 'plain' }),

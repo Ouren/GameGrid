@@ -91,7 +91,8 @@ export const unrealAnalyzer: Analyzer = {
   //    Uses / Used by dependency links for /Game/... and /<Plugin>/... imports & soft package refs.
   // 4: bounded AssetRegistryData specs (triangles, LODs, Nanite, Dimensions) and AssetImportData source-import provenance.
   // 5: UE5 PersistentGuid skip for AssetRegistryDataOffset and separate pixelFormat (Format) vs compressionSettings (CompressionSettings).
-  version: 5,
+  // 6: deep StaticMesh (UV channels, lightmap res, collision prims, Nanite tris, vertex colors) & Texture2D (mips, NeverStream, VRAM).
+  version: 6,
   exts: ['uasset', 'umap'],
   projectScoped: 'unreal',
 

@@ -1,7 +1,6 @@
-import { getPayload } from 'payload'
-
-import config from '@/payload.config'
+import { getAppPayload } from '@/lib/getAppPayload'
 import { PublishError, publishFile } from '@/model'
+import { capturePublishSnapshotIfEnabled } from '@/model/publishVault'
 import { getCurrentProfile } from '@/profiles'
 import { assertSameOrigin } from '@/runtime/http'
 
@@ -33,9 +32,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     return Response.json({ error: 'note must be text' }, { status: 400, headers })
   }
   try {
-    const payload = await getPayload({ config: await config })
+    const payload = await getAppPayload()
     const profile = await getCurrentProfile(req, payload)
     const result = await publishFile(payload, { versionId: id, fileId: String(fileId), note: body.note as string | undefined, profileId: profile.id })
+    await capturePublishSnapshotIfEnabled(payload, { publishId: result.id, versionId: id, fileId: String(fileId) }).catch(() => undefined)
     return Response.json(result, { status: 201, headers })
   } catch (e) {
     if (e instanceof PublishError) {

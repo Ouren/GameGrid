@@ -6,6 +6,7 @@ import React from 'react'
 import { BackLink } from '@/components/app/BackLink'
 import { CompareAction } from '@/components/app/CompareAction'
 import { DeleteEntity } from '@/components/app/DeleteEntity'
+import { PublishVaultActions } from '@/components/app/PublishVaultActions'
 import { VersionForm } from '@/components/app/EntityForms'
 import { GameIcon } from '@/components/app/GameIcon'
 import { Hint } from '@/components/app/PageHeader'
@@ -20,6 +21,7 @@ import { AddFilesBox, RemoveFileButton } from '@/components/app/VersionFiles'
 import { VersionPreview } from '@/components/app/VersionPreview'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { getPublishState, publishHistory, reviewHistory } from '@/model'
+import { getVaultStatusForPublishes } from '@/model/publishVault'
 import { loadVersionPreview, type VersionPreviewFileDoc } from '@/model/versionPreview'
 import { SplitPane } from '@/components/app/SplitPane'
 import { taskSettings } from '@/tasks/actions'
@@ -218,20 +220,24 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
           <Text size="sm">Nothing published yet.</Text>
         ) : (
           <ul data-testid="publish-history" aria-label="Publish history, newest first" style={{ margin: 0, paddingLeft: 18 }}>
-            {pubs.map((p) => (
-              <li key={p.id} data-testid="publish-item" data-status={p.status}>
-                <Text span fw={600}>
-                  {nameOf.get(idOf(p.file)) ?? `File ${idOf(p.file)}`}
-                </Text>{' '}
-                <Text span size="sm" title={p.status === 'current' ? undefined : 'Replaced by a later publish'}>
-                  ({p.status === 'current' ? 'current' : 'superseded'})
-                </Text>{' '}
-                <Text span size="xs" c="dimmed">
-                  {when(p.publishedAt)}
-                </Text>
-                {p.note ? <Text size="sm">{p.note}</Text> : null}
-              </li>
-            ))}
+            {(() => {
+              const vaultStatus = getVaultStatusForPublishes(pubs.map((p) => p.id))
+              return pubs.map((p) => (
+                <li key={p.id} data-testid="publish-item" data-status={p.status}>
+                  <Text span fw={600}>
+                    {nameOf.get(idOf(p.file)) ?? `File ${idOf(p.file)}`}
+                  </Text>{' '}
+                  <Text span size="sm" title={p.status === 'current' ? undefined : 'Replaced by a later publish'}>
+                    ({p.status === 'current' ? 'current' : 'superseded'})
+                  </Text>{' '}
+                  <Text span size="xs" c="dimmed">
+                    {when(p.publishedAt)}
+                  </Text>
+                  {p.note ? <Text size="sm">{p.note}</Text> : null}
+                  {vaultStatus[String(p.id)]?.archived ? <PublishVaultActions publishId={String(p.id)} /> : null}
+                </li>
+              ))
+            })()}
           </ul>
         )}
       </section>

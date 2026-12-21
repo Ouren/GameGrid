@@ -25,6 +25,7 @@ export interface JsonRpcResponse {
 interface ToolDef {
   name: string
   description: string
+  method?: 'GET' | 'POST'
   inputSchema: Record<string, unknown>
   buildPath(args: Record<string, unknown>): string
 }
@@ -210,6 +211,78 @@ export const MCP_TOOLS: readonly ToolDef[] = [
         ['limit', positiveIntParam(a.limit, 'limit')],
       ])}`,
   },
+  {
+    name: 'gg_list_agent_actions',
+    description: 'List recent audited agent write actions and whether each has been undone.',
+    inputSchema: {
+      type: 'object',
+      properties: { limit: { type: 'integer', minimum: 1, maximum: 200 } },
+      additionalProperties: false,
+    },
+    buildPath: (a) => `/agent/v1/actions${qs([['limit', positiveIntParam(a.limit, 'limit')]])}`,
+  },
+  {
+    name: 'gg_add_tag',
+    description: 'Add a non-overwriting manual tag to a non-code file, asset, or version (requires scoped writes enabled).',
+    method: 'POST',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        targetType: { type: 'string', enum: ['files', 'assets', 'versions'] },
+        targetId: { type: 'integer' },
+        tag: { type: 'string' },
+        reason: { type: 'string' },
+      },
+      required: ['targetType', 'targetId', 'tag'],
+      additionalProperties: false,
+    },
+    buildPath: () => '/agent/v1/tags',
+  },
+  {
+    name: 'gg_create_review_queue',
+    description: 'Create a manual Review Queue from explicit versionIds or recent audit failures (requires scoped writes enabled).',
+    method: 'POST',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'integer' },
+        name: { type: 'string' },
+        versionIds: { type: 'array', items: { type: 'integer' } },
+        fromAuditFailures: { type: 'boolean' },
+      },
+      required: ['projectId', 'name'],
+      additionalProperties: false,
+    },
+    buildPath: () => '/agent/v1/review-queues',
+  },
+  {
+    name: 'gg_draft_ship_gate_report',
+    description: 'Draft a structured and Markdown Ship Gate blocker report for a project (requires scoped writes enabled).',
+    method: 'POST',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'integer' } },
+      required: ['projectId'],
+      additionalProperties: false,
+    },
+    buildPath: () => '/agent/v1/ship-gate/report',
+  },
+  {
+    name: 'gg_undo_agent_action',
+    description: 'Revert a previous reversible agent write action by its actionId (requires scoped writes enabled).',
+    method: 'POST',
+    inputSchema: {
+      type: 'object',
+      properties: { actionId: { type: 'string' } },
+      required: ['actionId'],
+      additionalProperties: false,
+    },
+    buildPath: (a) => {
+      const aid = typeof a.actionId === 'string' && a.actionId.trim() ? encodeURIComponent(a.actionId.trim()) : ''
+      if (!aid) throw new Error('actionId is required')
+      return `/agent/v1/actions/${aid}/undo`
+    },
+  },
 ]
 
 const CONCEPTS_DOC = [
@@ -280,7 +353,15 @@ export function createMcpHandler(client: AgentClient, serverVersion = CLI_VERSIO
           const args = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? (rawArgs as Record<string, unknown>) : {}
           try {
             const pathAndQuery = tool.buildPath(args)
-            const data = await client.getJson(pathAndQuery)
+            let data: unknown
+            if (tool.method === 'POST') {
+              if (!client.postJson) {
+                throw new Error('This MCP client is configured for read-only calls only.')
+              }
+              data = await client.postJson(pathAndQuery, args)
+            } else {
+              data = await client.getJson(pathAndQuery)
+            }
             return {
               jsonrpc: '2.0',
               id,

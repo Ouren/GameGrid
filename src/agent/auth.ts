@@ -9,7 +9,7 @@
  */
 import { isCrossOrigin } from '@/lib/requestGuard'
 import { tokensMatch } from '@/runtime/osPath'
-import { isAgentAccessEnabled } from '@/storage/agentEndpoint'
+import { isAgentAccessEnabled, isAgentWritesEnabled } from '@/storage/agentEndpoint'
 
 const BASE_HEADERS = {
   'Cache-Control': 'no-store',
@@ -53,7 +53,24 @@ export function guardAgentRequest(req: Request): Response | null {
   const given = parseBearerToken(req.headers.get('authorization'))
   if (!tokensMatch(given, expected)) return agentNotFound()
 
+const SCOPED_WRITE_PATH_RE = /^\/agent\/v1\/(?:tags|review-queues|ship-gate\/report|actions\/[A-Za-z0-9_-]+\/undo)\/?$/
+
   const method = req.method.toUpperCase()
+  if (method === 'POST') {
+    let pathname = ''
+    try {
+      pathname = new URL(req.url).pathname
+    } catch {
+      pathname = ''
+    }
+    if (!SCOPED_WRITE_PATH_RE.test(pathname)) {
+      return agentJson({ error: 'method not allowed' }, 405)
+    }
+    if (!isAgentWritesEnabled()) {
+      return agentJson({ error: 'agent writes are disabled' }, 403)
+    }
+    return null
+  }
   if (method !== 'GET' && method !== 'HEAD') {
     return agentJson({ error: 'method not allowed' }, 405)
   }

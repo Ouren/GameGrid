@@ -17,6 +17,7 @@ export const AGENT_ENDPOINT_FILE = 'agent-endpoint.json'
 export interface AgentAccessConfig {
   version: 1
   enabled: boolean
+  allowWrites?: boolean
   updatedAt?: string
 }
 
@@ -92,6 +93,7 @@ export function readAgentAccess(userDataDir?: string): AgentAccessConfig {
     return {
       version: 1,
       enabled: obj.enabled,
+      allowWrites: obj.enabled && obj.allowWrites === true,
       ...(typeof obj.updatedAt === 'string' ? { updatedAt: obj.updatedAt } : {}),
     }
   } catch {
@@ -99,11 +101,19 @@ export function readAgentAccess(userDataDir?: string): AgentAccessConfig {
   }
 }
 
-/** Atomically writes `<userData>/agent-access.json`. */
-export function writeAgentAccess(enabled: boolean, userDataDir?: string): { written: boolean; config: AgentAccessConfig } {
+/** Atomically writes `<userData>/agent-access.json`. Turning access off always disables writes. */
+export function writeAgentAccess(
+  enabled: boolean,
+  userDataDir?: string,
+  opts?: { allowWrites?: boolean },
+): { written: boolean; config: AgentAccessConfig } {
+  const prev = readAgentAccess(userDataDir)
+  const nextEnabled = Boolean(enabled)
+  const nextWrites = nextEnabled ? (opts?.allowWrites !== undefined ? Boolean(opts.allowWrites) : Boolean(prev.allowWrites)) : false
   const config: AgentAccessConfig = {
     version: 1,
-    enabled: Boolean(enabled),
+    enabled: nextEnabled,
+    allowWrites: nextWrites,
     updatedAt: new Date().toISOString(),
   }
   const file = agentAccessPath(userDataDir)
@@ -116,6 +126,14 @@ export function isAgentAccessEnabled(userDataDir?: string): boolean {
   if (process.env.GG_AGENT_ACCESS_FORCE === '1') return true
   if (process.env.GG_AGENT_ACCESS_FORCE === '0') return false
   return readAgentAccess(userDataDir).enabled
+}
+
+/** True when opt-in scoped agent writes (MCP Phase 2) are explicitly enabled. */
+export function isAgentWritesEnabled(userDataDir?: string): boolean {
+  if (process.env.GG_AGENT_WRITES_FORCE === '1') return true
+  if (process.env.GG_AGENT_WRITES_FORCE === '0') return false
+  const cfg = readAgentAccess(userDataDir)
+  return cfg.enabled && cfg.allowWrites === true
 }
 
 /** Atomically writes `<userData>/agent-endpoint.json` with restrictive permissions (0600 on POSIX). */

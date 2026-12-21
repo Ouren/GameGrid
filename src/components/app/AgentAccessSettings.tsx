@@ -9,6 +9,7 @@ const emptySubscribe = () => () => undefined
 
 interface AgentStatusState {
   enabled: boolean
+  allowWrites?: boolean
   url: string | null
   mcpScriptPath: string
 }
@@ -61,7 +62,19 @@ export function AgentAccessSettings() {
     if (!api?.setAgentEnabled || busy) return
     setBusy(true)
     try {
-      const next = await api.setAgentEnabled(checked)
+      const next = await api.setAgentEnabled(checked, checked ? undefined : { allowWrites: false })
+      setStatus(next)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onToggleWrites = async (checked: boolean) => {
+    const api = typeof window !== 'undefined' ? window.gamegrid : undefined
+    if (!api?.setAgentEnabled || busy || !status.enabled) return
+    setBusy(true)
+    try {
+      const next = await api.setAgentEnabled(true, { allowWrites: checked })
       setStatus(next)
     } finally {
       setBusy(false)
@@ -107,8 +120,16 @@ export function AgentAccessSettings() {
 
         {status.enabled ? (
           <Stack gap="xs" data-testid="agent-access-details">
+            <Switch
+              label="Allow scoped reversible writes (MCP Phase 2)"
+              description="Off by default. Allows non-overwriting tags, Review Queue creation, Ship Gate reports, and action undo."
+              checked={Boolean(status.allowWrites)}
+              disabled={busy}
+              data-testid="agent-writes-toggle"
+              onChange={(e) => void onToggleWrites(e.currentTarget.checked)}
+            />
             <Text size="xs" c="dimmed">
-              {status.url ? `Listening on ${status.url}/agent/v1 (read-only)` : 'Enabled — will listen on the next launch.'}
+              {status.url ? `Listening on ${status.url}/agent/v1 (${status.allowWrites ? 'scoped writes enabled' : 'read-only'})` : 'Enabled — will listen on the next launch.'}
             </Text>
             <Code block style={{ fontSize: 12 }}>
               {configText}

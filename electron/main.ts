@@ -77,10 +77,11 @@ function mcpScriptPath(): string {
     : path.join(app.getAppPath(), 'dist-cli', 'gamegrid-mcp.cjs')
 }
 
-function agentStatusPayload(base: string): { enabled: boolean; url: string | null; mcpScriptPath: string } {
-  const { enabled } = readAgentAccess(app.getPath('userData'))
+function agentStatusPayload(base: string): { enabled: boolean; allowWrites: boolean; url: string | null; mcpScriptPath: string } {
+  const { enabled, allowWrites } = readAgentAccess(app.getPath('userData'))
   return {
     enabled,
+    allowWrites: Boolean(enabled && allowWrites),
     url: enabled && base ? base : null,
     mcpScriptPath: mcpScriptPath(),
   }
@@ -1163,13 +1164,14 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   ipcMain.handle('gamegrid:agent-status', (event) => {
-    if (!isAppMainFrame(event)) return { enabled: false, url: null, mcpScriptPath: '' }
+    if (!isAppMainFrame(event)) return { enabled: false, allowWrites: false, url: null, mcpScriptPath: '' }
     return agentStatusPayload(serverBase)
   })
 
-  ipcMain.handle('gamegrid:agent-set-enabled', (event, enabled: unknown) => {
-    if (!isAppMainFrame(event)) return { enabled: false, url: null, mcpScriptPath: '' }
-    writeAgentAccess(enabled === true, app.getPath('userData'))
+  ipcMain.handle('gamegrid:agent-set-enabled', (event, enabled: unknown, opts?: { allowWrites?: unknown }) => {
+    if (!isAppMainFrame(event)) return { enabled: false, allowWrites: false, url: null, mcpScriptPath: '' }
+    const allowWrites = opts && typeof opts === 'object' && 'allowWrites' in opts ? opts.allowWrites === true : undefined
+    writeAgentAccess(enabled === true, app.getPath('userData'), allowWrites !== undefined ? { allowWrites } : undefined)
     syncAgentEndpointFile(serverBase)
     return agentStatusPayload(serverBase)
   })

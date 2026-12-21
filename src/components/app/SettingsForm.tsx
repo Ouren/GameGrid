@@ -17,6 +17,7 @@ import { LocalProjects } from './LocalProjects'
 import { announceProjectsChange } from './projectView'
 import { ServiceTitle, TrackerMark } from './TrackerMark'
 import { NamingSettings } from './NamingSettings'
+import { PublishVaultSettings } from './PublishVaultSettings'
 import { QuakePaletteSettings } from './QuakePaletteSettings'
 import { TaskSettings } from './TaskSettings'
 import { TaskGithubSettings } from '../tasks/github/TaskGithubSettings'
@@ -120,6 +121,7 @@ const GROUPS = [
     hint: 'Logs, your settings as a file, and credits.',
     items: [
       ['h-diag', 'Diagnostics'],
+      ['h-vault', 'Publish Vault'],
       ['h-io', 'Export and import'],
       ['h-setup', 'Setup wizard'],
       ['h-credits', 'Credits'],
@@ -158,6 +160,7 @@ const SECTION_KEYWORDS: Record<SectionId, string> = {
   'h-ledger': 'git team ledger gamegrid-state branch sync export import json conflicts waivers reviews',
   'h-agents': 'mcp ai agent local read-only cli token endpoint model context protocol claude cursor',
   'h-diag': 'logs debug logging folder copy server',
+  'h-vault': 'publish vault archive snapshot backup restore disk cap deduplicate',
   'h-io': 'json backup restore reset everything preferences',
   'h-setup': 'rerun onboarding guided wizard folders',
   'h-credits': 'version license notices third party icons trademark brand copyright',
@@ -848,6 +851,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
       {showGroup('g-app') ? (
       <SettingsGroup id="g-app" title="About and data" hint="Logs, your settings as a file, and credits.">
       {showSection('h-diag') ? <DiagnosticsSettings debugForced={debugForced} /> : null}
+      {showSection('h-vault') ? <PublishVaultSettings /> : null}
 
       {showSection('h-io') ? (
       <section aria-labelledby="h-io">
