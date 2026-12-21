@@ -120,7 +120,7 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     if (connKind !== deps.provider.id) {
       const reg = getTrackerRuntime(connKind)
       if (!reg) return
-      connDeps = { ...deps, provider: reg.provider, accounts: reg.accounts ?? deps.accounts }
+      connDeps = { ...deps, provider: reg.provider, accounts: reg.accounts }
       connWriter = reg.writer
     }
     const s = statusOf(conn.id)

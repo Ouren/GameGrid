@@ -67,8 +67,8 @@ export function resolveConnectionRuntime(
       descriptor: reg.descriptor,
       provider: reg.provider,
       writer: reg.writer,
-      accounts: reg.accounts ?? rt?.accounts ?? (async () => []),
-      scheduler: rt && rt.provider.id === reg.descriptor.kind ? rt.scheduler : undefined,
+      accounts: reg.accounts ?? (rt && rt.provider.id === reg.descriptor.kind ? rt.accounts : async () => []),
+      scheduler: rt?.scheduler,
     }
   }
   if (rt && (!kind || rt.provider.id === kind)) {

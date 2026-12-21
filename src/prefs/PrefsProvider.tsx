@@ -67,6 +67,7 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
   const pendingSchemaRef = useRef<Promise<void>>(Promise.resolve())
   const replaceSeqRef = useRef(0)
   const sectionSeqRef = useRef<Partial<Record<PrefsSection, number>>>({})
+  const pendingZodRef = useRef<Set<PrefsSection>>(new Set())
 
   // One save queue per profile, made on first use.
   const queueRef = useRef<{ profileId: string; queue: SaveQueue } | null>(null)
@@ -130,14 +131,17 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
       profileId,
       saveError,
       set: (section, value) => {
-        const nextSectionSeq = (sectionSeqRef.current[section] ?? 0) + 1
-        sectionSeqRef.current[section] = nextSectionSeq
-        if (!needsZodValidation(section, value)) {
+        const needsZod = needsZodValidation(section, value)
+        const hasPendingZod = pendingZodRef.current.has(section)
+        if (!needsZod && !hasPendingZod) {
+          sectionSeqRef.current[section] = (sectionSeqRef.current[section] ?? 0) + 1
           commit(setPrefFast(latest.current, section, value))
           return
         }
         const mod = schemaRef.current
         if (mod) {
+          sectionSeqRef.current[section] = (sectionSeqRef.current[section] ?? 0) + 1
+          pendingZodRef.current.delete(section)
           commit(mod.setPref(latest.current, section, value))
           return
         }
@@ -145,19 +149,29 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
         const optimistic = setPrefFast(latest.current, section, value)
         latest.current = optimistic
         setPrefs(optimistic)
+        if (!needsZod && hasPendingZod) {
+          // Preserve the in-flight Zod validation for this section (e.g. savedViews) without cancelling it.
+          return
+        }
+        const nextSectionSeq = (sectionSeqRef.current[section] ?? 0) + 1
+        sectionSeqRef.current[section] = nextSectionSeq
+        pendingZodRef.current.add(section)
         pendingSchemaRef.current = pendingSchemaRef.current.then(() =>
           loadSchema().then((m) => {
             schemaRef.current = m
             if (replaceSeqRef.current !== replaceSeq || sectionSeqRef.current[section] !== nextSectionSeq) return
-            commit(m.setPref(latest.current, section, value))
+            pendingZodRef.current.delete(section)
+            commit(m.parsePrefs(latest.current))
           }),
         )
       },
       reset: (section) => {
+        pendingZodRef.current.delete(section)
         sectionSeqRef.current[section] = (sectionSeqRef.current[section] ?? 0) + 1
         commit(resetSectionFast(latest.current, section))
       },
       replaceAll: (raw) => {
+        pendingZodRef.current.clear()
         const nextReplaceSeq = replaceSeqRef.current + 1
         replaceSeqRef.current = nextReplaceSeq
         const mod = schemaRef.current
@@ -172,7 +186,7 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
           loadSchema().then((m) => {
             schemaRef.current = m
             if (replaceSeqRef.current !== nextReplaceSeq) return
-            commit(m.parsePrefs(raw))
+            commit(m.parsePrefs(latest.current))
           }),
         )
       },

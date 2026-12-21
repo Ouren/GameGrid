@@ -81,7 +81,9 @@ const ALL_SECTION_IDS = [
   'h-hl',
   'h-gh',
   'h-ledger',
+  'h-agents',
   'h-diag',
+  'h-vault',
   'h-io',
   'h-setup',
   'h-credits',
@@ -210,7 +212,7 @@ describe('SettingsForm IA: category filter, live search, hash routing & copy', (
     expect(byTestId('settings-search-clear')).not.toBeNull()
     expect(document.getElementById('h-quake-palette')).not.toBeNull()
     expect(document.getElementById('h-appearance')).toBeNull()
-    expect(byTestId('settings-filter-count')?.textContent).toContain('Showing 1 of 22 settings.')
+    expect(byTestId('settings-filter-count')?.textContent).toContain('Showing 1 of 24 settings.')
 
     // Clear button restores all sections.
     await click(byTestId('settings-search-clear'))

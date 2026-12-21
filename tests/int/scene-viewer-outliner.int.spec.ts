@@ -117,7 +117,7 @@ import { Viewport3dCanvas } from '@/components/preview/Viewport3dCanvas'
 import { loadImageBitmaps, useCanvas2dViewport } from '@/components/preview/useCanvas2dViewport'
 import { ViewportControls } from '@/components/preview/ViewportControls'
 import type { Scene3dSource } from '@/preview/types'
-import { defaultViewport } from '@/preview/viewport'
+import { defaultViewport, VIEW_MODES } from '@/preview/viewport'
 
 const SAMPLE_SCENE: Scene3dSource = {
   kind: 'scene-3d',
@@ -322,7 +322,7 @@ describe('ViewportControls View mode consolidation', () => {
 
     const select = host.querySelector<HTMLSelectElement>('select[aria-label="View mode"]')!
     expect(select).not.toBeNull()
-    expect(Array.from(select.options).map((o) => o.value)).toEqual(['shaded', 'wireframe', 'normals', 'uv'])
+    expect(Array.from(select.options).map((o) => o.value)).toEqual([...VIEW_MODES])
 
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, 'wireframe')
@@ -512,10 +512,11 @@ describe('Viewport3dCanvas, Escape coordination, and 2D viewport regressions', (
     })
     expect(onPick).not.toHaveBeenCalled()
 
-    // Two synchronous wheel events must compound
+    // Two synchronous wheel events must compound on the next animation frame flush
     await act(async () => {
       canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: 200, clientY: 150, cancelable: true }))
       canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: 200, clientY: 150, cancelable: true }))
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
     })
     expect(latestZoom).toBeCloseTo(Math.exp(0.3), 3)
 

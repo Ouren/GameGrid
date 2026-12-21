@@ -65,7 +65,9 @@ export function TelemetryCard({ projectId }: { projectId: number }) {
       .then(async (res) => {
         if (!res.ok) return
         const next = (await res.json()) as ProjectTelemetrySummary
-        if (!controller.signal.aborted) setData(next)
+        if (!controller.signal.aborted && next?.live && next?.deltas && Array.isArray(next?.history)) {
+          setData(next)
+        }
       })
       .catch(() => undefined)
     return () => controller.abort()
@@ -80,8 +82,10 @@ export function TelemetryCard({ projectId }: { projectId: number }) {
         body: JSON.stringify({ projectId }),
       })
       if (res.ok) {
-        const payload = (await res.json()) as { summary: ProjectTelemetrySummary }
-        setData(payload.summary)
+        const payload = (await res.json()) as { summary?: ProjectTelemetrySummary }
+        if (payload?.summary?.live && payload.summary.deltas && Array.isArray(payload.summary.history)) {
+          setData(payload.summary)
+        }
       }
     } finally {
       setSaving(false)

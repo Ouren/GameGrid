@@ -2,9 +2,11 @@ import type { Payload } from 'payload'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { handleSyncNow, handleWriteCheck } from '@/tasks/httpSync'
+import { registerTracker, unregisterTracker } from '@/tasks/providers/registry'
+import { describeTracker } from '@/tasks/providers/tracker'
 import type { TaskProvider } from '@/tasks/providers/types'
 import { resolveConnectionRuntime, setTaskSyncRuntime } from '@/tasks/sync/runtime'
-import { createTaskSyncScheduler } from '@/tasks/sync/scheduler'
+import { createTaskSyncScheduler, type TaskSyncScheduler } from '@/tasks/sync/scheduler'
 
 function makeGithubProvider() {
   return {
@@ -24,6 +26,7 @@ function makeGithubProvider() {
 
 describe('per-connection tracker runtime resolution', () => {
   afterEach(() => {
+    unregisterTracker('linear')
     setTaskSyncRuntime(undefined)
   })
 
@@ -107,5 +110,51 @@ describe('per-connection tracker runtime resolution', () => {
     )
     expect(checkRes.status).toBe(503)
     expect(github.repoInfo).not.toHaveBeenCalled()
+  })
+
+  it('does not leak GitHub accounts to a registered non-GitHub tracker and shares the active scheduler', async () => {
+    const githubAccounts = vi.fn(async () => [{ accountId: 'gh-acc', kind: 'github', label: 'octocat', login: 'octocat', state: 'signed-in' as const }])
+    const github = makeGithubProvider()
+    const fakeScheduler = { tick: vi.fn(), syncNow: vi.fn(), stop: vi.fn(), runSerialized: (fn: () => Promise<unknown>) => fn() } as unknown as TaskSyncScheduler
+    setTaskSyncRuntime({ provider: github, accounts: githubAccounts, scheduler: fakeScheduler })
+
+    const linear = {
+      id: 'linear',
+      listRepos: vi.fn(async () => []),
+      listIssues: vi.fn(async () => ({ items: [], hasMore: false })),
+      listPulls: vi.fn(async () => ({ items: [], hasMore: false })),
+    } as unknown as TaskProvider & { listIssues: ReturnType<typeof vi.fn> }
+    registerTracker({ descriptor: describeTracker('linear'), provider: linear }, { replace: true })
+
+    const resolved = resolveConnectionRuntime({ provider: 'linear' })
+    expect(resolved?.provider).toBe(linear)
+    expect(resolved?.scheduler).toBe(fakeScheduler)
+    expect(await resolved?.accounts()).toEqual([])
+    expect(githubAccounts).not.toHaveBeenCalled()
+
+    const linearConn = {
+      id: 92,
+      project: 1,
+      provider: 'linear',
+      accountId: 'lin-acc-1',
+      mode: 'read-only',
+      pollSec: 60,
+      state: 'idle',
+      repos: [{ repoId: 10, fullName: 'team/game' }],
+      cursor: {},
+    }
+    const payload = {
+      find: vi.fn(async (args: { collection: string }) =>
+        args.collection === 'task-connections' ? { docs: [linearConn] } : { docs: [] },
+      ),
+      findByID: vi.fn(async () => linearConn),
+      update: vi.fn(async () => linearConn),
+    } as unknown as Payload
+
+    const scheduler = createTaskSyncScheduler({ payload, provider: github, accounts: githubAccounts })
+    await scheduler.tick()
+
+    expect(github.listIssues).not.toHaveBeenCalled()
+    expect(githubAccounts).not.toHaveBeenCalled()
   })
 })
