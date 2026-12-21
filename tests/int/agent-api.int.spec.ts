@@ -235,10 +235,9 @@ describe('Agent API /agent/v1/* security & contract', () => {
     // Unknown subpath -> 404
     expect((await dispatchAgentRequest(makeReq('/agent/v1/does-not-exist'), payload)).status).toBe(404)
 
-    // Non-GET/HEAD -> 405
+    // Non-GET/HEAD -> 405 from dispatchAgentRequest's route table (guardAgentRequest is auth/origin only)
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-      const denied = guardAgentRequest(makeReq('/agent/v1/status', { method }))
-      expect(denied?.status).toBe(405)
+      expect(guardAgentRequest(makeReq('/agent/v1/status', { method }))).toBeNull()
       expect((await dispatchAgentRequest(makeReq('/agent/v1/status', { method }), payload)).status).toBe(405)
     }
   })

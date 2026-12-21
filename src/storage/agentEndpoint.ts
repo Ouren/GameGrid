@@ -9,7 +9,7 @@ import path from 'node:path'
 
 import { validateLoopbackOrigin } from '@/agent/loopback'
 
-import { resolveUserDataDir } from './setupState'
+import { resolveUserDataDir, writeJsonFile } from './userDataFiles'
 
 export const AGENT_ACCESS_FILE = 'agent-access.json'
 export const AGENT_ENDPOINT_FILE = 'agent-endpoint.json'
@@ -58,29 +58,6 @@ export function agentEndpointPath(userDataDir?: string): string {
   return dir ? path.join(dir, AGENT_ENDPOINT_FILE) : ''
 }
 
-function atomicWrite(file: string, content: string, mode?: number): boolean {
-  const dir = path.dirname(file)
-  const tmp = path.join(dir, `${path.basename(file)}.${process.pid}.${Date.now()}.tmp`)
-  try {
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(tmp, content, mode !== undefined ? { encoding: 'utf8', mode } : 'utf8')
-    try {
-      fs.renameSync(tmp, file)
-    } catch {
-      fs.writeFileSync(file, content, mode !== undefined ? { encoding: 'utf8', mode } : 'utf8')
-    }
-    return true
-  } catch {
-    return false
-  } finally {
-    try {
-      if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true })
-    } catch {
-      // ignore temp cleanup errors
-    }
-  }
-}
-
 /** Reads `<userData>/agent-access.json`. Defaults to disabled (opt-in only). */
 export function readAgentAccess(userDataDir?: string): AgentAccessConfig {
   const file = agentAccessPath(userDataDir)
@@ -118,7 +95,7 @@ export function writeAgentAccess(
   }
   const file = agentAccessPath(userDataDir)
   if (!file) return { written: false, config }
-  return { written: atomicWrite(file, `${JSON.stringify(config, null, 2)}\n`), config }
+  return { written: writeJsonFile(file, config), config }
 }
 
 /** True when local read-only agent access is explicitly enabled (or forced in tests). */
@@ -140,7 +117,7 @@ export function isAgentWritesEnabled(userDataDir?: string): boolean {
 export function writeAgentEndpoint(info: AgentEndpointInfo, userDataDir?: string): boolean {
   const file = agentEndpointPath(userDataDir)
   if (!file) return false
-  return atomicWrite(file, `${JSON.stringify(info, null, 2)}\n`, 0o600)
+  return writeJsonFile(file, info, { mode: 0o600 })
 }
 
 /** Removes `<userData>/agent-endpoint.json` if present. */

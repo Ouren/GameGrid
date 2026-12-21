@@ -9,7 +9,7 @@ import type { EnginePathHint } from '@/lib/enginePaths'
 import type { FileKind } from '@/lib/fileKind'
 import type { BudgetEvaluation } from '@/model/budgets'
 import type { FileSpecs } from '@/model/fileSpecs'
-import type { VcsLockEntry } from '@/model/vcsLocks'
+import type { VcsLockEntry } from '@/model/vcsLockTypes'
 
 import { BudgetStrip } from './BudgetStrip'
 import { FactsCard, type FactsBlock } from './FactsCard'

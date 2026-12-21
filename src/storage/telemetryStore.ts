@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { resolveUserDataDir } from './setupState'
+import { resolveUserDataDir, writeJsonFile } from './userDataFiles'
 
 export const TELEMETRY_DIR = 'telemetry'
 export const MAX_TELEMETRY_POINTS = 200
@@ -32,29 +32,6 @@ function telemetryFilePath(projectId: number | string, userDataDir?: string): st
   const cleanId = String(projectId).replace(/[^0-9]/g, '')
   if (!dir || !cleanId) return ''
   return path.join(dir, TELEMETRY_DIR, `project-${cleanId}.json`)
-}
-
-function atomicWriteJson(file: string, data: unknown): boolean {
-  const dir = path.dirname(file)
-  const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`)
-  try {
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
-    try {
-      fs.renameSync(tmp, file)
-    } catch {
-      fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, 'utf8')
-    }
-    return true
-  } catch {
-    return false
-  } finally {
-    try {
-      if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true })
-    } catch {
-      // ignore
-    }
-  }
 }
 
 export function readTelemetryHistory(projectId: number | string, userDataDir?: string): TelemetryPoint[] {
@@ -97,7 +74,7 @@ export function appendTelemetryPoint(
   history.push(entry)
   const capped = history.length > MAX_TELEMETRY_POINTS ? history.slice(-MAX_TELEMETRY_POINTS) : history
   const file = telemetryFilePath(projectId, opts?.userDataDir)
-  if (file) atomicWriteJson(file, capped)
+  if (file) writeJsonFile(file, capped)
   return entry
 }
 

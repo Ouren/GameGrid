@@ -1,11 +1,13 @@
 /**
- * Single read-only dispatcher for `/agent/v1/*`.
- * Centralizes method/auth/origin enforcement, path routing, parameter validation, null-to-404
- * conversion, and sanitized 500 error handling behind one testable interface.
+ * Single declarative dispatcher for `/agent/v1/*`.
+ * Centralizes auth/origin guard invocation, path matching, HTTP method enforcement (`404` before
+ * `405`), `isAgentWritesEnabled()` gating (`403`), parameter validation, null-to-404 conversion,
+ * and sanitized 500 error handling behind one testable interface.
  */
 import type { Payload } from 'payload'
 
 import { parseGraphQuery } from '@/model/dependencyGraph'
+import { isAgentWritesEnabled } from '@/storage/agentEndpoint'
 
 import { agentJson, agentNotFound, guardAgentRequest } from './auth'
 import {
@@ -25,6 +27,7 @@ import { clampLimit, parsePositiveInt } from './sanitize'
 import { agentAddTag, agentCreateReviewQueue, agentDraftShipGateReport, agentListActions, agentUndoAction } from './writes'
 
 const VALID_NOTE_TARGETS = new Set(['assets', 'versions', 'tasks'])
+const ACTION_ID_RE = /^[A-Za-z0-9_-]+$/
 
 type OptionalIntResult = { ok: true; value: number | null } | { ok: false; error: string }
 
@@ -44,6 +47,200 @@ function resolveSegments(reqUrl: string, provided?: readonly string[]): string[]
   return rest.split('/').map((s) => s.trim()).filter(Boolean)
 }
 
+interface RouteContext {
+  payload: Payload
+  params: URLSearchParams
+  parts: readonly string[]
+  body: Record<string, unknown>
+}
+
+interface AgentRoute {
+  methods: readonly ('GET' | 'HEAD' | 'POST')[]
+  write?: true
+  match: (parts: readonly string[]) => boolean
+  handle: (ctx: RouteContext) => Promise<Response> | Response
+}
+
+const ROUTES: readonly AgentRoute[] = [
+  {
+    methods: ['GET', 'HEAD'],
+    match: (parts) => parts.length === 1 && parts[0] === 'status',
+    handle: async ({ payload }) => agentJson(await agentStatus(payload)),
+  },
+  {
+    methods: ['GET', 'HEAD'],
+    match: (parts) => parts.length === 1 && parts[0] === 'projects',
+    handle: async ({ payload }) => agentJson(await agentProjects(payload)),
+  },
+  {
+    methods: ['GET', 'HEAD'],
+    match: (parts) => parts.length === 2 && parts[0] === 'files' && parts[1] === 'search',
+    handle: async ({ payload, params }) => {
+      const projectId = parseOptionalPositiveIntParam(params, 'projectId')
+      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
+      return agentJson(
+        await agentSearchFiles(payload, {
+          q: params.get('q') ?? undefined,
+          projectId: projectId.value,
+          ext: params.get('ext') ?? undefined,
+          assetType: params.get('assetType') ?? undefined,
+          limit: clampLimit(params.get('limit'), 50, 100),
+        }),
+      )
+    },
+  },
+  {
+    methods: ['GET', 'HEAD'],
+    match: (parts) => parts.length === 2 && parts[0] === 'files',
+    handle: async ({ payload, parts }) => {
+      const fileId = parsePositiveInt(parts[1] ?? null)
+      if (fileId === null) return agentNotFound()
+      const result = await agentGetFile(payload, fileId)
+      return result ? agentJson(result) : agentNotFound()
+    },
+  },
+  {
+    methods: ['GET', 'HEAD'],
+    match: (parts) => parts.length === 3 && parts[0] === 'files' && parts[2] === 'graph',
+    handle: async ({ payload, params, parts }) => {
+      const fileId = parsePositiveInt(parts[1] ?? null)
+      if (fileId === null) return agentNotFound()
+      const parsed = parseGraphQuery(params)
+      if (!parsed.ok) return agentJson({ error: parsed.error }, 400)
+      const result = await agentDependencyGraph(payload, fileId, parsed.direction, parsed.maxDepth)
+      return result ? agentJson(result) : agentNotFound()
+    },
+  },
+  {
+    methods: ['GET', 'HEAD'],
+    match: (parts) => parts.length === 1 && parts[0] === 'assets',
+    handle: async ({ payload, params }) => {
+      const projectId = parseOptionalPositiveIntParam(params, 'projectId')
+      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
+      return agentJson(
+        await agentListAssets(payload, {
+          projectId: projectId.value,
+          status: params.get('status') ?? undefined,
+          limit: clampLimit(params.get('limit'), 50, 100),
+        }),
+      )
+    },
+  },
+  {
+    methods: ['GET', 'HEAD'],
+    match: (parts) => parts.length === 1 && parts[0] === 'versions',
+    handle: async ({ payload, params }) => {
+      const assetId = parseOptionalPositiveIntParam(params, 'assetId')
+      if (!assetId.ok) return agentJson({ error: assetId.error }, 400)
+      const projectId = parseOptionalPositiveIntParam(params, 'projectId')
+      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
+      return agentJson(
+        await agentListVersions(payload, {
+          assetId: assetId.value,
+          projectId: projectId.value,
+          reviewStatus: params.get('reviewStatus') ?? undefined,
+          limit: clampLimit(params.get('limit'), 50, 100),
+        }),
+      )
+    },
+  },
+  {
+    methods: ['GET', 'HEAD'],
+    match: (parts) => parts.length === 1 && parts[0] === 'review-summary',
+    handle: async ({ payload, params }) => {
+      const projectId = parseOptionalPositiveIntParam(params, 'projectId')
+      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
+      const result = await agentReviewSummary(payload, projectId.value)
+      return result ? agentJson(result) : agentNotFound()
+    },
+  },
+  {
+    methods: ['GET', 'HEAD'],
+    match: (parts) => parts.length === 1 && parts[0] === 'readiness',
+    handle: async ({ payload, params }) => {
+      const projectId = parseOptionalPositiveIntParam(params, 'projectId')
+      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
+      const levelFileId = parseOptionalPositiveIntParam(params, 'levelFileId')
+      if (!levelFileId.ok) return agentJson({ error: levelFileId.error }, 400)
+      const result = await agentLevelReadiness(payload, projectId.value, levelFileId.value)
+      return result ? agentJson(result) : agentNotFound()
+    },
+  },
+  {
+    methods: ['GET', 'HEAD'],
+    match: (parts) => parts.length === 1 && parts[0] === 'audits',
+    handle: async ({ payload, params }) => {
+      const projectId = parseOptionalPositiveIntParam(params, 'projectId')
+      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
+      const result = await agentListAudits(payload, projectId.value, params.get('auditId'))
+      return result ? agentJson(result) : agentNotFound()
+    },
+  },
+  {
+    methods: ['GET', 'HEAD'],
+    match: (parts) => parts.length === 1 && parts[0] === 'notes',
+    handle: async ({ payload, params }) => {
+      const targetType = params.get('targetType')
+      if (targetType && !VALID_NOTE_TARGETS.has(targetType)) {
+        return agentJson({ error: 'invalid targetType' }, 400)
+      }
+      const targetId = parseOptionalPositiveIntParam(params, 'targetId')
+      if (!targetId.ok) return agentJson({ error: targetId.error }, 400)
+      return agentJson(
+        await agentListNotes(payload, {
+          targetType,
+          targetId: targetId.value,
+          limit: clampLimit(params.get('limit'), 50, 100),
+        }),
+      )
+    },
+  },
+  {
+    methods: ['GET', 'HEAD'],
+    match: (parts) => parts.length === 1 && parts[0] === 'actions',
+    handle: ({ params }) => {
+      const out = agentListActions(clampLimit(params.get('limit'), 50, 200))
+      return agentJson(out.body, out.status)
+    },
+  },
+  {
+    methods: ['POST'],
+    write: true,
+    match: (parts) => parts.length === 1 && parts[0] === 'tags',
+    handle: async ({ payload, body }) => {
+      const out = await agentAddTag(payload, body)
+      return agentJson(out.body, out.status)
+    },
+  },
+  {
+    methods: ['POST'],
+    write: true,
+    match: (parts) => parts.length === 1 && parts[0] === 'review-queues',
+    handle: async ({ payload, body }) => {
+      const out = await agentCreateReviewQueue(payload, body)
+      return agentJson(out.body, out.status)
+    },
+  },
+  {
+    methods: ['POST'],
+    write: true,
+    match: (parts) => parts.length === 2 && parts[0] === 'ship-gate' && parts[1] === 'report',
+    handle: async ({ payload, body }) => {
+      const out = await agentDraftShipGateReport(payload, body)
+      return agentJson(out.body, out.status)
+    },
+  },
+  {
+    methods: ['POST'],
+    write: true,
+    match: (parts) => parts.length === 3 && parts[0] === 'actions' && ACTION_ID_RE.test(parts[1] ?? '') && parts[2] === 'undo',
+    handle: async ({ payload, parts }) => {
+      const out = await agentUndoAction(payload, parts[1] ?? '')
+      return agentJson(out.body, out.status)
+    },
+  },
+]
+
 /**
  * Handles any request under `/agent/v1/*`. Always runs `guardAgentRequest` before touching `payload`.
  */
@@ -56,161 +253,31 @@ export async function dispatchAgentRequest(
   if (denied) return denied
 
   const url = new URL(req.url)
-  const p = url.searchParams
+  const params = url.searchParams
   const parts = resolveSegments(req.url, segments)
   const label = parts.join('/') || 'unknown'
+  const method = req.method.toUpperCase()
+
+  const route = ROUTES.find((r) => r.match(parts))
+  if (!route) return agentNotFound()
+  if (!(route.methods as readonly string[]).includes(method)) {
+    return agentJson({ error: 'method not allowed' }, 405)
+  }
+  if (route.write && !isAgentWritesEnabled()) {
+    return agentJson({ error: 'agent writes are disabled' }, 403)
+  }
 
   try {
-    // /agent/v1/status
-    if (parts.length === 1 && parts[0] === 'status') {
-      return agentJson(await agentStatus(payload))
-    }
-
-    // /agent/v1/projects
-    if (parts.length === 1 && parts[0] === 'projects') {
-      return agentJson(await agentProjects(payload))
-    }
-
-    // /agent/v1/files/search
-    if (parts.length === 2 && parts[0] === 'files' && parts[1] === 'search') {
-      const projectId = parseOptionalPositiveIntParam(p, 'projectId')
-      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
-      return agentJson(
-        await agentSearchFiles(payload, {
-          q: p.get('q') ?? undefined,
-          projectId: projectId.value,
-          ext: p.get('ext') ?? undefined,
-          assetType: p.get('assetType') ?? undefined,
-          limit: clampLimit(p.get('limit'), 50, 100),
-        }),
-      )
-    }
-
-    // /agent/v1/files/:id
-    if (parts.length === 2 && parts[0] === 'files') {
-      const fileId = parsePositiveInt(parts[1] ?? null)
-      if (fileId === null) return agentNotFound()
-      const result = await agentGetFile(payload, fileId)
-      return result ? agentJson(result) : agentNotFound()
-    }
-
-    // /agent/v1/files/:id/graph
-    if (parts.length === 3 && parts[0] === 'files' && parts[2] === 'graph') {
-      const fileId = parsePositiveInt(parts[1] ?? null)
-      if (fileId === null) return agentNotFound()
-      const parsed = parseGraphQuery(p)
-      if (!parsed.ok) return agentJson({ error: parsed.error }, 400)
-      const result = await agentDependencyGraph(payload, fileId, parsed.direction, parsed.maxDepth)
-      return result ? agentJson(result) : agentNotFound()
-    }
-
-    // /agent/v1/assets
-    if (parts.length === 1 && parts[0] === 'assets') {
-      const projectId = parseOptionalPositiveIntParam(p, 'projectId')
-      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
-      return agentJson(
-        await agentListAssets(payload, {
-          projectId: projectId.value,
-          status: p.get('status') ?? undefined,
-          limit: clampLimit(p.get('limit'), 50, 100),
-        }),
-      )
-    }
-
-    // /agent/v1/versions
-    if (parts.length === 1 && parts[0] === 'versions') {
-      const assetId = parseOptionalPositiveIntParam(p, 'assetId')
-      if (!assetId.ok) return agentJson({ error: assetId.error }, 400)
-      const projectId = parseOptionalPositiveIntParam(p, 'projectId')
-      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
-      return agentJson(
-        await agentListVersions(payload, {
-          assetId: assetId.value,
-          projectId: projectId.value,
-          reviewStatus: p.get('reviewStatus') ?? undefined,
-          limit: clampLimit(p.get('limit'), 50, 100),
-        }),
-      )
-    }
-
-    // /agent/v1/review-summary
-    if (parts.length === 1 && parts[0] === 'review-summary') {
-      const projectId = parseOptionalPositiveIntParam(p, 'projectId')
-      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
-      const result = await agentReviewSummary(payload, projectId.value)
-      return result ? agentJson(result) : agentNotFound()
-    }
-
-    // /agent/v1/readiness
-    if (parts.length === 1 && parts[0] === 'readiness') {
-      const projectId = parseOptionalPositiveIntParam(p, 'projectId')
-      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
-      const levelFileId = parseOptionalPositiveIntParam(p, 'levelFileId')
-      if (!levelFileId.ok) return agentJson({ error: levelFileId.error }, 400)
-      const result = await agentLevelReadiness(payload, projectId.value, levelFileId.value)
-      return result ? agentJson(result) : agentNotFound()
-    }
-
-    // /agent/v1/audits
-    if (parts.length === 1 && parts[0] === 'audits') {
-      const projectId = parseOptionalPositiveIntParam(p, 'projectId')
-      if (!projectId.ok) return agentJson({ error: projectId.error }, 400)
-      const result = await agentListAudits(payload, projectId.value, p.get('auditId'))
-      return result ? agentJson(result) : agentNotFound()
-    }
-
-    // /agent/v1/notes
-    if (parts.length === 1 && parts[0] === 'notes') {
-      const targetType = p.get('targetType')
-      if (targetType && !VALID_NOTE_TARGETS.has(targetType)) {
-        return agentJson({ error: 'invalid targetType' }, 400)
-      }
-      const targetId = parseOptionalPositiveIntParam(p, 'targetId')
-      if (!targetId.ok) return agentJson({ error: targetId.error }, 400)
-      return agentJson(
-        await agentListNotes(payload, {
-          targetType,
-          targetId: targetId.value,
-          limit: clampLimit(p.get('limit'), 50, 100),
-        }),
-      )
-    }
-
-    // /agent/v1/actions (GET)
-    if (req.method.toUpperCase() === 'GET' && parts.length === 1 && parts[0] === 'actions') {
-      const out = agentListActions(clampLimit(p.get('limit'), 50, 200))
-      return agentJson(out.body, out.status)
-    }
-
-    // Scoped POST actions (already gated by isAgentWritesEnabled() inside guardAgentRequest)
-    if (req.method.toUpperCase() === 'POST') {
-      let jsonBody: Record<string, unknown> = {}
+    let body: Record<string, unknown> = {}
+    if (route.write) {
       try {
         const raw = (await req.json()) as unknown
-        if (raw && typeof raw === 'object' && !Array.isArray(raw)) jsonBody = raw as Record<string, unknown>
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) body = raw as Record<string, unknown>
       } catch {
         return agentJson({ error: 'invalid JSON body' }, 400)
       }
-
-      if (parts.length === 1 && parts[0] === 'tags') {
-        const out = await agentAddTag(payload, jsonBody)
-        return agentJson(out.body, out.status)
-      }
-      if (parts.length === 1 && parts[0] === 'review-queues') {
-        const out = await agentCreateReviewQueue(payload, jsonBody)
-        return agentJson(out.body, out.status)
-      }
-      if (parts.length === 2 && parts[0] === 'ship-gate' && parts[1] === 'report') {
-        const out = await agentDraftShipGateReport(payload, jsonBody)
-        return agentJson(out.body, out.status)
-      }
-      if (parts.length === 3 && parts[0] === 'actions' && parts[2] === 'undo') {
-        const out = await agentUndoAction(payload, parts[1] ?? '')
-        return agentJson(out.body, out.status)
-      }
     }
-
-    return agentNotFound()
+    return await route.handle({ payload, params, parts, body })
   } catch (e) {
     console.error(`[agent/${label}] error:`, e instanceof Error ? e.name : 'unknown')
     return agentJson({ error: 'internal error' }, 500)

@@ -8,13 +8,13 @@ import type { Payload } from 'payload'
 
 import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS } from '@/engine/image/exts'
 import type { MtlMaterialDef } from '@/engine/mesh/mtl'
-import type { PbrMaterialData, ScenePreviewEngine } from '@/engine/scene3d'
+import { createDefaultPbrMaterial } from '@/engine/scene3d'
 import type { UsdMaterialDef } from '@/engine/usd/parse'
 import { parsePbrTextureName } from '@/model/pbrSets'
 import { usesOf } from '@/model/references'
 
-import { imagePreviewUrl } from './godotRefs'
-import { detectNormalFormat } from './pbrSetMaterial'
+import { finalizePbrMaterialSource } from './pbrMaterial'
+import { imagePreviewUrl } from './scene3d'
 import type { MaterialSource, PreviewSource } from './types'
 
 type Id = string | number
@@ -35,44 +35,40 @@ const isLoadableImage = (f: FileRow): boolean => {
 }
 const basenameLower = (s: string): string => (s.replace(/\\/g, '/').split('/').pop() ?? s).toLowerCase()
 
-function defaultPbrBase(hasOrm = false): PbrMaterialData {
-  return {
-    materialType: hasOrm ? 'ORMMaterial3D' : 'StandardMaterial3D',
-    previewSupport: 'full',
-    albedoColor: [1, 1, 1, 1],
-    metallic: 0,
-    metallicSpecular: 0.5,
-    metallicTextureChannel: 2,
-    roughness: 0.75,
-    roughnessTextureChannel: 1,
-    normalEnabled: false,
-    normalScale: 1,
-    normalFormat: 'gl',
-    emissionEnabled: false,
-    emissionColor: [0, 0, 0],
-    emissionEnergy: 1,
-    emissionOperator: 'add',
-    aoEnabled: hasOrm,
-    aoLightAffect: 0,
-    aoTextureChannel: 0,
-    clearcoatEnabled: false,
-    clearcoat: 0,
-    clearcoatRoughness: 0.5,
-    rimEnabled: false,
-    rim: 0,
-    rimTint: 0.5,
-    transparency: 'disabled',
-    alphaScissorThreshold: 0.5,
-    cullMode: 'back',
-    shadingMode: 'per-pixel',
-    blendMode: 'mix',
-    uv1Scale: [1, 1, 1],
-    uv1Offset: [0, 0, 0],
-    uv1Triplanar: false,
-    textureFilter: 'linear-mipmap-aniso',
-    vertexColorUseAsAlbedo: false,
-    unsupportedFeatures: [],
+function resolveMappedMaterialTextures(
+  primaryMaps: Partial<Record<string, string>> | undefined,
+  anyDeclaredMaps: boolean,
+  files: readonly FileRow[],
+): { textures: MaterialSource['textures']; missingSlots: MaterialSource['missingSlots']; normalName?: string } {
+  const textures: MaterialSource['textures'] = {}
+  const missingSlots: MaterialSource['missingSlots'] = []
+  let normalName: string | undefined
+
+  if (primaryMaps) {
+    for (const [slot, rawRef] of Object.entries(primaryMaps)) {
+      if (!rawRef) continue
+      const match = matchTextureFile(rawRef, files)
+      if (!match || !isLoadableImage(match)) {
+        missingSlots.push({
+          slot,
+          rawPath: rawRef,
+          reason: !match ? 'texture file not found in project index' : 'format not loadable in browser preview',
+        })
+        continue
+      }
+      textures[slot] = { url: imagePreviewUrl(match), rawPath: match.relPath ?? match.name }
+      if (slot === 'normal') normalName = match.name
+    }
   }
+
+  // Only fall back to PBR filename matching when no material in the file declared explicit maps.
+  if (!anyDeclaredMaps && Object.keys(textures).length === 0 && files.length > 0) {
+    const cls = classifyLinkedTextures(files)
+    Object.assign(textures, cls.textures)
+    missingSlots.push(...cls.missingSlots)
+    normalName ??= cls.normalName
+  }
+  return { textures, missingSlots, normalName }
 }
 
 /**
@@ -176,35 +172,6 @@ async function resolveUsedImageFiles(payload: Payload, fileId: Id, limit = 64): 
   return out
 }
 
-function finalizePbrFromTextures(
-  engine: ScenePreviewEngine,
-  fileId: Id,
-  base: PbrMaterialData,
-  textures: MaterialSource['textures'],
-  missingSlots: MaterialSource['missingSlots'],
-  normalName?: string,
-): MaterialSource {
-  const hasOrm = Boolean(textures.orm)
-  const mat: PbrMaterialData = {
-    ...base,
-    materialType: hasOrm ? 'ORMMaterial3D' : base.materialType,
-    ...(textures.albedo ? { hasAlbedoTexture: true } : {}),
-    ...(textures.normal
-      ? { normalEnabled: true, normalFormat: normalName ? detectNormalFormat(normalName) : base.normalFormat ?? 'gl' }
-      : {}),
-    ...(textures.orm ? { metallic: 1, roughness: 1, aoEnabled: true } : {}),
-    ...(textures.metallic && !hasOrm ? { metallic: 1 } : {}),
-    ...(textures.roughness && !hasOrm ? { roughness: 1 } : {}),
-    ...(textures.ao ? { aoEnabled: true } : {}),
-    ...(textures.emission ? { emissionEnabled: true, emissionColor: base.emissionEnabled ? base.emissionColor : [1, 1, 1] } : {}),
-    ...(textures.height ? { heightEnabled: true, heightScale: base.heightScale ?? 0.08 } : {}),
-    ...(textures.opacity
-      ? { opacityMapEnabled: true, transparency: 'alpha', cullMode: 'disabled' }
-      : {}),
-  }
-  return { kind: 'material', engine, fileRecordId: fileId, material: mat, textures, missingSlots }
-}
-
 /** Builds a `MaterialSource` (`engine: 'mtl'`) for standalone Wavefront `.mtl` files. */
 export async function mtlMaterialSource(
   payload: Payload,
@@ -232,37 +199,13 @@ export async function mtlMaterialSource(
   const primary = defs[0]
   if (!primary && allFiles.length === 0) return null
 
-  const textures: MaterialSource['textures'] = {}
-  const missingSlots: MaterialSource['missingSlots'] = []
-  let normalName: string | undefined
-
-  if (primary?.maps) {
-    for (const [slot, rawRef] of Object.entries(primary.maps)) {
-      if (!rawRef) continue
-      const match = matchTextureFile(rawRef, allFiles)
-      if (!match || !isLoadableImage(match)) {
-        missingSlots.push({
-          slot,
-          rawPath: rawRef,
-          reason: !match ? 'texture file not found in project index' : 'format not loadable in browser preview',
-        })
-        continue
-      }
-      textures[slot] = { url: imagePreviewUrl(match), rawPath: match.relPath ?? match.name }
-      if (slot === 'normal') normalName = match.name
-    }
-  }
-
-  // Only fall back to PBR filename matching when no material in the file declared explicit maps.
   const anyDeclaredMaps = defs.some((d) => d.maps && Object.keys(d.maps).length > 0)
-  if (!anyDeclaredMaps && Object.keys(textures).length === 0 && allFiles.length > 0) {
-    const cls = classifyLinkedTextures(allFiles)
-    Object.assign(textures, cls.textures)
-    missingSlots.push(...cls.missingSlots)
-    normalName ??= cls.normalName
-  }
+  const { textures, missingSlots, normalName } = resolveMappedMaterialTextures(primary?.maps, anyDeclaredMaps, allFiles)
 
-  const base = defaultPbrBase(Boolean(textures.orm))
+  const base = createDefaultPbrMaterial({
+    materialType: textures.orm ? 'ORMMaterial3D' : 'StandardMaterial3D',
+    aoEnabled: Boolean(textures.orm),
+  })
   if (primary) {
     if (primary.diffuseColor) {
       base.albedoColor = [primary.diffuseColor[0], primary.diffuseColor[1], primary.diffuseColor[2], primary.opacity ?? 1]
@@ -307,7 +250,7 @@ export async function mtlMaterialSource(
     }
   }
 
-  return finalizePbrFromTextures('mtl', file.id, base, textures, missingSlots, normalName)
+  return finalizePbrMaterialSource('mtl', file.id, base, textures, missingSlots, normalName)
 }
 
 /** Builds a `MaterialSource` (`engine: 'usd'`) for OpenUSD files with `UsdPreviewSurface` or linked textures. */
@@ -322,36 +265,13 @@ export async function usdMaterialSource(
   const primary = defs[0]
   if (!primary && usedFiles.filter(isLoadableImage).length === 0) return null
 
-  const textures: MaterialSource['textures'] = {}
-  const missingSlots: MaterialSource['missingSlots'] = []
-  let normalName: string | undefined
-
-  if (primary?.maps) {
-    for (const [slot, rawRef] of Object.entries(primary.maps)) {
-      if (!rawRef) continue
-      const match = matchTextureFile(rawRef, usedFiles)
-      if (!match || !isLoadableImage(match)) {
-        missingSlots.push({
-          slot,
-          rawPath: rawRef,
-          reason: !match ? 'texture file not found in project index' : 'format not loadable in browser preview',
-        })
-        continue
-      }
-      textures[slot] = { url: imagePreviewUrl(match), rawPath: match.relPath ?? match.name }
-      if (slot === 'normal') normalName = match.name
-    }
-  }
-
   const anyDeclaredMaps = defs.some((d) => d.maps && Object.keys(d.maps).length > 0)
-  if (!anyDeclaredMaps && Object.keys(textures).length === 0 && usedFiles.length > 0) {
-    const cls = classifyLinkedTextures(usedFiles)
-    Object.assign(textures, cls.textures)
-    missingSlots.push(...cls.missingSlots)
-    normalName ??= cls.normalName
-  }
+  const { textures, missingSlots, normalName } = resolveMappedMaterialTextures(primary?.maps, anyDeclaredMaps, usedFiles)
 
-  const base = defaultPbrBase(Boolean(textures.orm))
+  const base = createDefaultPbrMaterial({
+    materialType: textures.orm ? 'ORMMaterial3D' : 'StandardMaterial3D',
+    aoEnabled: Boolean(textures.orm),
+  })
   if (primary) {
     if (primary.diffuseColor) {
       base.albedoColor = [primary.diffuseColor[0], primary.diffuseColor[1], primary.diffuseColor[2], primary.opacity ?? 1]
@@ -384,7 +304,7 @@ export async function usdMaterialSource(
     }
   }
 
-  return finalizePbrFromTextures('usd', file.id, base, textures, missingSlots, normalName)
+  return finalizePbrMaterialSource('usd', file.id, base, textures, missingSlots, normalName)
 }
 
 /** Builds a `MaterialSource` (`engine: 'blender'`) when at least one external PBR texture resolves. */
@@ -397,10 +317,13 @@ export async function blenderMaterialSource(
   if (usedFiles.length === 0) return null
   const cls = classifyLinkedTextures(usedFiles)
   if (cls.matchedCount === 0) return null
-  return finalizePbrFromTextures(
+  return finalizePbrMaterialSource(
     'blender',
     file.id,
-    defaultPbrBase(cls.hasOrm),
+    createDefaultPbrMaterial({
+      materialType: cls.hasOrm ? 'ORMMaterial3D' : 'StandardMaterial3D',
+      aoEnabled: cls.hasOrm,
+    }),
     cls.textures,
     cls.missingSlots,
     cls.normalName,

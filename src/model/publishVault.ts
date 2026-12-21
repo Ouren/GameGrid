@@ -15,6 +15,7 @@ import {
   MAX_VAULT_SINGLE_FILE_BYTES,
   prunePublishVault,
   readPublishVaultConfig,
+  readVaultBlob,
   restoreVaultCopy,
   captureVaultBlob,
   writePublishVaultConfig,
@@ -32,6 +33,7 @@ export {
   listPublishVaultEntries,
   prunePublishVault,
   readPublishVaultConfig,
+  readVaultBlob,
   writePublishVaultConfig,
 }
 

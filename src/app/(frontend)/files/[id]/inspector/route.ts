@@ -9,8 +9,7 @@ import { effectiveTags, versionsForFile } from '@/model'
 import type { BudgetEvaluation } from '@/model/budgets'
 import { loadFileInspection } from '@/model/fileInspection'
 import type { FileSpecs } from '@/model/fileSpecs'
-import type { VcsLockEntry } from '@/model/vcsLocks'
-import { getLocksForFiles } from '@/model/vcsLocksService'
+import { getLocksForFiles, type VcsLockEntry } from '@/model/vcsLocks'
 
 export const dynamic = 'force-dynamic'
 

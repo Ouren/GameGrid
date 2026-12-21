@@ -369,6 +369,11 @@ describe('UE AssetRegistry & FileSpecs & Budgets', () => {
       expect(ue({ ...dxt1, width: 64, height: 64, depth: 64 }, 'VolumeTexture').estimatedVramBytes).toBe(Math.round(((64 * 64 * 64) / 2) * (8 / 7)))
       // A layer count multiplies, with a plain chain per layer.
       expect(ue({ ...dxt1, width: 64, height: 64, depth: 4 }, 'Texture2DArray').estimatedVramBytes).toBe(withMips((64 * 64 * 0.5) * 4))
+      // Pre-baked naive estimatedVramBytes must not shadow assetClass context or hasAlpha.
+      expect(ue({ pixelFormat: 'PF_DXT1', width: 512, height: 512, estimatedVramBytes: 123 }, 'TextureCube').estimatedVramBytes).toBe(
+        withMips(512 * 512 * 0.5 * 6),
+      )
+      expect(ue({ compressionSettings: 'TC_Default', hasAlpha: true, estimatedVramBytes: 123 }).estimatedVramBytes).toBe(withMips(PIXELS))
     })
 
     it('handles mip counts, block rounding and the other format names an image analyzer reports', () => {

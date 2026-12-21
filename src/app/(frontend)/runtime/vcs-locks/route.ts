@@ -4,7 +4,7 @@
  */
 import { getRequestProject } from '@/components/app/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
-import { getProjectVcsLocks } from '@/model/vcsLocksService'
+import { getProjectVcsLocks } from '@/model/vcsLocks'
 
 export const dynamic = 'force-dynamic'
 

@@ -5,7 +5,9 @@
  */
 import type { Payload } from 'payload'
 
+import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS } from '@/engine/image/exts'
 import {
+  createDefaultPbrMaterial,
   MAX_SCENE_NESTING_DEPTH,
   MAX_SCENE_TOTAL_NODES,
   MAX_SCENE_TOTAL_SUBSCENES,
@@ -14,6 +16,8 @@ import {
 } from '@/engine/scene3d'
 import type { UnityPbrMaterialData, UnityPrimitiveKind, UnityScene3dData } from '@/engine/unity/scene3d'
 import { usesOf } from '@/model/references'
+
+import { detectNormalFormat } from './pbrMaterial'
 
 import {
   createMissingTracker,
@@ -33,35 +37,23 @@ import type {
   SceneResolvedNode,
 } from './types'
 
-const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'dib', 'tga', 'targa', 'pcx', 'dds', 'tif', 'tiff', 'svg'])
+const IMAGE_EXTS = new Set([...BROWSER_IMAGE_EXTS, ...DECODED_IMAGE_EXTS])
 const texUrl = (f: FileRow) => imagePreviewUrl(f)
 
-function toNeutralPbr(m: UnityPbrMaterialData): PbrMaterialData {
-  return {
-    materialType: 'StandardMaterial3D',
-    previewSupport: 'full',
+function toNeutralPbr(m: UnityPbrMaterialData, normalName?: string): PbrMaterialData {
+  return createDefaultPbrMaterial({
     albedoColor: m.baseColor,
     ...(m.albedoGuid ? { hasAlbedoTexture: true } : {}),
     metallic: m.metallicGuid ? 1 : m.metallic,
-    metallicSpecular: 0.5,
     metallicTextureChannel: 0,
     roughness: m.roughness,
     roughnessTextureChannel: 0,
     normalEnabled: Boolean(m.normalGuid),
     normalScale: m.normalScale,
+    normalFormat: normalName ? detectNormalFormat(normalName) : 'gl',
     emissionEnabled: m.emissionEnabled,
     emissionColor: m.emissionColor,
-    emissionEnergy: 1,
-    emissionOperator: 'add',
     aoEnabled: Boolean(m.aoGuid),
-    aoLightAffect: 0,
-    aoTextureChannel: 0,
-    clearcoatEnabled: false,
-    clearcoat: 0,
-    clearcoatRoughness: 0.5,
-    rimEnabled: false,
-    rim: 1,
-    rimTint: 0.5,
     ...(m.heightGuid
       ? { heightEnabled: true, heightScale: m.heightScale ?? 0.04 }
       : {}),
@@ -94,16 +86,8 @@ function toNeutralPbr(m: UnityPbrMaterialData): PbrMaterialData {
       : {}),
     transparency: m.transparent ? 'alpha' : m.alphaCutoff !== undefined ? 'alpha-scissor' : 'disabled',
     alphaScissorThreshold: m.alphaCutoff ?? 0.5,
-    cullMode: 'back',
-    shadingMode: 'per-pixel',
-    blendMode: 'mix',
-    uv1Scale: [1, 1, 1],
-    uv1Offset: [0, 0, 0],
-    uv1Triplanar: false,
     textureFilter: 'linear-mipmap',
-    vertexColorUseAsAlbedo: false,
-    unsupportedFeatures: [],
-  }
+  })
 }
 
 function toNeutralPrimitive(kind: UnityPrimitiveKind): ScenePrimitiveMesh {
@@ -160,11 +144,13 @@ export async function unityMaterialSource(
   resolveTex('anisotropy', uMat.anisotropyGuid)
   resolveTex('sheen', uMat.sheenGuid)
 
+  const normalName = uMat.normalGuid ? byGuid.get(uMat.normalGuid.toLowerCase())?.name : undefined
+
   return {
     kind: 'material',
     engine: 'unity',
     fileRecordId: rootFile.id,
-    material: toNeutralPbr(uMat),
+    material: toNeutralPbr(uMat, normalName),
     textures,
     missingSlots,
   }

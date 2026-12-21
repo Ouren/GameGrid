@@ -17,7 +17,7 @@ import {
   markAgentAuditUndone,
 } from '@/storage/agentAuditLog'
 
-import { parsePositiveInt } from './sanitize'
+import { cleanUntrustedText, parsePositiveInt } from './sanitize'
 
 export interface AgentWriteOutcome {
   status: number
@@ -26,15 +26,6 @@ export interface AgentWriteOutcome {
 
 const VALID_TAG_TARGETS = new Set(['files', 'assets', 'versions'] as const)
 type TagTargetType = 'files' | 'assets' | 'versions'
-
-function cleanText(raw: unknown, maxLen: number): string {
-  return String(raw ?? '')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
-    .replace(/[\u202a-\u202e\u2066-\u2069\u200e\u200f]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxLen)
-}
 
 export function agentListActions(limit = 50, userDataDir?: string): AgentWriteOutcome {
   return { status: 200, body: { actions: listAgentAuditEntries(limit, userDataDir) } }
@@ -57,11 +48,11 @@ export async function agentAddTag(
   if (targetId === null) {
     return { status: 400, body: { error: 'targetId must be a positive integer' } }
   }
-  const tagName = normalizeTagName(cleanText(input.tag, 64))
+  const tagName = normalizeTagName(cleanUntrustedText(input.tag, 64))
   if (!tagName) {
     return { status: 400, body: { error: 'tag is required' } }
   }
-  const reason = cleanText(input.reason ?? 'Added by local agent', 200)
+  const reason = cleanUntrustedText(input.reason ?? 'Added by local agent', 200)
   const dryRun = input.dryRun === true
 
   const targetDoc = await payload
@@ -179,7 +170,7 @@ export async function agentCreateReviewQueue(
   const project = await payload.findByID({ collection: 'projects', id: rawProjectId, depth: 0 }).catch(() => null)
   if (!project) return { status: 404, body: { error: 'project not found' } }
 
-  const name = cleanText(input.name ?? 'Agent review queue', 120)
+  const name = cleanUntrustedText(input.name ?? 'Agent review queue', 120)
   if (!name) return { status: 400, body: { error: 'name is required' } }
   const dryRun = input.dryRun === true
 
@@ -360,7 +351,7 @@ export async function agentUndoAction(
   actionId: string,
   userDataDir?: string,
 ): Promise<AgentWriteOutcome> {
-  const cleanId = cleanText(actionId, 64)
+  const cleanId = cleanUntrustedText(actionId, 64)
   const entry = getAgentAuditEntry(cleanId, userDataDir)
   if (!entry) return { status: 404, body: { error: 'action not found' } }
   if (entry.undoneAt) return { status: 409, body: { error: 'action already undone' } }

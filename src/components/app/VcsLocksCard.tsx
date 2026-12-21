@@ -4,7 +4,7 @@ import { Badge, Button, Group, Paper, Text, Title } from '@mantine/core'
 import Link from 'next/link'
 import React, { useEffect, useState } from 'react'
 
-import { VCS_PROVIDER_LABELS, type VcsLocksSnapshot } from '@/model/vcsLocks'
+import { VCS_PROVIDER_LABELS, type VcsLocksSnapshot } from '@/model/vcsLockTypes'
 
 import { GameIcon } from './GameIcon'
 import { VcsLockBadge } from './VcsLockBadge'

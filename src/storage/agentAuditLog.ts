@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { resolveUserDataDir } from './setupState'
+import { atomicWriteFile, resolveUserDataDir } from './userDataFiles'
 
 export const AGENT_AUDIT_LOG_FILE = 'agent-audit-log.jsonl'
 export const MAX_AGENT_AUDIT_ENTRIES = 1000
@@ -64,28 +64,9 @@ function readAll(userDataDir?: string): AgentAuditEntry[] {
 function writeAll(entries: readonly AgentAuditEntry[], userDataDir?: string): boolean {
   const file = agentAuditLogPath(userDataDir)
   if (!file) return false
-  const dir = path.dirname(file)
-  const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`)
   const capped = entries.length > MAX_AGENT_AUDIT_ENTRIES ? entries.slice(-MAX_AGENT_AUDIT_ENTRIES) : entries
   const content = capped.map((e) => JSON.stringify(e)).join('\n') + (capped.length ? '\n' : '')
-  try {
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(tmp, content, 'utf8')
-    try {
-      fs.renameSync(tmp, file)
-    } catch {
-      fs.writeFileSync(file, content, 'utf8')
-    }
-    return true
-  } catch {
-    return false
-  } finally {
-    try {
-      if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true })
-    } catch {
-      // ignore
-    }
-  }
+  return atomicWriteFile(file, content)
 }
 
 export function appendAgentAuditEntry(

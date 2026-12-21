@@ -85,47 +85,33 @@ export interface HttpAgentClientOptions extends ResolveEndpointOptions {
 export function createHttpAgentClient(opts: HttpAgentClientOptions = {}): AgentClient {
   const fetchFn = opts.fetchFn ?? fetch
   const timeoutMs = opts.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS
+
+  async function requestJson(method: 'GET' | 'POST', pathAndQuery: string, body?: unknown): Promise<unknown> {
+    const { url, token } = resolveAgentEndpoint(opts)
+    const res = await fetchFn(`${url}${pathAndQuery}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+        ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(method === 'POST' ? { body: JSON.stringify(body ?? {}) } : {}),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (res.status === 404) {
+      throw new Error('GameGrid refused the request (endpoint disabled, not found, or token expired). Verify Settings > Connections > Local agents (MCP).')
+    }
+    if (method === 'POST' && res.status === 403) {
+      throw new Error('GameGrid refused the write because scoped agent writes are disabled in Settings > Connections > Local agents (MCP).')
+    }
+    if (!res.ok) {
+      throw new Error(`GameGrid returned HTTP ${res.status}.`)
+    }
+    return res.json()
+  }
+
   return {
-    async getJson(pathAndQuery: string): Promise<unknown> {
-      const { url, token } = resolveAgentEndpoint(opts)
-      const res = await fetchFn(`${url}${pathAndQuery}`, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/json',
-        },
-        signal: AbortSignal.timeout(timeoutMs),
-      })
-      if (res.status === 404) {
-        throw new Error('GameGrid refused the request (endpoint disabled, not found, or token expired). Verify Settings > Connections > Local agents (MCP).')
-      }
-      if (!res.ok) {
-        throw new Error(`GameGrid returned HTTP ${res.status}.`)
-      }
-      return res.json()
-    },
-    async postJson(path: string, body: unknown): Promise<unknown> {
-      const { url, token } = resolveAgentEndpoint(opts)
-      const res = await fetchFn(`${url}${path}`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body ?? {}),
-        signal: AbortSignal.timeout(timeoutMs),
-      })
-      if (res.status === 404) {
-        throw new Error('GameGrid refused the request (endpoint disabled, not found, or token expired). Verify Settings > Connections > Local agents (MCP).')
-      }
-      if (res.status === 403) {
-        throw new Error('GameGrid refused the write because scoped agent writes are disabled in Settings > Connections > Local agents (MCP).')
-      }
-      if (!res.ok) {
-        throw new Error(`GameGrid returned HTTP ${res.status}.`)
-      }
-      return res.json()
-    },
+    getJson: (pathAndQuery) => requestJson('GET', pathAndQuery),
+    postJson: (path, body) => requestJson('POST', path, body),
   }
 }

@@ -10,7 +10,7 @@ import path from 'node:path'
 
 import { isCodeFile } from '../lib/codeFiles'
 import { assertRelPath, currentOs, rootFor } from './paths'
-import { resolveUserDataDir } from './setupState'
+import { atomicWriteFile, resolveUserDataDir } from './userDataFiles'
 import type { FolderSource } from './types'
 
 export const PUBLISH_VAULT_DIR = 'publish-vault'
@@ -91,29 +91,6 @@ function blobPath(sha256: string, userDataDir?: string): string {
   return path.join(root, 'blobs', sha256.slice(0, 2), sha256)
 }
 
-function atomicWriteBytes(file: string, data: string | Uint8Array): boolean {
-  const dir = path.dirname(file)
-  const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`)
-  try {
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(tmp, data)
-    try {
-      fs.renameSync(tmp, file)
-    } catch {
-      fs.writeFileSync(file, data)
-    }
-    return true
-  } catch {
-    return false
-  } finally {
-    try {
-      if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true })
-    } catch {
-      // ignore temp cleanup errors
-    }
-  }
-}
-
 export function readPublishVaultConfig(userDataDir?: string): PublishVaultConfig {
   const file = configPath(userDataDir)
   if (!file || !fs.existsSync(file)) return { ...DEFAULT_CONFIG }
@@ -145,7 +122,7 @@ export function writePublishVaultConfig(
     updatedAt: new Date().toISOString(),
   }
   const file = configPath(userDataDir)
-  if (file) atomicWriteBytes(file, `${JSON.stringify(next, null, 2)}\n`)
+  if (file) atomicWriteFile(file, `${JSON.stringify(next, null, 2)}\n`)
   return next
 }
 
@@ -185,7 +162,7 @@ function readIndex(userDataDir?: string): PublishVaultIndex {
 function writeIndex(index: PublishVaultIndex, userDataDir?: string): boolean {
   const file = indexPath(userDataDir)
   if (!file) return false
-  return atomicWriteBytes(file, `${JSON.stringify(index, null, 2)}\n`)
+  return atomicWriteFile(file, `${JSON.stringify(index, null, 2)}\n`)
 }
 
 function computeBlobUsage(entries: readonly PublishVaultRecord[], userDataDir?: string): { usedBytes: number; uniqueBlobs: number } {
@@ -308,7 +285,7 @@ export function captureVaultBlob(input: CaptureVaultInput, userDataDir?: string)
   if (!bp) return { captured: false, reason: 'no-vault-dir' }
 
   if (!fs.existsSync(bp)) {
-    if (!atomicWriteBytes(bp, input.bytes)) {
+    if (!atomicWriteFile(bp, input.bytes)) {
       return { captured: false, reason: 'write-failed' }
     }
   }

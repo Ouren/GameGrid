@@ -11,13 +11,16 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { VcsLockBadge } from '@/components/app/VcsLockBadge'
 import {
   cleanVcsText,
+  clearVcsLocksCache,
+  createVcsLockResolver,
+  getLocksForFiles,
+  getProjectVcsLocks,
   indexVcsLocks,
   normalizeLockRelPath,
   parseGitLfsLocks,
   parsePerforceZtagOpened,
   parsePlasticLocks,
 } from '@/model/vcsLocks'
-import { clearVcsLocksCache, getLocksForFiles, getProjectVcsLocks } from '@/model/vcsLocksService'
 import { currentOs } from '@/storage'
 import { identityKey } from '@/storage/paths'
 import { detectVcsLockMarkers, scanSourceVcsLocks, type VcsCommandRunner } from '@/storage/vcsLocks'
@@ -307,5 +310,44 @@ describe('vcsLocksService DB resolution & badge rendering', () => {
     expect(html).toContain('Locked: maya')
     expect(html).toContain('Git LFS')
     expect(html).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u)
+  })
+
+  it('caches scans within TTL, expires after TTL, bypasses on refresh, and deduplicates concurrent inflight scans', async () => {
+    const dir = path.join(sandboxRoot, 'db-cache')
+    fs.mkdirSync(path.join(dir, '.git'), { recursive: true })
+    fs.writeFileSync(path.join(dir, '.gitattributes'), '*.glb filter=lfs diff=lfs merge=lfs -text\n', 'utf8')
+
+    const proj = await payload.create({ collection: 'projects', data: { name: 'VcsCacheProj' } })
+    await payload.create({
+      collection: 'folder-sources',
+      data: { name: 'CacheArt', project: proj.id, mappings: { [currentOs()]: dir }, caseSensitive: 'auto' },
+    })
+
+    let nowMs = 1_000_000
+    let calls = 0
+    const runCmd: VcsCommandRunner = async () => {
+      calls++
+      await new Promise((r) => setTimeout(r, 25))
+      return { ok: true, stdout: '[]', stderr: '', code: 0 }
+    }
+
+    const resolver = createVcsLockResolver({ runCmd, now: () => nowMs, ttlMs: 20_000 })
+    // Concurrent singleflight: both calls share one underlying scan.
+    await Promise.all([resolver.getProjectVcsLocks(payload, proj.id), resolver.getProjectVcsLocks(payload, proj.id)])
+    expect(calls).toBe(1)
+
+    // Within TTL -> cache hit.
+    nowMs += 10_000
+    await resolver.getProjectVcsLocks(payload, proj.id)
+    expect(calls).toBe(1)
+
+    // Explicit refresh -> bypasses cache.
+    await resolver.getProjectVcsLocks(payload, proj.id, { refresh: true })
+    expect(calls).toBe(2)
+
+    // Past TTL -> re-scans.
+    nowMs += 25_000
+    await resolver.getProjectVcsLocks(payload, proj.id)
+    expect(calls).toBe(3)
   })
 })

@@ -1,7 +1,7 @@
 import { Badge } from '@mantine/core'
 import React from 'react'
 
-import { VCS_PROVIDER_LABELS, type VcsLockEntry } from '@/model/vcsLocks'
+import { VCS_PROVIDER_LABELS, type VcsLockEntry } from '@/model/vcsLockTypes'
 
 export function VcsLockBadge({ lock }: { lock: VcsLockEntry }) {
   const providerLabel = VCS_PROVIDER_LABELS[lock.provider] ?? lock.provider

@@ -18,8 +18,7 @@ import { fieldDefsFor, loadNotes, loadTaskData } from '@/components/app/serverHe
 import { SplitPane } from '@/components/app/SplitPane'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { loadAssetActivity } from '@/model/assetActivity'
-import type { VcsLockEntry } from '@/model/vcsLocks'
-import { getLocksForFiles } from '@/model/vcsLocksService'
+import { getLocksForFiles, type VcsLockEntry } from '@/model/vcsLocks'
 import { loadAssetVersionProgression } from '@/model/versionProgression'
 import React from 'react'
 

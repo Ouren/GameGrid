@@ -13,11 +13,11 @@ import {
   listPublishVaultEntries,
   prunePublishVault,
   readPublishVaultConfig,
+  readVaultBlob,
   restorePublishToCopy,
   writePublishVaultConfig,
 } from '@/model/publishVault'
 import { assertSameOrigin } from '@/runtime/http'
-import { readVaultBlob } from '@/storage/publishVault'
 
 export const dynamic = 'force-dynamic'
 

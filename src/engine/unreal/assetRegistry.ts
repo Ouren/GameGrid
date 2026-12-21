@@ -7,6 +7,8 @@
  * rather than failing the parent package summary.
  */
 
+import { estimateVramBytes } from '../image/vram'
+
 export const UNREAL_AR_MAX_BYTES = 512 * 1024
 
 const MAX_OBJECTS = 64
@@ -358,20 +360,21 @@ function tryParseAt(bytes: Uint8Array, startOffset: number): ParsedAssetRegistry
   }
 
   if (specs.width !== undefined && specs.height !== undefined) {
-    const vram = estimateUnrealTextureVram(
-      specs.width,
-      specs.height,
-      specs.pixelFormat ?? specs.compressionSettings,
-      specs.mipGenSettings === 'TMGS_NoMipmaps' ? 1 : specs.numMips,
-    )
+    const vram = estimateVramBytes(specs.width, specs.height, {
+      pixelFormat: specs.pixelFormat,
+      compressionSettings: specs.compressionSettings,
+      hasAlpha: specs.hasAlpha,
+      depth: specs.depth,
+      mipmaps: specs.mipGenSettings === 'TMGS_NoMipmaps' ? false : specs.numMips,
+    })
     if (vram !== undefined) specs.estimatedVramBytes = vram
   }
   return { specs, rawImportPaths }
 }
 
 /**
- * Estimates GPU VRAM footprint for an Unreal Texture2D from its dimensions, pixel format
- * (`PF_*` / `TC_*`), and mip count.
+ * Estimates GPU VRAM footprint for an Unreal texture by delegating to the unified
+ * `estimateVramBytes` calculator (`src/engine/image/vram.ts`).
  */
 export function estimateUnrealTextureVram(
   width: number,
@@ -379,24 +382,10 @@ export function estimateUnrealTextureVram(
   format?: string,
   numMips?: number,
 ): number | undefined {
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return undefined
-  const f = (format ?? '').toUpperCase()
-  let bpp = 4
-  if (/DXT1|BC1|BC4/.test(f)) bpp = 0.5
-  else if (/DXT5|BC3|BC5|BC6H|BC7|TC_NORMALMAP|PF_G8\b/.test(f)) bpp = 1
-  else if (/FLOATRGBA|R16G16B16A16/.test(f)) bpp = 8
-  else if (/TC_DEFAULT/.test(f)) bpp = 0.5
-  else if (/PF_G16\b|R16F/.test(f)) bpp = 2
-  const baseBytes = width * height * bpp
-  if (numMips === 1) return Math.round(baseBytes)
-  if (numMips !== undefined && numMips > 1) {
-    let total = 0
-    for (let i = 0; i < Math.min(numMips, 16); i++) {
-      total += Math.max(1, width >> i) * Math.max(1, height >> i) * bpp
-    }
-    return Math.round(total)
-  }
-  return Math.round(baseBytes * (4 / 3))
+  return estimateVramBytes(width, height, {
+    compression: format,
+    mipmaps: numMips === 1 ? false : numMips,
+  })
 }
 
 /**

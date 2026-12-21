@@ -118,6 +118,51 @@ export interface PbrMaterialData {
   unsupportedFeatures: string[]
 }
 
+/**
+ * Canonical engine-neutral PBR material defaults shared across Godot, Unity, PBR texture sets,
+ * Wavefront `.mtl`, OpenUSD, and Blender Material Preview builders.
+ */
+export function createDefaultPbrMaterial(overrides: Partial<PbrMaterialData> = {}): PbrMaterialData {
+  return {
+    materialType: 'StandardMaterial3D',
+    previewSupport: 'full',
+    albedoColor: [1, 1, 1, 1],
+    metallic: 0,
+    metallicSpecular: 0.5,
+    metallicTextureChannel: 2,
+    roughness: 0.75,
+    roughnessTextureChannel: 1,
+    normalEnabled: false,
+    normalScale: 1,
+    normalFormat: 'gl',
+    emissionEnabled: false,
+    emissionColor: [0, 0, 0],
+    emissionEnergy: 1,
+    emissionOperator: 'add',
+    aoEnabled: false,
+    aoLightAffect: 0,
+    aoTextureChannel: 0,
+    clearcoatEnabled: false,
+    clearcoat: 0,
+    clearcoatRoughness: 0.5,
+    rimEnabled: false,
+    rim: 0,
+    rimTint: 0.5,
+    transparency: 'disabled',
+    alphaScissorThreshold: 0.5,
+    cullMode: 'back',
+    shadingMode: 'per-pixel',
+    blendMode: 'mix',
+    uv1Scale: [1, 1, 1],
+    uv1Offset: [0, 0, 0],
+    uv1Triplanar: false,
+    textureFilter: 'linear-mipmap-aniso',
+    vertexColorUseAsAlbedo: false,
+    unsupportedFeatures: [],
+    ...overrides,
+  }
+}
+
 export interface CanvasMaterialData {
   materialType: 'CanvasItemMaterial'
   previewSupport: 'full'

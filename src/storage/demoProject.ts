@@ -10,7 +10,7 @@ import path from 'node:path'
 import { buildDemoEntries } from '@/model/demoManifest'
 
 import { APP_DATA_MESSAGE, rootHoldsAppData } from './appData'
-import { resolveUserDataDir } from './setupState'
+import { resolveUserDataDir } from './userDataFiles'
 
 export const DEMO_FOLDER_NAME = 'GameGrid-Demo'
 
