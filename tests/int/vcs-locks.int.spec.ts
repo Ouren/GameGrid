@@ -255,7 +255,7 @@ describe('vcsLocks storage scanner & marker fast-path', () => {
   })
 })
 
-describe('vcsLocksService DB resolution & badge rendering', () => {
+describe('vcsLocks DB resolution & badge rendering', () => {
   it('resolves lock relPaths to indexed file IDs and renders VcsLockBadge without emojis', async () => {
     const dir = path.join(sandboxRoot, 'db-resolve')
     fs.mkdirSync(path.join(dir, '.git'), { recursive: true })

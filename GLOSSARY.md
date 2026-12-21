@@ -49,7 +49,7 @@ A self-contained offline HTML5 screening bundle exported from a Review Queue and
 _Avoid_: html export, reply json
 
 **Local Agent Interface**:
-The opt-in, read-only loopback channel through which local assistants and command-line tools inspect project status, files, dependencies, readiness, and audits without accessing folder mappings, local disk paths, code contents, or tracker credentials.
+The opt-in loopback channel (read-only by default, with opt-in audited scoped writes) through which local assistants and command-line tools inspect project status, files, dependencies, readiness, and audits without accessing folder mappings, local disk paths, code contents, or tracker credentials.
 _Avoid_: agent API, MCP endpoint
 
 **Dependency Graph**:

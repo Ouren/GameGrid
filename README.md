@@ -49,7 +49,7 @@ GameGrid reads native project and asset formats directly through its own clean-r
 | **Quake & TrenchBroom** | `.map`, `.wad`, `palette.lmp` | Textured 3D `.map` fly/orbit preview with Valve 220 UVs, entity inspector & picking, WAD texture sheets, and FuncGodot map/scene links ([engine notes](docs/engines/)). |
 | **3D, 2D, audio, video & fonts** | glTF/GLB (`EXT_meshopt_compression`), FBX, OBJ/MTL, DAE, STL, PLY; PNG, JPEG, WebP, GIF, SVG, TGA, BMP, DDS, PCX, TIFF, HDR/EXR, KTX2, PSD/PSB, Aseprite (`.ase`/`.aseprite`); WAV/RF64/BWF, Ogg/Opus, MP3, FLAC, M4A, AIFF; MP4/M4V/WebM/MOV; TTF/OTF/WOFF/WOFF2 | 3D stats/rigs/animations/wireframe & Material Ball, channel isolation & `Tile 2x2`, DDS mips/cubemaps, tone-mapped HDR/EXR, bounded header specs for KTX2/PSD/Aseprite, audio waveforms/loop & cue points, and font specimens. |
 
-Code and script source files (`.cs`, `.gd`, `.cpp`, `.gml`, `.glsl`, `.hlsl`, `.usf`) are fingerprinted for change tracking only and are never parsed or previewed.
+Code and script source files (`.cs`, `.gd`, `.cpp`, `.gml`, `.glsl`, `.hlsl`, `.usf`) are never parsed by analyzers, served on `/files/:id/raw`, or exposed to agents — they can only be viewed read-only inside GameGrid's bounded, sandboxed text viewer.
 
 ---
 
@@ -116,6 +116,7 @@ Full details are in [CHANGELOG.md](CHANGELOG.md).
 
 | Release | Date | Highlights |
 |---|---|---|
+| **v1.5.0** | 2026-12-20 | Read-only loopback **`/agent/v1/*`** API & stdio **MCP server** (`gamegrid-mcp`); headless/live **`gamegrid-cli`**; dedicated interactive **`/graph`** explorer; 1-click **`Starforge Arena (Demo)`** project; and local macOS/Linux self-build scripts (official GitHub Releases remain Windows-only). |
 | **v1.4.3** | 2026-12-20 | Structured **XML/JSON/YAML/config** text preview + syntax settings; **New Project Wizard** GitHub sync, auto-import & `TasksSyncBar` with consolidated onboarding/Cancel rollback; expanded **Godot v10** (`.escn`, 2D/UI/TileMap viewer, GPU-instanced `MultiMesh`/`GridMap`, `Sprite3D`/`Label3D`/`Decal`/colliders/Godot 3 aliases); **Unity 3D posters** + queue-scoped atomic Review Packs + 19 stability fixes. |
 | **v1.4.2** | 2026-12-16 | UT99 **Tournament** metallic gradients (**Gold (Olive)** & **Ice (Blue)**, Light & Dark), persistent boot splash theming, beveled scrollbars & themed Classic/Tournament sliders, Tournament Light contrast fixes; native **Blender**, **OpenUSD**, and **Wwise/FMOD** analyzers; interactive Three.js **Unity** `.mat` Material Ball & `.unity`/`.prefab` 3D scene previews; **Portable HTML5 Review Packs** + **Git-native Team Production Ledger**; and 12 stability fixes. |
 | **v1.4.1** | 2026-12-15 | Initial `Tournament` Classic variant, Classic theme parity in Asset Viewer, task-sync warning badge, Godot 3D/WebGL & `ShaderMaterial` texture fixes, `.svg` PNG previews, and faster Overview SSR + V8 cache startup. |
@@ -135,7 +136,7 @@ Full details are in [CHANGELOG.md](CHANGELOG.md).
 
 </details>
 
-**Coming next:** Organization-owned GitHub Projects and additional issue trackers, plus scoped opt-in agent writes.
+**Coming next:** Windows code signing and auto-updating (requires a signing certificate), plus live-server validation of the additional issue-tracker adapters.
 
 ---
 
