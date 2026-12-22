@@ -85,7 +85,7 @@ describe('Wave 2 Strong architecture deepenings', () => {
         labels: [],
         assignees: [],
         milestone: null,
-        url: 'https://github.com/o/r/issues/1',
+        url: 'https://github.com/example-owner/example-repo/issues/1',
         remoteUpdatedAt: '2026-12-01T00:00:00Z',
       },
     }))

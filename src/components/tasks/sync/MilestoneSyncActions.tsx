@@ -103,8 +103,15 @@ export function MilestoneSyncControl({
   }
 
   const resolveUnsure = async (repo: string, choice: 'retry' | 'already-sent') => {
+    const armed = choice === 'retry' ? armTrackerWrite() : null
     setResolvingRepo(repo)
     setMsg(null)
+    const permit = armed ? await armed : null
+    if (permit && !permit.ok) {
+      setResolvingRepo(null)
+      setMsg({ text: sendFailText(permit.reason ?? 'no-input', permit.retryAt) ?? 'Could not open confirmation.', bad: true })
+      return
+    }
     const res = await apiSend<MilestoneResolveUnsureAnswer>(
       `/runtime/milestones/${milestoneId}/resolve-unsure`,
       'POST',

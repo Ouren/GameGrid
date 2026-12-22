@@ -196,11 +196,11 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     // Offer persisted offline sends once the tracker is reachable again (every send still asks main's window).
     const freshConn = (await deps.payload.findByID({ collection: COLLECTIONS.connections as never, id: conn.id, depth: 0 }).catch(() => null)) as Conn | null
     if (freshConn && pendingSendsOf(freshConn).length > 0) {
-      // Background timer only checks snapshots and surfaces conflicts; writes require an armed user click.
+      // Background timer only checks snapshots and surfaces conflicts; explicit syncNow (force) drains queued resends.
       await drainResends(
         conn.id,
         { payload: deps.payload, provider: connDeps.provider, writer: connWriter, accounts: connDeps.accounts, now: deps.now },
-        { checkOnly: true },
+        { checkOnly: !force },
       ).catch(() => undefined)
     }
     // "Sync now": every linked item, at most once per 10 minutes, and only while the budget is free.

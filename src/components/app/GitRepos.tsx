@@ -280,9 +280,17 @@ export function GitRepos() {
     const t = setInterval(() => void load(), SCANNING_POLL_MS)
     return () => clearInterval(t)
   }, [scanning, load])
-  // A source that was just added or rescanned starts a new round; coalesce SSE bursts.
+  // A source that was just added or rescanned starts a new round; coalesce sourceStatus bursts, reload immediately on reconnect.
   useRuntimeEvents((e) => {
-    if (e.name !== 'sourceStatus' && e.name !== 'reconnected') return
+    if (e.name === 'reconnected') {
+      if (eventTimer.current) {
+        clearTimeout(eventTimer.current)
+        eventTimer.current = null
+      }
+      void load()
+      return
+    }
+    if (e.name !== 'sourceStatus') return
     if (eventTimer.current) clearTimeout(eventTimer.current)
     eventTimer.current = setTimeout(() => {
       eventTimer.current = null

@@ -43,7 +43,7 @@ describe('Wave 1 regression tests — providers, scheduler & sync', () => {
       describe: () => ({ id: 'github', name: 'GitHub', capabilities: {} }),
       changes: vi.fn(async () => ({
         notModified: false,
-        items: [{ remoteId: 'r1', repo: 'o/r', number: 1, kind: 'issue', state: 'open', title: 'T', bodyMarkdown: '', labels: [], assignees: [], milestone: null, url: 'https://github.com/o/r/issues/1', remoteUpdatedAt: '2026-12-01T00:00:00Z' }],
+        items: [{ remoteId: 'r1', repo: 'example-owner/example-repo', number: 1, kind: 'issue', state: 'open', title: 'T', bodyMarkdown: '', labels: [], assignees: [], milestone: null, url: 'https://github.com/example-owner/example-repo/issues/1', remoteUpdatedAt: '2026-12-01T00:00:00Z' }],
         cursor: { since: '2026-12-01T00:00:00Z' },
         more: true,
       })),

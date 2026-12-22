@@ -10,7 +10,7 @@ import { thumbnailKeyFor } from '../lib/thumbnailKeys'
 import { POSTER_ENGINE_ANALYZER } from '../preview/posterPolicy'
 import type { CacheStore, FileAccess, FileDoc } from '../storage'
 import { resolveGameMakerThumbnail } from './gmThumbnail'
-import { sharedFileAccess } from './shared'
+import { sharedCache, sharedFileAccess } from './shared'
 
 export { thumbnailKeyFor }
 
@@ -107,4 +107,15 @@ export async function resolveThumbnailBytes(
     return await resolveGodotSpriteFramesThumbnail(payload, access, cache, doc).catch(() => null)
   }
   return null
+}
+
+/** Convenience wrapper that resolves a file's thumbnail bytes by ID using the shared cache and FileAccess. */
+export async function resolveThumbnailBytesById(payload: Payload, fileId: string | number): Promise<Uint8Array | null> {
+  const cache = sharedCache()
+  if (!cache) return null
+  const access = sharedFileAccess(payload)
+  const doc = await access.get(fileId).catch(() => null)
+  if (!doc) return null
+  const resolved = await resolveThumbnailBytes(payload, cache, doc, { access })
+  return resolved?.bytes ?? null
 }

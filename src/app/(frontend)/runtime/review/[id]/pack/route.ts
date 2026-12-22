@@ -1,9 +1,7 @@
 import { getAppPayload } from '@/lib/getAppPayload'
 import { buildPortableReviewPack } from '@/model/reviewPack'
 import { parseId } from '@/runtime/fileResponse'
-import { sharedCache, sharedFileAccess } from '@/runtime/shared'
-import { resolveThumbnailBytes } from '@/runtime/thumbnails'
-import type { FileDoc } from '@/storage'
+import { resolveThumbnailBytesById } from '@/runtime/thumbnails'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,20 +17,9 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 
   try {
     const payload = await getAppPayload()
-    const cache = sharedCache()
-    const access = sharedFileAccess(payload)
     const pack = await buildPortableReviewPack(payload, playlistId, {
       includeNotes: true,
-      ...(cache
-        ? {
-            resolveThumbnail: async (file) => {
-              const doc = await access.get(file.id).catch(() => null)
-              if (!doc) return null
-              const resolved = await resolveThumbnailBytes(payload, cache, doc as FileDoc, { access })
-              return resolved?.bytes ?? null
-            },
-          }
-        : {}),
+      resolveThumbnail: (file) => resolveThumbnailBytesById(payload, file.id),
     })
     return new Response(pack.html, {
       status: 200,

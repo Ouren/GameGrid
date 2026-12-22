@@ -438,25 +438,9 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
   let cancelBlockedUntil = 0
   /** The Send click's arm: one slot, on the monotonic clock. 0: not armed. */
   let armedUntil = 0
-  /** Short-lived continuation permit minted after a real modal Send click so multi-write batches don't abort with no-input. */
-  let continuationUntil = 0
-  let continuationAccount = ''
-  const CONTINUATION_MS = 10_000
-
-  function clearContinuation(): void {
-    continuationUntil = 0
-    continuationAccount = ''
-  }
-
-  function spendContinuation(accountId: string): boolean {
-    const ok = continuationUntil > 0 && monotonic() <= continuationUntil && continuationAccount === accountId
-    clearContinuation()
-    return ok
-  }
 
   function arm(): ArmAnswer {
     armedUntil = 0
-    clearContinuation()
     if (active) return { ok: false, reason: 'busy' }
     if (monotonic() < cancelBlockedUntil) return { ok: false, reason: 'cooling-down', retryAt: new Date(now() + (cancelBlockedUntil - monotonic())).toISOString() }
     if (!deps.takeInput?.()) return { ok: false, reason: 'no-input' }
@@ -1206,7 +1190,6 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
 
   /** A Cancel in either window. Too many in a row and no window opens for a minute. */
   function countCancel(): void {
-    clearContinuation()
     if (++cancels >= MAX_CANCELS_IN_A_ROW) {
       cancels = 0
       cancelBlockedUntil = monotonic() + CANCEL_BLOCK_MS
@@ -1252,14 +1235,7 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       return notSent('cancelled')
     }
     cancels = 0
-    const outcome = await signedIn(job, (auth) => send(job, req, view.envelope, auth))
-    if (outcome.kind === 'sent') {
-      continuationUntil = monotonic() + CONTINUATION_MS
-      continuationAccount = req.accountId
-    } else {
-      clearContinuation()
-    }
-    return outcome
+    return await signedIn(job, (auth) => send(job, req, view.envelope, auth))
   }
 
   /** Main's own reads of everything the grant window shows. Throws if any repo can't be written. */
@@ -1286,7 +1262,6 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
 
     disarm() {
       armedUntil = 0
-      clearContinuation()
     },
 
     async write(raw, caller) {
@@ -1295,7 +1270,6 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
       try {
         req = parseWriteRequest(raw)
       } catch (e) {
-        clearContinuation()
         // An update that changes nothing asks GitHub for nothing: that is not a value GitHub refused.
         if (e instanceof z.ZodError && e.issues.length === 1 && e.issues[0]!.message === 'an update changes something') {
           diagnose('nothing to send: the update holds no change')
@@ -1303,15 +1277,14 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
         }
         return notSent('invalid')
       }
-      const continued = !armed && spendContinuation(req.accountId)
       if (!deps.fieldWrites && ((argsOf(req) as { fields?: unknown[] }).fields?.length ?? 0) > 0) return notSent('invalid')
       if (disabled || !readable()) return notSent('stopped')
       if (draining) return notSent('cancelled')
       // Checked when the request arrives, before any read.
-      // An armed click or a modal-confirmed continuation stands for the real input; without one, input must be within the last 2 s.
+      // An armed click stands for the real input; without one, input must be within the last 2 s.
       if (active) return notSent('busy')
       if (monotonic() < cancelBlockedUntil) return notSent('cooling-down', new Date(now() + (cancelBlockedUntil - monotonic())).toISOString())
-      if (!armed && !continued && !deps.inputRecently()) return notSent('no-input')
+      if (!armed && !deps.inputRecently()) return notSent('no-input')
       const waiting = owedWait(req.accountId)
       if (waiting) return waiting
       return alone(req.accountId, [argsOf(req).repoId], caller, async (job) => {
@@ -1366,7 +1339,6 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
 
     async revoke(accountId, repoId) {
       armedUntil = 0
-      clearContinuation()
       revokeNow(accountId, repoId, 'no-grant')
     },
 
@@ -1377,13 +1349,11 @@ export function createGithubWriter(deps: GithubWriterDeps): GithubWriter {
     },
 
     abandonPending() {
-      clearContinuation()
       abortActive('cancelled')
     },
 
     async drain() {
       draining = true
-      clearContinuation()
       abortActive('cancelled')
       if (!active) return true
       let timer: ReturnType<typeof setTimeout> | undefined
