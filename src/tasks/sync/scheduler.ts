@@ -195,8 +195,13 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     void refreshPeople(connDeps, conn as unknown as Parameters<typeof refreshPeople>[1]).catch(() => undefined)
     // Offer persisted offline sends once the tracker is reachable again (every send still asks main's window).
     const freshConn = (await deps.payload.findByID({ collection: COLLECTIONS.connections as never, id: conn.id, depth: 0 }).catch(() => null)) as Conn | null
-    if (freshConn && connWriter && pendingSendsOf(freshConn).length > 0) {
-      await drainResends(conn.id, { payload: deps.payload, provider: connDeps.provider, writer: connWriter, accounts: connDeps.accounts, now: deps.now }).catch(() => undefined)
+    if (freshConn && pendingSendsOf(freshConn).length > 0) {
+      // Background timer only checks snapshots and surfaces conflicts; writes require an armed user click.
+      await drainResends(
+        conn.id,
+        { payload: deps.payload, provider: connDeps.provider, writer: connWriter, accounts: connDeps.accounts, now: deps.now },
+        { checkOnly: true },
+      ).catch(() => undefined)
     }
     // "Sync now": every linked item, at most once per 10 minutes, and only while the budget is free.
     const byHand = force && (!s.lastSyncNowReconcileAt || t.getTime() - new Date(s.lastSyncNowReconcileAt).getTime() >= SYNC_NOW_RECONCILE_MS) && budget.waitMs(t) === 0

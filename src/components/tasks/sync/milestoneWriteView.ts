@@ -4,6 +4,7 @@
  */
 import { FIELD_WORD, conflictFields, stayingFields, type MilestoneFieldKey, type MilestoneSource } from '@/components/app/milestoneView'
 import { sendFailText } from '@/components/tasks/github/writeText'
+import { getDesktopBridge } from '@/lib/desktopBridge'
 import type {
   LocalOnlyMilestoneHint,
   MilestoneDeleteAnswer,
@@ -22,16 +23,11 @@ export interface ArmWritePermit {
  * Supports both `window.gamegrid.armGithubSend` (preload) and `armGithubWrite` (test stubs).
  */
 export function armTrackerWrite(): Promise<ArmWritePermit> | undefined {
+  const bridge = getDesktopBridge()
+  if (bridge?.armGithubSend) return bridge.armGithubSend()
   if (typeof window === 'undefined') return undefined
-  const gg = (
-    window as unknown as {
-      gamegrid?: {
-        armGithubSend?: () => Promise<ArmWritePermit>
-        armGithubWrite?: () => Promise<ArmWritePermit>
-      }
-    }
-  ).gamegrid
-  return gg?.armGithubSend?.() ?? gg?.armGithubWrite?.()
+  const stub = (window as unknown as { gamegrid?: { armGithubWrite?: () => Promise<ArmWritePermit> } }).gamegrid
+  return stub?.armGithubWrite?.()
 }
 
 export interface MilestoneViewWithUnsure extends MilestoneSource {

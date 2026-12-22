@@ -60,7 +60,7 @@ export interface UpdateTaskConnectionInput {
   allowRepo?: number
   edits?: boolean
   actingProfile: number | null
-  requireWriteDeps: (conn: Doc) => WriteDeps
+  requireWriteDeps?: (conn: Doc) => WriteDeps
 }
 
 export interface UpdateTaskConnectionResult {
@@ -116,6 +116,13 @@ export async function updateTaskConnection(
     })
   }
 
+  const writeDepsFor = (conn: Doc): WriteDeps => {
+    if (input.requireWriteDeps) return input.requireWriteDeps(conn)
+    const rt = resolveConnectionRuntime(conn)
+    if (!rt) throw new SyncError('This tracker is not available in this copy of GameGrid.', 503)
+    return { payload, provider: rt.provider, writer: rt.writer, accounts: rt.accounts }
+  }
+
   let unlinked = 0
   let added: string[] = []
   let grants: { granted: boolean } | undefined
@@ -139,7 +146,7 @@ export async function updateTaskConnection(
     const kept = new Set(next.map((r) => r.repoId))
     if (beforeRt?.writer) {
       await revokeFor(
-        input.requireWriteDeps(before),
+        writeDepsFor(before),
         before,
         reposOf(before)
           .map((r) => r.repoId)
@@ -148,7 +155,7 @@ export async function updateTaskConnection(
     }
     const addedIds = next.filter((r) => !had.has(r.repoId)).map((r) => r.repoId)
     if (twoWay && addedIds.length && beforeRt?.writer) {
-      grants = await grantAdded(input.requireWriteDeps(before), id, addedIds)
+      grants = await grantAdded(writeDepsFor(before), id, addedIds)
     }
   }
 
@@ -158,13 +165,13 @@ export async function updateTaskConnection(
     if (!(await writability(rt?.writer, conn)).repos.some((r) => r.repoId === input.allowRepo && r.noGrant)) {
       throw new SyncError('That repo is not waiting for a grant.', 409)
     }
-    grants = await grantAdded(input.requireWriteDeps(conn), id, [input.allowRepo])
+    grants = await grantAdded(writeDepsFor(conn), id, [input.allowRepo])
   }
 
   let edits: { on: boolean; granted?: boolean } | undefined
   if (input.edits !== undefined) {
     const conn = await loadConn()
-    edits = await setEdits(input.requireWriteDeps(conn), id, input.edits)
+    edits = await setEdits(writeDepsFor(conn), id, input.edits)
   }
 
   const sync = added.length ? await syncConnectionAfterSave(payload, id) : undefined

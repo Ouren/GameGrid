@@ -352,7 +352,7 @@ export async function sendMilestone(
  *  - 'also-remote': deletes on chosen repo(s) via main's window first; deletes local milestone only if all remote deletes succeed.
  */
 export async function deleteMilestoneSync(
-  deps: WriteDeps,
+  deps: { payload: Payload; writer?: WriteDeps['writer']; provider?: WriteDeps['provider'] },
   milestoneId: number,
   opts: { choice: 'local-only' | 'remote-only' | 'also-remote'; repos?: string[] },
 ): Promise<MilestoneDeleteAnswer> {
@@ -465,7 +465,7 @@ export async function deleteMilestoneSync(
  *  - 'already-sent': reads the repo's milestones list, matches by title (case-insensitive), and links it without creating a duplicate.
  */
 export async function resolveUnsureMilestone(
-  deps: WriteDeps,
+  deps: { payload: Payload; provider?: WriteDeps['provider']; now?: () => Date },
   milestoneId: number,
   repoName: string,
   choice: 'retry' | 'already-sent',
@@ -489,7 +489,7 @@ export async function resolveUnsureMilestone(
   }
 
   // 'already-sent': read the repo's milestones and match by title without creating a duplicate.
-  if (!provider.milestoneList) return { ok: false, why: 'not-found-on-remote' }
+  if (!provider?.milestoneList) return { ok: false, why: 'not-found-on-remote' }
   const list = await provider.milestoneList(String(conn.accountId), repo.fullName)
   const wantKey = nameKeyOf(String(milestone.title ?? ''))
   const found = list.items.find((it) => nameKeyOf(it.title) === wantKey)

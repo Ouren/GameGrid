@@ -7,7 +7,8 @@
  */
 import type { Payload } from 'payload'
 
-import { AUDIT_META } from '../audits/meta'
+import { listAudits } from '../audits/list'
+import type { AuditListEntry } from '../audits/types'
 import type { AuditGateAlert, LevelShipSummary, ProjectBuildGate, ShipVerdict } from './buildGateView'
 import { createLevelReadinessContext, evaluateLevelReadiness, listProjectLevels, type LevelReadinessReport } from './readiness'
 
@@ -49,7 +50,7 @@ export async function evaluateProjectBuildGate(
   const maxLevels = opts.maxLevels ?? DEFAULT_MAX_LEVELS
   const todayIso = opts.todayIso ?? new Date().toISOString().slice(0, 10)
 
-  const [allLevels, openTaskDocs, auditRunDocs] = await Promise.all([
+  const [allLevels, openTaskDocs, auditEntries] = await Promise.all([
     opts.levels ? Promise.resolve(opts.levels) : listProjectLevels(payload, projectId),
     payload.find({
       collection: 'tasks',
@@ -59,15 +60,7 @@ export async function evaluateProjectBuildGate(
       depth: 0,
       select: { status: true, dueDate: true },
     }),
-    payload.find({
-      collection: 'audit-runs',
-      where: { and: [{ project: { equals: String(projectId) } }, { status: { equals: 'done' } }] },
-      sort: '-finishedAt',
-      limit: 50,
-      pagination: false,
-      depth: 0,
-      select: { auditId: true, counts: true, stale: true, finishedAt: true },
-    }),
+    listAudits(payload, projectId).catch(() => [] as AuditListEntry[]),
   ])
 
   const slice = allLevels.slice(0, maxLevels)
@@ -163,24 +156,20 @@ export async function evaluateProjectBuildGate(
         ? 'warn'
         : 'ready'
 
-  const titleByAuditId = new Map(AUDIT_META.map((a) => [a.id, a.title]))
   const latestAuditAlerts: AuditGateAlert[] = []
-  const seenAudits = new Set<string>()
-  for (const run of auditRunDocs.docs) {
-    const auditId = String(run.auditId ?? '')
-    if (!auditId || seenAudits.has(auditId)) continue
-    seenAudits.add(auditId)
-    const c = (run.counts && typeof run.counts === 'object' && !Array.isArray(run.counts) ? run.counts : {}) as Record<string, unknown>
-    const errors = typeof c.error === 'number' && Number.isFinite(c.error) ? c.error : 0
-    const warnings = typeof c.warning === 'number' && Number.isFinite(c.warning) ? c.warning : 0
+  for (const entry of auditEntries) {
+    const run = entry.lastRun
+    if (!run || run.status !== 'done') continue
+    const errors = typeof run.counts?.error === 'number' && Number.isFinite(run.counts.error) ? run.counts.error : 0
+    const warnings = typeof run.counts?.warning === 'number' && Number.isFinite(run.counts.warning) ? run.counts.warning : 0
     if (errors <= 0 && warnings <= 0) continue
     latestAuditAlerts.push({
-      auditId,
-      title: titleByAuditId.get(auditId) ?? auditId,
+      auditId: entry.id,
+      title: entry.title,
       errors,
       warnings,
       stale: run.stale === true,
-      finishedAt: typeof run.finishedAt === 'string' ? run.finishedAt : null,
+      finishedAt: run.finishedAt ?? null,
     })
   }
   latestAuditAlerts.sort((a, b) => b.errors - a.errors || b.warnings - a.warnings || a.title.localeCompare(b.title))

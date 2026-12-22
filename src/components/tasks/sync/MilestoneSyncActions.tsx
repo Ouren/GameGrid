@@ -103,17 +103,8 @@ export function MilestoneSyncControl({
   }
 
   const resolveUnsure = async (repo: string, choice: 'retry' | 'already-sent') => {
-    const armed = choice === 'retry' ? armTrackerWrite() : undefined
     setResolvingRepo(repo)
     setMsg(null)
-    if (armed) {
-      const permit = await armed
-      if (!permit.ok) {
-        setResolvingRepo(null)
-        setMsg({ text: sendFailText(permit.reason ?? 'no-input', permit.retryAt) ?? 'Could not retry now.', bad: true })
-        return
-      }
-    }
     const res = await apiSend<MilestoneResolveUnsureAnswer>(
       `/runtime/milestones/${milestoneId}/resolve-unsure`,
       'POST',

@@ -292,7 +292,6 @@ export function handleUpdateConnection(payload: Payload, rawId: string, req: Req
       ...(body.allowRepo !== undefined ? { allowRepo: body.allowRepo as number } : {}),
       ...(body.edits !== undefined ? { edits: body.edits as boolean } : {}),
       actingProfile: await profileId(payload, req),
-      requireWriteDeps: (conn) => writeDeps(payload, conn),
     })
 
     return json({
@@ -562,6 +561,29 @@ function writeDeps(payload: Payload, connOrKind?: Record<string, unknown> | stri
   return { payload, provider: rt.provider, writer: rt.writer, accounts: rt.accounts }
 }
 
+async function milestoneConnection(payload: Payload, milestoneId: number): Promise<Doc | undefined> {
+  const milestone = (await payload.find({ collection: 'milestones' as never, where: { id: { equals: milestoneId } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
+  if (!milestone) return undefined
+  const projectId = typeof milestone.project === 'object' && milestone.project ? Number((milestone.project as { id: number }).id) : Number(milestone.project)
+  if (!Number.isInteger(projectId) || projectId < 1) return undefined
+  return (await payload.find({ collection: COLLECTIONS.connections as never, where: { project: { equals: projectId } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
+}
+
+async function taskConnection(payload: Payload, taskId: number): Promise<Doc | undefined> {
+  const link = (await payload.find({ collection: COLLECTIONS.links as never, where: { task: { equals: taskId } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
+  if (link) {
+    const connId = typeof link.connection === 'object' && link.connection ? Number((link.connection as { id: number }).id) : Number(link.connection)
+    if (Number.isInteger(connId) && connId > 0) {
+      return (await payload.find({ collection: COLLECTIONS.connections as never, where: { id: { equals: connId } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
+    }
+  }
+  const task = (await payload.find({ collection: 'tasks' as never, where: { id: { equals: taskId } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
+  if (!task) return undefined
+  const projectId = typeof task.project === 'object' && task.project ? Number((task.project as { id: number }).id) : Number(task.project)
+  if (!Number.isInteger(projectId) || projectId < 1) return undefined
+  return (await payload.find({ collection: COLLECTIONS.connections as never, where: { project: { equals: projectId } } as never, limit: 1, depth: 0 })).docs[0] as unknown as Doc | undefined
+}
+
 /** POST /runtime/milestones/:id/remote — { field, choice: 'mine' | 'theirs' }: the person's choice where a milestone differs. No network. */
 export function handleResolveMilestone(payload: Payload, rawId: string, req: Request): Promise<Response> {
   return guard(async () => {
@@ -596,7 +618,8 @@ export function handleMilestoneSend(payload: Payload, rawId: string, req: Reques
       throw new HttpError('repo must be owner/name')
     }
     const repos = parseOptionalRepos(body.repos)
-    const answer = await sendMilestone(writeDeps(payload), id, {
+    const conn = await milestoneConnection(payload, id)
+    const answer = await sendMilestone(writeDeps(payload, conn), id, {
       ...(typeof body.repo === 'string' ? { repo: body.repo } : {}),
       ...(repos ? { repos } : {}),
     })
@@ -618,14 +641,14 @@ export function handleMilestoneDelete(payload: Payload, rawId: string, req: Requ
       throw new HttpError('expected { choice: local-only | remote-only | also-remote, repos? }')
     }
     const repos = parseOptionalRepos(body.repos)
-    const deps: WriteDeps =
-      body.choice === 'local-only'
-        ? { payload, provider: getTaskSyncRuntime()?.provider ?? (null as never), writer: getTaskSyncRuntime()?.writer }
-        : writeDeps(payload)
-    const answer = await deleteMilestoneSync(deps, id, {
-      choice: body.choice,
-      ...(repos ? { repos } : {}),
-    })
+    const answer = await deleteMilestoneSync(
+      body.choice === 'local-only' ? { payload } : writeDeps(payload, await milestoneConnection(payload, id)),
+      id,
+      {
+        choice: body.choice,
+        ...(repos ? { repos } : {}),
+      },
+    )
     return json(answer)
   })
 }
@@ -645,11 +668,12 @@ export function handleMilestoneResolveUnsure(payload: Payload, rawId: string, re
     ) {
       throw new HttpError('expected { repo: owner/name, choice: retry | already-sent }')
     }
-    const deps: WriteDeps =
-      body.choice === 'retry'
-        ? { payload, provider: getTaskSyncRuntime()?.provider ?? (null as never), writer: getTaskSyncRuntime()?.writer }
-        : writeDeps(payload)
-    const answer = await resolveUnsureMilestone(deps, id, body.repo, body.choice)
+    const answer = await resolveUnsureMilestone(
+      body.choice === 'retry' ? { payload } : writeDeps(payload, await milestoneConnection(payload, id)),
+      id,
+      body.repo,
+      body.choice,
+    )
     if (!answer.ok) {
       if (answer.why === 'not-found') throw new HttpError('No such milestone or repository.', 404)
       if (answer.why === 'not-unsure') throw new HttpError('This milestone is not waiting on an uncertain create.', 409)
@@ -673,7 +697,8 @@ export function handleTrackerSend(payload: Payload, rawId: string, req: Request)
     if (!isObj(body)) throw new HttpError('expected { repo?, anyway? }')
     if (body.repo !== undefined && (typeof body.repo !== 'string' || !isRepoName(body.repo))) throw new HttpError('repo is owner/name')
     if (body.anyway !== undefined && typeof body.anyway !== 'boolean') throw new HttpError('anyway is true or false')
-    const answer = await sendTask(writeDeps(payload), taskId, {
+    const conn = await taskConnection(payload, taskId)
+    const answer = await sendTask(writeDeps(payload, conn), taskId, {
       ...(body.repo ? { repo: body.repo as string } : {}),
       anyway: body.anyway === true,
       profileId: await profileId(payload, req),
@@ -691,7 +716,7 @@ export function handleTrackerResolve(payload: Payload, rawId: string, req: Reque
     const taskId = idParam(rawId, 'task')
     const body = await readBody(req)
     if (!isObj(body) || typeof body.field !== 'string' || !HYBRID_FIELDS.has(body.field) || (body.choice !== 'mine' && body.choice !== 'theirs')) throw new HttpError('expected { field, choice: mine | theirs }')
-    const done = await resolveConflict(writeDeps(payload), taskId, body.field as never, body.choice, await profileId(payload, req))
+    const done = await resolveConflict({ payload }, taskId, body.field as never, body.choice, await profileId(payload, req))
     if (!done.ok && done.why === 'no-match') throw new HttpError('GameGrid has nothing matching the tracker’s value here: change it in GameGrid or on the tracker.', 409)
     if (!done.ok) throw new HttpError('This task is not linked.', 404)
     return json(done)

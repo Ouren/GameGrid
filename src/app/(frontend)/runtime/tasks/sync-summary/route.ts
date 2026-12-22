@@ -4,7 +4,7 @@ import { getAppPayload } from '@/lib/getAppPayload'
 import { readProfileCookie } from '@/profiles'
 import { HttpError, json, queryError } from '@/runtime/jsonRoute'
 
-import { EMPTY_SYNC_SUMMARY, taskSyncSummary } from './summary'
+import { EMPTY_SYNC_SUMMARY, taskSyncSummary } from '@/tasks/sync/summary'
 
 export const dynamic = 'force-dynamic'
 

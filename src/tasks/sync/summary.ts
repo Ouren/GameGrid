@@ -2,19 +2,15 @@
  * The shell's tracker sync summary for one project: how many linked tasks have unsent changes, conflicts or a
  * missing issue, how many creates wait to be linked, and how many Sends wait to be offered again.
  *
- * Read only, local only: no tracker call and no write. The states come from `queryTasks` with the `sync:`
- * filter, so each count is exactly what that filter on /tasks shows (one `summarizeLinkSync` decides both).
- * The SQL superset behind the filter loads only linked tasks, plus unlinked ones in a project with creates
- * waiting. The result is kept in memory per project until a cheap signature over the rows it depends on
- * changes. Server only.
+ * Read only, local only: no tracker call and no write. The states come from `scanProjectSyncStates`
+ * in `src/tasks/query.ts` (reusing one `hydrate` + `summarizeLinkSync` pass in O(N)), cached in memory
+ * per project until the signature over the rows it depends on changes. Server only.
  */
 import { sql } from 'drizzle-orm'
 import type { Payload } from 'payload'
 
-import { pause, rowReader } from '@/lib/pagedRows'
-import { MAX_QUERY_LIMIT } from '@/tasks/constants'
-import { localYmd } from '@/tasks/dates'
-import { decodeCursor, queryTasks, type TaskCursor } from '@/tasks/query'
+import { rowReader } from '@/lib/pagedRows'
+import { scanProjectSyncStates } from '@/tasks/query'
 import { projectHealthAndImportable, type ConnectionAttention } from '@/tasks/sync/taskConnection'
 import type { TaskFilterGroup } from '@/tasks/taskFilter'
 
@@ -54,8 +50,7 @@ export function clearSyncSummaryCache(): void {
 
 /**
  * Row counts and last update times of what the states depend on, for one project: its tasks, their links,
- * the mirror rows and connections, and the milestones and labels whose names a comparison reads. Any write
- * to one of them changes it.
+ * the mirror rows and connections, milestones, labels, assets, versions (Art Review), and profiles.
  */
 export async function syncSummarySignature(payload: Payload, project: number): Promise<string> {
   const [r] = await rowReader(payload).all<Record<string, string | number | null>>(
@@ -73,56 +68,14 @@ export async function syncSummarySignature(payload: Payload, project: number): P
   return ['t', 'l', 'r', 'c', 'm', 'b', 'a', 'v', 'p'].map((k) => String(r?.[k] ?? '')).join('|')
 }
 
-function parseList(v: unknown): unknown[] {
-  if (Array.isArray(v)) return v
-  if (typeof v !== 'string') return []
-  try {
-    const parsed: unknown = JSON.parse(v)
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
-}
-
-/** Linked tasks with a Send waiting to be offered again, as a task row's `queuedResend` says. */
-async function countQueuedResends(payload: Payload, project: number): Promise<number> {
-  const db = rowReader(payload)
-  const conns = await db.all<{ id: number; pending_sends: unknown }>(
-    sql`SELECT id, pending_sends FROM task_connections WHERE project_id = ${project} AND pending_sends IS NOT NULL AND pending_sends != '[]'`,
-  )
-  let n = 0
-  for (const c of conns) {
-    const tasks = [...new Set(parseList(c.pending_sends).map((p) => Number((p as { task?: unknown } | null)?.task)).filter((t) => Number.isInteger(t) && t > 0))]
-    if (!tasks.length) continue
-    const list = sql.join(tasks.map((t) => sql`${t}`), sql`, `)
-    const [row] = await db.all<{ n: number }>(
-      sql`SELECT count(DISTINCT l.task_id) AS n FROM task_links l JOIN tasks t ON t.id = l.task_id WHERE l.connection_id = ${c.id} AND t.project_id = ${project} AND l.task_id IN (${list})`,
-    )
-    n += Number(row?.n ?? 0)
-    await pause()
-  }
-  return n
-}
-
-/** Works the summary out from the rows: every page of the `sync:` filter's matches, counted by state. */
+/** Works the summary out in one O(N) pass over the project's candidate tasks. */
 export async function computeTaskSyncSummary(payload: Payload, project: number): Promise<TaskSyncSummary> {
   G.__ggSyncSummaryComputes = syncSummaryComputeCount() + 1
-  const out: TaskSyncSummary = { ...EMPTY_SYNC_SUMMARY }
-  const ctx = { today: localYmd(new Date()), me: null }
-  let cursor: TaskCursor | null = null
-  do {
-    const page = await queryTasks(payload, { project, filter: SUMMARY_FILTER, ctx, sort: 'id', desc: false, cursor, limit: MAX_QUERY_LIMIT })
-    for (const row of page.rows) {
-      const state = row.sync?.state
-      if (state === 'unsent') out.unsent++
-      else if (state === 'conflict') out.conflict++
-      else if (state === 'remote-missing') out.remoteMissing++
-      else if (state === 'pending-create') out.pendingCreate++
-    }
-    cursor = page.nextCursor ? decodeCursor(page.nextCursor) : null
-  } while (cursor)
-  out.queuedResend = await countQueuedResends(payload, project)
-  const { importable, attention } = await projectHealthAndImportable(payload, project)
+  const [counts, { importable, attention }] = await Promise.all([
+    scanProjectSyncStates(payload, project),
+    projectHealthAndImportable(payload, project),
+  ])
+  const out: TaskSyncSummary = { ...EMPTY_SYNC_SUMMARY, ...counts }
   if (importable > 0) out.importable = importable
   if (attention) out.connectionAttention = attention
   return out

@@ -15,7 +15,7 @@ let H: typeof import('@/tasks/httpSync')
 let E: typeof import('@/tasks/sync/engine')
 let P: typeof import('@/tasks/providers/github')
 let RT: typeof import('@/tasks/sync/runtime')
-let SUM: typeof import('@/app/(frontend)/runtime/tasks/sync-summary/summary')
+let SUM: typeof import('@/tasks/sync/summary')
 let EV: typeof import('@/runtime/events')
 
 beforeAll(async () => {
@@ -24,7 +24,7 @@ beforeAll(async () => {
   E = await import('@/tasks/sync/engine')
   P = await import('@/tasks/providers/github')
   RT = await import('@/tasks/sync/runtime')
-  SUM = await import('@/app/(frontend)/runtime/tasks/sync-summary/summary')
+  SUM = await import('@/tasks/sync/summary')
   EV = await import('@/runtime/events')
 })
 afterEach(() => RT.setTaskSyncRuntime(undefined))

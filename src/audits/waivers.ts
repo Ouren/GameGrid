@@ -6,7 +6,7 @@ import type { Payload, Where } from 'payload'
 
 import { chunked } from '../model/tx'
 import { findProject, projectSources } from '../naming/active'
-import { findAudit } from './registry'
+import { findAuditMeta } from './meta'
 
 export const MAX_REASON = 200
 
@@ -31,7 +31,7 @@ export interface WaiverKey {
 
 function parseKey(input: unknown): { auditId: string; code: string; fileId: string } {
   const i = (input ?? {}) as Record<string, unknown>
-  if (typeof i.auditId !== 'string' || !findAudit(i.auditId)) throw new WaiverError('unknown audit')
+  if (typeof i.auditId !== 'string' || !findAuditMeta(i.auditId)) throw new WaiverError('unknown audit')
   if (typeof i.code !== 'string' || !/^[a-z0-9-]{1,64}$/.test(i.code)) throw new WaiverError('a finding code is required')
   if (!/^\d{1,15}$/.test(String(i.fileId))) throw new WaiverError('only a finding about a file can be waived')
   return { auditId: i.auditId, code: i.code, fileId: String(i.fileId) }
@@ -89,7 +89,7 @@ export interface WaiverPage {
  */
 export async function listWaivers(payload: Payload, projectId: string | number, opts: { auditId?: string | null; cursor?: string | null } = {}): Promise<WaiverPage> {
   await findProject(payload, projectId)
-  if (opts.auditId && !findAudit(opts.auditId)) throw new WaiverError('unknown audit')
+  if (opts.auditId && !findAuditMeta(opts.auditId)) throw new WaiverError('unknown audit')
   let after: { at: string; id: number } | null = null
   if (opts.cursor) {
     const m = /^([0-9TZ:.+-]{10,40})_(\d{1,15})$/.exec(opts.cursor)

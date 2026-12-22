@@ -17,7 +17,7 @@ tempDb('gg-sync-summary-')
 let payload: Payload
 let Q: typeof import('@/tasks/query')
 let HY: typeof import('@/tasks/sync/hybrid')
-let S: typeof import('@/app/(frontend)/runtime/tasks/sync-summary/summary')
+let S: typeof import('@/tasks/sync/summary')
 let E: typeof import('@/tasks/sync/engine')
 let EV: typeof import('@/runtime/events')
 let GET: (req: Request) => Promise<Response>
@@ -26,7 +26,7 @@ beforeAll(async () => {
   payload = await boot()
   Q = await import('@/tasks/query')
   HY = await import('@/tasks/sync/hybrid')
-  S = await import('@/app/(frontend)/runtime/tasks/sync-summary/summary')
+  S = await import('@/tasks/sync/summary')
   E = await import('@/tasks/sync/engine')
   EV = await import('@/runtime/events')
   GET = (await import('@/app/(frontend)/runtime/tasks/sync-summary/route')).GET
@@ -116,7 +116,7 @@ async function filterCounts(project: number) {
   }
 }
 
-const withoutQueued = (s: import('@/app/(frontend)/runtime/tasks/sync-summary/summary').TaskSyncSummary) => ({
+const withoutQueued = (s: import('@/tasks/sync/summary').TaskSyncSummary) => ({
   unsent: s.unsent,
   conflict: s.conflict,
   remoteMissing: s.remoteMissing,

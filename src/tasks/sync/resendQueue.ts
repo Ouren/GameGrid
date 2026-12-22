@@ -11,6 +11,7 @@ import { inTransaction } from '../../model/tx'
 import { ProviderError, type RemoteItemData } from '../providers/types'
 import { idOf } from '../validate'
 import { COLLECTIONS, refreshItem } from './engine'
+import { resolveConnectionRuntime } from './runtime'
 import { sendTask, type WriteDeps } from './writes'
 
 export const MAX_RESENDS_PER_TICK = 5
@@ -140,27 +141,37 @@ export async function enqueueResend(
   ])
 }
 
-const TRANSIENT_REASONS = new Set(['offline', 'rate-limited', 'signed-out'])
+const TRANSIENT_REASONS = new Set(['offline', 'rate-limited', 'signed-out', 'no-input', 'busy', 'cooling-down'])
 
 /**
  * Offers up to MAX_RESENDS_PER_TICK queued offline sends for `connectionId` through `sendTask`
  * (and therefore through Electron main's confirmation window). Skips any entry whose remote item
  * changed since enqueue, refreshing the mirror so the task surfaces as "Needs a choice".
+ * With `checkOnly: true`, verifies snapshots and refreshes conflicts without attempting un-armed writes.
  */
 export async function drainResends(
   connectionId: string | number,
   depsOverride?: WriteDeps,
+  opts?: { checkOnly?: boolean },
 ): Promise<{ offered: number; skipped: number }> {
-  const deps = depsOverride ?? G.__ggResendQueueDeps
-  if (!deps || !deps.writer) return { offered: 0, skipped: 0 }
-  const { payload, provider } = deps
+  const fallback = depsOverride ?? G.__ggResendQueueDeps
   const connId = Number(connectionId)
   if (!Number.isInteger(connId) || connId < 1) return { offered: 0, skipped: 0 }
 
-  const conn = (await payload.find({ collection: COLLECTIONS.connections as never, where: { id: { equals: connId } } as never, limit: 1, depth: 0 })).docs[0] as
+  const lookupPayload = fallback?.payload
+  if (!lookupPayload) return { offered: 0, skipped: 0 }
+
+  const conn = (await lookupPayload.find({ collection: COLLECTIONS.connections as never, where: { id: { equals: connId } } as never, limit: 1, depth: 0 })).docs[0] as
     | (Record<string, unknown> & { id: number })
     | undefined
   if (!conn) return { offered: 0, skipped: 0 }
+
+  const resolved = depsOverride ? null : resolveConnectionRuntime(conn)
+  const deps: WriteDeps | undefined =
+    depsOverride ??
+    (resolved ? { payload: lookupPayload, provider: resolved.provider, writer: resolved.writer, accounts: resolved.accounts } : fallback)
+  if (!deps || (!opts?.checkOnly && !deps.writer)) return { offered: 0, skipped: 0 }
+  const { payload, provider } = deps
 
   // Deduplicate by task id (preserving order) so a task is never offered twice across restarts.
   const seen = new Set<number>()
@@ -216,6 +227,8 @@ export async function drainResends(
       skipped++
       continue
     }
+
+    if (opts?.checkOnly) continue
 
     const answer = await sendTask(deps, entry.task, { profileId: entry.profileId ?? null, skipOfflineEnqueue: true })
     if (answer.kind === 'not-sent' && TRANSIENT_REASONS.has(answer.reason)) {

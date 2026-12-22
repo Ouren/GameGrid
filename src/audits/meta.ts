@@ -102,6 +102,8 @@ export class AuditProjectNotFoundError extends Error {
   }
 }
 
+export const findAuditMeta = (id: string): AuditMeta | undefined => AUDIT_META.find((a) => a.id === id)
+
 export const afterScanIdsFromMeta = (settings: unknown): string[] => {
   const list = (settings as { audits?: { afterScan?: unknown } } | null | undefined)?.audits?.afterScan
   return Array.isArray(list) ? AUDIT_META.filter((a) => a.cheap && list.includes(a.id)).map((a) => a.id) : []

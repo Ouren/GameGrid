@@ -5,8 +5,7 @@
  */
 import type { Payload } from 'payload'
 
-import { listAudits } from '@/audits/list'
-import { loadRun } from '@/audits/run'
+import { listAudits, loadRun } from '@/audits/list'
 import { loadDependencyGraph, type GraphDirection } from '@/model/dependencyGraph'
 import { extractFileSpecs } from '@/model/fileSpecs'
 import { evaluateLevelReadiness, listProjectLevels } from '@/model/readiness'

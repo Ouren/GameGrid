@@ -14,17 +14,16 @@ import { mappingsSchema } from '../model/folderSources'
 import { findProject, projectSources } from '../naming/active'
 import { debugLog } from '../runtime/logs'
 import { currentOs } from '../storage/paths'
-import { isFindingWaived, listAudits, summarizeRun, type RunDoc, type StoredFinding } from './list'
-import { afterScanIdsFromMeta, AuditError, liveAuditRuns, RUN_META, startingAudits } from './meta'
+import { listAudits, loadRun, PAGE_SIZE, runPage, type RunFilter, type StoredFinding } from './list'
+import { afterScanIdsFromMeta, AuditError, liveAuditRuns, startingAudits } from './meta'
 import { findAudit } from './registry'
 import { deleteRuns, readRunList, saveResult, setRunsStale } from './store'
-import type { AuditContext, AuditFile, AuditSource, Counts, Finding, FindingState, RunPage } from './types'
-import { fingerprint, waiversFor } from './waivers'
+import type { AuditContext, AuditFile, AuditSource, Counts, Finding, FindingState } from './types'
+import { fingerprint } from './waivers'
 
-export { AuditError, listAudits }
+export { AuditError, listAudits, loadRun, PAGE_SIZE, runPage, type RunFilter }
 
 export const MAX_FINDINGS = 10_000
-export const PAGE_SIZE = 200
 /** Older runs of one audit in one project are deleted: after-scan runs would pile up for ever. */
 export const KEEP_RUNS = 20
 
@@ -225,39 +224,6 @@ export async function startAudit(payload: Payload, auditId: string, projectId: s
   live().set(runId, done)
   started()
   return { runId, done }
-}
-
-export interface RunFilter {
-  /** 'new', 'still' or 'fixed'. Without it: everything the run found (not the fixed ones). */
-  state?: FindingState
-  severity?: string
-  code?: string
-}
-
-/** One run with its findings after waivers, filtered. Used by the page route and the exports. */
-export async function loadRun(payload: Payload, runId: string | number, filter: RunFilter = {}) {
-  if (!/^\d{1,15}$/.test(String(runId))) throw new AuditError('no such run', 404)
-  const doc = (await payload.find({ collection: 'audit-runs', where: { id: { equals: Number(runId) } }, select: RUN_META, limit: 1, depth: 0 })).docs[0]
-  if (!doc) throw new AuditError('no such run', 404)
-  const waivers = await waiversFor(payload, doc.auditId)
-  const { run, shown, waived } = summarizeRun(doc as unknown as RunDoc, await readRunList<Stored>(payload, Number(doc.id), 'findings'), waivers)
-  const fixed = (await readRunList<Stored>(payload, Number(doc.id), 'fixed')).filter((f) => !isFindingWaived(waivers, f))
-  const pool = filter.state === 'fixed' ? fixed : shown
-  const findings = pool
-    .filter(
-      (f) =>
-        (!filter.state || filter.state === 'fixed' || f.state === filter.state) &&
-        (!filter.severity || f.severity === filter.severity) &&
-        (!filter.code || f.code === filter.code),
-    )
-    .map(({ fp: _fp, ...f }) => f)
-  return { run, project: Number(doc.project), findings, fixed: fixed.map(({ fp: _fp, ...f }) => f), waived }
-}
-
-export async function runPage(payload: Payload, runId: string | number, filter: RunFilter, cursor = 0): Promise<RunPage> {
-  const { run, findings, waived } = await loadRun(payload, runId, filter)
-  const next = cursor + PAGE_SIZE
-  return { run, findings: findings.slice(cursor, next), nextCursor: next < findings.length ? String(next) : null, waived }
 }
 
 export const afterScanIds = afterScanIdsFromMeta

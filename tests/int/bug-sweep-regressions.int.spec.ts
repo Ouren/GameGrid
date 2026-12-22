@@ -17,7 +17,7 @@ import { createLinearProvider } from '@/tasks/providers/linear'
 import { markEventsEtagStale, STALE_EVENTS_ETAG_PREFIX, syncIssueHistoryForConnection } from '@/tasks/sync/comments'
 import { createTaskSyncScheduler } from '@/tasks/sync/scheduler'
 import type { TrackerHttpClient } from '@/tasks/providers/httpClient'
-import { syncSummarySignature } from '@/app/(frontend)/runtime/tasks/sync-summary/summary'
+import { syncSummarySignature } from '@/tasks/sync/summary'
 
 describe('Wave 1 regression tests — providers, scheduler & sync', () => {
   it('A1: clears hasMore on deleted/paused connections and caps consecutive catch-up ticks', async () => {

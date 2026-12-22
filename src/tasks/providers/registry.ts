@@ -65,6 +65,11 @@ export function listTrackers(): TrackerDescriptor[] {
   return [...slot().trackers.values()].map((t) => t.descriptor)
 }
 
+/** Lists all currently registered live tracker entries (for cross-tracker account aggregation). */
+export function listRegisteredTrackers(): RegisteredTracker[] {
+  return [...slot().trackers.values()]
+}
+
 /** Parses an item reference against every registered tracker (never guesses unknown hosts). */
 export function parseAnyRef(input: string, containers?: readonly string[], baseUrl?: string): { kind: TrackerKind; ref: RemoteRef } | null {
   for (const t of slot().trackers.values()) {

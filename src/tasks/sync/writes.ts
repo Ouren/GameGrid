@@ -722,7 +722,7 @@ export async function sendTask(
 }
 
 /** The person's choice in a conflict: keep mine (sent by the next Send) or take the tracker's. No network. */
-export async function resolveConflict(deps: WriteDeps, taskId: number, field: SyncField, choice: 'mine' | 'theirs', profileId: number | null = null): Promise<{ ok: boolean; why?: 'no-match' }> {
+export async function resolveConflict(deps: { payload: Payload }, taskId: number, field: SyncField, choice: 'mine' | 'theirs', profileId: number | null = null): Promise<{ ok: boolean; why?: 'no-match' }> {
   const { payload } = deps
   if (!(await one(payload, COLLECTIONS.links, { task: { equals: taskId } }))) return { ok: false }
   // Before the transaction: the change log is written on its own (one writer at a time).

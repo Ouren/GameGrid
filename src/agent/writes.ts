@@ -5,8 +5,7 @@
  */
 import type { Payload } from 'payload'
 
-import { listAudits } from '@/audits/list'
-import { loadRun } from '@/audits/run'
+import { listAudits, loadRun } from '@/audits/list'
 import { evaluateProjectBuildGate, formatBuildGateMarkdown } from '@/model/buildGate'
 import { normalizeTagName, targetKeyOf } from '@/model/tags'
 import { buildVersionsWhere } from '@/model/versionQuery'

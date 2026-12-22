@@ -3,7 +3,7 @@
  * sees one set. Registers the active provider/writer into the tracker registry so callers resolve
  * trackers by kind rather than assuming GitHub. Server only.
  */
-import { registerTracker, trackerFor, unregisterTracker, type RegisteredTracker } from '../providers/registry'
+import { listRegisteredTrackers, registerTracker, trackerFor, unregisterTracker, type RegisteredTracker } from '../providers/registry'
 import { describeTracker, type TrackerDescriptor, type TrackerKind } from '../providers/tracker'
 import type { BrokerAccount, TaskProvider, TaskWriter } from '../providers/types'
 import type { TaskSyncScheduler } from './scheduler'
@@ -81,4 +81,42 @@ export function resolveConnectionRuntime(
     }
   }
   return null
+}
+
+/** Unified tracker runtime port aggregating all registered trackers over `providers/registry.ts`. */
+export interface TrackerRuntimePort {
+  resolve(connOrKind?: Record<string, unknown> | string | null): ResolvedTrackerRuntime | null
+  allAccounts(): Promise<BrokerAccount[]>
+  readonly scheduler?: TaskSyncScheduler
+}
+
+/** Returns the default process tracker runtime port backed by `providers/registry.ts`. */
+export function getDefaultTrackerRuntime(): TrackerRuntimePort {
+  return {
+    resolve: (connOrKind) => resolveConnectionRuntime(connOrKind),
+    async allAccounts(): Promise<BrokerAccount[]> {
+      const out: BrokerAccount[] = []
+      const seen = new Set<string>()
+      const entries = listRegisteredTrackers()
+      const lists = await Promise.all(
+        entries.map(async (entry) => {
+          const fn = entry.accounts ?? (G.__ggTaskSync?.provider.id === entry.descriptor.kind ? G.__ggTaskSync.accounts : undefined)
+          if (!fn) return []
+          return fn().catch(() => [] as BrokerAccount[])
+        }),
+      )
+      for (const list of lists) {
+        for (const acc of list) {
+          const key = `${acc.kind}:${acc.accountId}`
+          if (seen.has(key)) continue
+          seen.add(key)
+          out.push(acc)
+        }
+      }
+      return out
+    },
+    get scheduler() {
+      return G.__ggTaskSync?.scheduler
+    },
+  }
 }

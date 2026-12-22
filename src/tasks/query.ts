@@ -10,7 +10,7 @@ import type { Payload } from 'payload'
 
 import { pause, rowReader } from '../lib/pagedRows'
 import { DUE_SOON_DAYS, MAX_QUERY_LIMIT, MY_TASKS_PER_BUCKET, NEXT_DAYS, TASK_COUNT_CAP, TASK_GROUPS, TASK_SORTS, TASK_WHEN_KEYS, type TaskGroupBy, type TaskSort } from './constants'
-import { addDays } from './dates'
+import { addDays, localYmd } from './dates'
 import { describeTracker, type TrackerKind } from './providers/tracker'
 import { buildSyncContextFromData, summarizeLinkSync } from './sync/hybrid'
 import { filterHasSyncClause, filterHasTextScan, filterIsTitleOnly, isTitleOnlyText } from './taskFilter'
@@ -592,15 +592,56 @@ async function groupCountsWhere(payload: Payload, w: SQL, by: TaskGroupBy, today
   return rows.map((r) => ({ key: r.k ?? null, count: Number(r.n) }))
 }
 
+const idInWhere = (ids: readonly number[]): SQL => {
+  if (!ids.length) return sql`0`
+  const parts: SQL[] = []
+  for (let i = 0; i < ids.length; i += 400) {
+    const list = sql.join(ids.slice(i, i + 400).map((id) => sql`${id}`), sql`, `)
+    parts.push(sql`t.id IN (${list})`)
+  }
+  return parts.length === 1 ? parts[0]! : sql`(${sql.join(parts, sql` OR `)})`
+}
+
 /** Exact counts per group over the filtered tasks (no cap). */
 export async function groupCounts(payload: Payload, q: Pick<TaskQuery, 'project' | 'filter' | 'ctx'>, by: TaskGroupBy): Promise<TaskGroupCount[]> {
   if (filterHasSyncClause(q.filter)) {
     const matched = await evaluateSyncFiltered(payload, q, 'id', false)
     if (!matched.length) return []
-    const idList = sql.join(matched.map((m) => sql`${m.id}`), sql`, `)
-    return groupCountsWhere(payload, sql`t.id IN (${idList})`, by, q.ctx.today)
+    return groupCountsWhere(payload, idInWhere(matched.map((m) => m.id)), by, q.ctx.today)
   }
   return groupCountsWhere(payload, where(q), by, q.ctx.today)
+}
+
+/**
+ * Single-pass O(N) scan of a project's sync states (reusing `hydrate` + `summarizeLinkSync` once per
+ * candidate task) so the shell summary avoids O(N^2 / pageSize) cursor re-hydration and duplicate SQL.
+ */
+export async function scanProjectSyncStates(
+  payload: Payload,
+  project: number,
+): Promise<{ unsent: number; conflict: number; remoteMissing: number; pendingCreate: number; queuedResend: number }> {
+  const filter: TaskFilterGroup = {
+    mode: 'any',
+    clauses: (['unsent', 'conflict', 'remote-missing', 'pending-create'] as const).map((value) => ({ field: 'sync', op: 'is', value })),
+  }
+  const db = rowReader(payload)
+  const base = where({ project, filter, ctx: { today: localYmd(new Date()), me: null } })
+  const candidates = await db.all<{ id: number }>(sql`SELECT t.id AS id FROM ${T.tasks} t WHERE ${base}`)
+  await pause()
+  const out = { unsent: 0, conflict: 0, remoteMissing: 0, pendingCreate: 0, queuedResend: 0 }
+  const CHUNK = 200
+  for (let i = 0; i < candidates.length; i += CHUNK) {
+    const hydrated = await hydrate(payload, candidates.slice(i, i + CHUNK).map((c) => c.id))
+    for (const row of hydrated) {
+      const state = row.sync?.state
+      if (state === 'unsent') out.unsent++
+      else if (state === 'conflict') out.conflict++
+      else if (state === 'remote-missing') out.remoteMissing++
+      else if (state === 'pending-create') out.pendingCreate++
+      if (row.sync?.queuedResend) out.queuedResend++
+    }
+  }
+  return out
 }
 
 /** The chips over My tasks: what each quick filter would show, within the same scope and filter. */
@@ -656,7 +697,7 @@ export async function queryTasks(payload: Payload, q: TaskQuery & { countCap?: n
     const shown = afterList.slice(0, limit)
     const last = shown[shown.length - 1]
     const total = matched.length
-    const matchedWhere = total ? sql`t.id IN (${sql.join(matched.map((m) => sql`${m.id}`), sql`, `)})` : sql`0`
+    const matchedWhere = idInWhere(matched.map((m) => m.id))
     let groups: TaskGroupCount[] | undefined
     if (q.group) {
       groups = total ? await groupCountsWhere(payload, matchedWhere, q.group, q.ctx.today) : []

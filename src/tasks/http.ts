@@ -12,7 +12,7 @@ import { MoveError, moveTask, parseMove } from './actions'
 import { localYmd } from './dates'
 import { MAX_QUERY_LIMIT, TASK_GROUPS, TASK_SORTS, decodeCursor, milestoneProgress, myTasks, queryTasks, type TaskGroupBy, type TaskSort } from './query'
 import { peopleForRows } from './people'
-import { getTaskSyncRuntime } from './sync/runtime'
+import { getDefaultTrackerRuntime } from './sync/runtime'
 import { TaskFilterLimitError, parseTaskFilter } from './taskFilter'
 
 const ID = /^[1-9]\d{0,14}$/
@@ -65,7 +65,7 @@ export function handleQueryTasks(payload: Payload, req: Request): Promise<Respon
       quick: quick === '1',
     })
     // The Assignees column: profiles, the linked item's assignees, and "me" as the signed-in tracker account.
-    const people = await peopleForRows(payload, result.rows, me, getTaskSyncRuntime()?.accounts)
+    const people = await peopleForRows(payload, result.rows, me, () => getDefaultTrackerRuntime().allAccounts())
     return json({ ...result, rows: result.rows.map((r) => ({ ...r, people: people.get(r.id) ?? [] })) })
   })
 }
