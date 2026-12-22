@@ -20,6 +20,7 @@ A rule applies only to files inside an engine's project folder, which is the fol
 | `godot-uid` | any `*.uid` in a Godot project | Godot writes a resource id sidecar |
 | `godot-gdignore` | any `.gdignore` in a Godot project | Godot uses `.gdignore` markers to skip scanning a folder |
 | `godot-dotfile` | any dotfile (`.editorconfig`, `.gitignore`, `.gitattributes`, `.PLACEHOLDER_REMOVE`, etc.) in a Godot project | dotfiles in Godot project trees are tooling/placeholder files, not game assets |
+| `godot-guid-resource` | any `{GUID}.tres` in a Godot project | Godot middleware integrations (such as Wwise) generate `{GUID}.tres` proxy resources |
 | `unity-meta` | `*.meta` under `Assets/` or `Packages/` of a Unity project | Unity writes guid and import settings beside every asset |
 | `unity-library`, `unity-temp`, `unity-obj` | the first folder level of a Unity project: `Library/`, `Temp/`, `obj/` | import cache, scratch folder, C# build output |
 | `gm-leftover` | in a GameMaker project (a folder with a `.yyp`): `*.resource_order`, `*.swp`, `*.old.yy`, `*.gms1.yy` | the IDE's order files, editor swap files and old copies of a resource |
@@ -31,7 +32,7 @@ Not listed on purpose:
 
 - Godot's `.godot/` and Unreal's `Intermediate/`, `Saved/`, `DerivedDataCache/`, `Binaries/` are already kept out of the index by `DEFAULT_IGNORE` (`src/storage/ignore.ts`), so they never need hiding.
 - GameMaker writes no generated folder inside its project folder (the IDE builds in its own cache). Its rules (project folder = the folder holding a `.yyp`) are leftovers: `.resource_order` files (including the BACKUP/LOCAL/REMOTE/BASE merge copies), `.swp` editor files, and `.old.yy` / `.gms1.yy` copies (`gm-leftover`). And folding: a sprite's frame images (`sprites/<name>/<guid>.png`) and layer images (`sprites/<name>/layers/<guid>/<guid>.png`) are hidden so the sprite is one item (`gm-sprite-image`). The sprite's `.yy`, every other resource and every other PNG stay visible **(measured on one project made with 2026.0; older versions unverified)**.
-- Content files (`.tscn`, `.tres`, `.asset`, `.prefab`, `.unity`, `.mat`, `.uasset`, `.umap`, `.uproject`, `.uplugin`) are never matched (except `.uasset` files inside UE5 `__ExternalActors__/` or `__ExternalObjects__/`).
+- Content files (`.tscn`, `.tres`, `.asset`, `.prefab`, `.unity`, `.mat`, `.uasset`, `.umap`, `.uproject`, `.uplugin`) are never matched (except `.uasset` files inside UE5 `__ExternalActors__/` or `__ExternalObjects__/`, and `{GUID}.tres` middleware proxy resources inside Godot projects).
 
 ## What stays visible
 

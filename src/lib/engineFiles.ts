@@ -30,6 +30,8 @@ const GM_LEFTOVER = /\.(?:resource_order|swp)$|\.(?:old|gms1)\.yy$/i
 const GUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 /** sprites/<name>/<frame>.png and sprites/<name>/layers/<frame>/<layer>.png: GameMaker names both by GUID. */
 const GM_SPRITE_IMAGE = new RegExp(`^sprites/[^/]+/(?:layers/${GUID}/)?${GUID}\\.png$`, 'i')
+/** Godot middleware/integration GUID-named resource proxies (e.g. Wwise-for-Godot `{GUID}.tres` events/banks). */
+const GODOT_GUID_TRES = new RegExp(`^\\{${GUID}\\}\\.tres$`, 'i')
 /** UE5 World Partition One File Per Actor (OFPA) folders under Content/ or Plugins/<P>/Content/. */
 const UE_OFPA = /^(?:plugins\/[^/]+\/)?content\/(?:__externalactors__|__externalobjects__)\//i
 /** UE cooked split-storage companion payloads (not self-describing user assets). */
@@ -47,6 +49,7 @@ export const ENGINE_FILE_RULES: readonly EngineFileRule[] = [
   { id: 'godot-uid', engine: 'godot', why: 'Godot writes a .uid sidecar that holds a resource id', test: (rel) => lastDot(baseName(rel)) === '.uid' },
   { id: 'godot-gdignore', engine: 'godot', why: 'Godot uses .gdignore markers to skip scanning a folder', test: (rel) => baseName(rel).toLowerCase() === '.gdignore' },
   { id: 'godot-dotfile', engine: 'godot', why: 'Godot hides dotfiles such as .editorconfig, .gitignore, .gitattributes and placeholder files', test: (rel) => { const n = baseName(rel); return n.length > 1 && n.startsWith('.') } },
+  { id: 'godot-guid-resource', engine: 'godot', why: 'Godot middleware integrations (such as Wwise) generate {GUID}.tres proxy resources', test: (rel) => GODOT_GUID_TRES.test(baseName(rel)) },
   { id: 'unity-meta', engine: 'unity', why: 'Unity writes a .meta file (guid and import settings) beside every asset', test: (rel) => lastDot(baseName(rel)) === '.meta' && ['assets', 'packages'].includes(firstSegment(rel)) },
   { id: 'unity-library', engine: 'unity', why: 'Unity Library/ is the import cache', test: (rel) => firstSegment(rel) === 'library' },
   { id: 'unity-temp', engine: 'unity', why: 'Unity Temp/ is a scratch folder', test: (rel) => firstSegment(rel) === 'temp' },

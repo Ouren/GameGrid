@@ -47,6 +47,17 @@ describe('engine file rules (pure)', () => {
     expect(hidden('s', 'game/trenchbroom/models/crate.glb')).toBeNull()
   })
 
+  it('hides Godot {GUID}.tres middleware proxy resources inside a Godot project only', () => {
+    expect(hidden('s', 'game/{4102AEB4-3829-43CB-83EF-3C6BC6F8504C}.tres')).toBe('godot-guid-resource')
+    expect(hidden('s', 'game/Wwise/resources/Event/{4063cb5b-a7b8-427e-8024-0488d84776d6}.TRES')).toBe('godot-guid-resource')
+    expect(hidden('t', 'Wwise/resources/Bank/{3F75CCA5-3531-475B-B6E2-1008BC29AD04}.tres')).toBe('godot-guid-resource')
+    expect(hidden('s', 'game/data/sword.tres')).toBeNull()
+    expect(hidden('s', 'game/4102AEB4-3829-43CB-83EF-3C6BC6F8504C.tres')).toBeNull()
+    expect(hidden('s', 'game/{4102AEB4-3829-43CB-83EF-3C6BC6F8504}.tres')).toBeNull()
+    expect(hidden('s', 'game/{4102AEB4-3829-43CB-83EF-3C6BC6F8504C}.tscn')).toBeNull()
+    expect(hidden('s', 'loose/{4102AEB4-3829-43CB-83EF-3C6BC6F8504C}.tres')).toBeNull()
+  })
+
   it('needs the engine project folder above the file: a stray .import elsewhere is a normal file', () => {
     expect(hidden('s', 'loose/stray.import')).toBeNull()
     expect(hidden('s', 'icon.png.import')).toBeNull() // the project is in game/, not at the root
