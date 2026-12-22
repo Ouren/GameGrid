@@ -269,7 +269,7 @@ async function loadRows(payload: Payload, force: boolean): Promise<Loaded> {
   if (!force && s.cache && Date.now() - s.cache.at < TTL_MS) return s.cache
   if (s.inflight) return s.inflight
   const startGen = s.gen
-  s.inflight = (async () => {
+  const p = (async () => {
     const { rows, checksums } = await readAllNonCodeRows(payload)
     const classifier = createEngineClassifier(rows.filter((r) => r.status !== 'missing'))
     const hidden = new Set([...(await engineHiddenIds(payload, rows, { classifier }))].map(Number))
@@ -302,9 +302,10 @@ async function loadRows(payload: Payload, force: boolean): Promise<Loaded> {
     }
     return loaded
   })().finally(() => {
-    s.inflight = null
+    if (s.inflight === p) s.inflight = null
   })
-  return s.inflight
+  s.inflight = p
+  return p
 }
 
 /** Where GameMaker files sit in the IDE's own folder tree: see `gmIdeTreePaths`. */
@@ -505,8 +506,15 @@ export async function queryBrowserFiles(payload: Payload, query: BrowserQuery = 
   const { rows: all, hidden, ide, checksums, nameLower, relPathLower, facetsVisible, facetsAll } = loaded
   const showEngine = query.showEngine === true
   const s = slot()
+  const parsedFilters = filterGroupSchema.safeParse(query.filters)
+  const hasMutableDbDep =
+    Boolean(query.tag?.trim()) ||
+    (parsedFilters.success && parsedFilters.data.clauses.length > 0) ||
+    query.groupBy === 'review' ||
+    query.groupBy === 'published' ||
+    query.groupBy === 'source'
   const vKey = viewCacheKey(query)
-  let cachedView = s.cache?.gen === loaded.gen ? s.viewCache.get(vKey) : undefined
+  let cachedView = !hasMutableDbDep && s.cache?.gen === loaded.gen ? s.viewCache.get(vKey) : undefined
   if (cachedView) {
     // Refresh LRU order.
     s.viewCache.delete(vKey)
@@ -535,8 +543,7 @@ export async function queryBrowserFiles(payload: Payload, query: BrowserQuery = 
       return true
     })
 
-    const group = filterGroupSchema.safeParse(query.filters)
-    if (group.success && group.data.clauses.length > 0) rows = await filterFiles(payload, rows, group.data)
+    if (parsedFilters.success && parsedFilters.data.clauses.length > 0) rows = await filterFiles(payload, rows, parsedFilters.data)
 
     let engineHidden = 0
     if (!showEngine && hidden.size > 0) {
@@ -581,7 +588,7 @@ export async function queryBrowserFiles(payload: Payload, query: BrowserQuery = 
     }
 
     cachedView = { viewRows, groups, engineHidden }
-    if (s.cache?.gen === loaded.gen) {
+    if (!hasMutableDbDep && s.cache?.gen === loaded.gen) {
       s.viewCache.set(vKey, cachedView)
       while (s.viewCache.size > MAX_VIEW_CACHE) {
         const oldest = s.viewCache.keys().next().value
@@ -744,6 +751,7 @@ export async function searchCachedFiles(
 export function invalidateBrowserCache(): void {
   const s = slot()
   s.gen++
+  s.inflight = null
   s.cache = null
   s.viewCache.clear()
   s.treeCache.clear()

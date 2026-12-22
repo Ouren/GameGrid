@@ -97,14 +97,18 @@ export function createLinearProvider(client: TrackerHttpClient): TaskProvider {
 
     async changes(accountId: string, repo: string, cursor: RepoCursor): Promise<RepoPage> {
       const items: RemoteItemData[] = []
-      let maxUpdated = cursor.since ?? ''
-      let endCursor: string | undefined
+      const baseSince = cursor.since ?? ''
+      let maxUpdated = cursor.pendingSince ?? baseSince
+      let endCursor: string | undefined =
+        typeof cursor.pageCursor === 'string' && cursor.pageCursor ? cursor.pageCursor : undefined
+      const seenCursors = new Set<string>(endCursor ? [endCursor] : [])
       let more = false
+      let nextPageCursor: string | undefined
       for (let page = 0; page < DEFAULT_MAX_PAGES; page++) {
         const data = await gql(
           accountId,
           `query($team:String!,$after:DateTimeOrDuration,$afterCursor:String){issues(first:50,after:$afterCursor,filter:{team:{key:{eq:$team}},updatedAt:{gte:$after}}){nodes{id number identifier title description url updatedAt state{name type} labels{nodes{name}} assignee{name displayName} cycle{name number} team{key}} pageInfo{hasNextPage endCursor}}}`,
-          { team: repo, after: cursor.since ?? '1970-01-01T00:00:00.000Z', afterCursor: endCursor ?? null },
+          { team: repo, after: baseSince || '1970-01-01T00:00:00.000Z', afterCursor: endCursor ?? null },
         )
         const issuesObj = data.issues as
           | { nodes?: LinearIssueNode[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } }
@@ -118,17 +122,35 @@ export function createLinearProvider(client: TrackerHttpClient): TaskProvider {
         }
         const hasNext = Boolean(issuesObj?.pageInfo?.hasNextPage)
         const nextCur = typeof issuesObj?.pageInfo?.endCursor === 'string' && issuesObj.pageInfo.endCursor ? issuesObj.pageInfo.endCursor : undefined
-        if (!hasNext || !nextCur || nodes.length === 0) {
-          more = hasNext && !nextCur
+        if (!hasNext || !nextCur || nodes.length === 0 || seenCursors.has(nextCur)) {
+          more = false
+          nextPageCursor = undefined
           break
         }
+        seenCursors.add(nextCur)
         endCursor = nextCur
-        if (page === DEFAULT_MAX_PAGES - 1) more = true
+        if (page === DEFAULT_MAX_PAGES - 1) {
+          more = true
+          nextPageCursor = nextCur
+        }
+      }
+      const nextCursor: RepoCursor = {
+        ...cursor,
+        readAt: new Date().toISOString(),
+      }
+      if (more && nextPageCursor) {
+        if (baseSince) nextCursor.since = baseSince
+        nextCursor.pageCursor = nextPageCursor
+        if (maxUpdated) nextCursor.pendingSince = maxUpdated
+      } else {
+        if (maxUpdated) nextCursor.since = maxUpdated
+        delete nextCursor.pageCursor
+        delete nextCursor.pendingSince
       }
       return {
         notModified: false,
         items,
-        cursor: { ...cursor, ...(maxUpdated ? { since: maxUpdated } : {}), readAt: new Date().toISOString() },
+        cursor: nextCursor,
         more,
       }
     },

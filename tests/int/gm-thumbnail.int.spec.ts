@@ -523,14 +523,31 @@ describe('renderGameMakerRoomThumbnail & resolveGameMakerThumbnail', () => {
 
     const queue = new JobQueue({ cpuLimit: 1 })
     const events: { name: string; data: { sourceId: string; fileId?: string | number } }[] = []
-    const handles = await enqueueGameMakerRoomThumbnails(
+    // Room 60 is already cached from the concurrent render above: must not emit spurious analysisDone.
+    const cachedHandles = await enqueueGameMakerRoomThumbnails(
       { payload, access, cache },
       { sourceId: '1', queue, publish: (e) => events.push(e) },
     )
-    expect(handles).toHaveLength(1)
-    const results = await Promise.all(handles.map((h) => h.promise))
-    expect(results).toEqual([true])
-    expect(events).toEqual([{ name: 'analysisDone', data: { sourceId: '1', fileId: 60 } }])
+    expect(cachedHandles).toHaveLength(1)
+    expect(await Promise.all(cachedHandles.map((h) => h.promise))).toEqual([true])
+    expect(events).toEqual([])
+
+    // Fresh uncached room emits analysisDone on first render.
+    const freshRoom = makeDoc({ id: 61, name: 'rm_fresh.yy', relPath: 'rooms/rm_fresh/rm_fresh.yy', checksum: checksumOf('f') })
+    const { access: freshAccess } = fakeAccess({ '61': freshRoom }, { '61': new TextEncoder().encode(roomJson) })
+    const freshPayload = {
+      async find(args: { collection: string; where: Record<string, unknown> }) {
+        if (args.collection === 'files') return { docs: [freshRoom] }
+        if (args.collection === 'file-metadata') return { docs: [{ fileRecordId: '61', analyzer: 'gamemaker', data: { resourceType: 'room', width: 320, height: 240 } }] }
+        return { docs: [] }
+      },
+    } as unknown as Payload
+    const freshHandles = await enqueueGameMakerRoomThumbnails(
+      { payload: freshPayload, access: freshAccess, cache },
+      { sourceId: '1', queue, publish: (e) => events.push(e) },
+    )
+    expect(await Promise.all(freshHandles.map((h) => h.promise))).toEqual([true])
+    expect(events).toEqual([{ name: 'analysisDone', data: { sourceId: '1', fileId: 61 } }])
     queue.dispose()
   })
 })

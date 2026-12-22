@@ -1233,6 +1233,20 @@ a.gg-tile:focus-visible {
   background: var(--mantine-color-default-hover);
 }
 
+/* Lightweight plain <tr>/<td> rows inside Mantine <Table> keep native speed with identical spacing and borders. */
+main .mantine-Table-table tbody > tr.gg-fast-tr:not(:last-of-type) {
+  border-bottom: 1px solid var(--table-border-color, var(--mantine-color-default-border));
+}
+
+main .mantine-Table-table[data-gg-striped="odd"] tbody > tr.gg-fast-tr:nth-of-type(odd) {
+  background: var(--table-striped-color, var(--mantine-color-default-hover));
+}
+
+main .mantine-Table-table tbody > tr.gg-fast-tr > td.gg-fast-td {
+  padding: var(--table-vertical-spacing, 7px) var(--table-horizontal-spacing, var(--mantine-spacing-xs));
+  vertical-align: middle;
+}
+
 :where(main) :where(code:not([class])) {
   padding: 1px 4px;
   border-radius: 4px;

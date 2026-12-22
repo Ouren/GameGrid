@@ -570,6 +570,22 @@ export async function reconcileCommentsForConnection(
  * of issues without history are fetched (making 0 HTTP requests on steady-state 304 passes).
  * Never fails the sync pass.
  */
+export const STALE_EVENTS_ETAG_PREFIX = 'stale:'
+
+/** Marks a cached issue history ETag as stale so bounded backfill retries it on later 304 passes. */
+export function markEventsEtagStale(etag: unknown, hasEvents: boolean): string | undefined {
+  const raw = typeof etag === 'string' ? etag : ''
+  if (raw.startsWith(STALE_EVENTS_ETAG_PREFIX)) return undefined
+  if (!raw && !hasEvents) return undefined
+  return `${STALE_EVENTS_ETAG_PREFIX}${raw}`
+}
+
+function isHistoryStaleOrMissing(item: Doc): boolean {
+  const etag = typeof item.eventsEtag === 'string' ? item.eventsEtag : ''
+  if (etag.startsWith(STALE_EVENTS_ETAG_PREFIX)) return true
+  return !etag && !Array.isArray(item.events)
+}
+
 export async function syncIssueHistoryForConnection(
   deps: { payload: Payload; provider: TaskProvider },
   connectionId: number,
@@ -611,7 +627,7 @@ export async function syncIssueHistoryForConnection(
     const changed = rawItems.filter((i) => opts.changedItemIds!.has(i.id))
     const backfillCap = opts.backfillMax ?? 15
     const missingHistory = backfillCap > 0
-      ? rawItems.filter((i) => !opts.changedItemIds!.has(i.id) && !i.eventsEtag && !Array.isArray(i.events)).slice(0, backfillCap)
+      ? rawItems.filter((i) => !opts.changedItemIds!.has(i.id) && isHistoryStaleOrMissing(i)).slice(0, backfillCap)
       : []
     items = [...changed, ...missingHistory].slice(0, max)
   } else {
@@ -626,15 +642,19 @@ export async function syncIssueHistoryForConnection(
     opts?.concurrency ?? 4,
     async (item) => {
       try {
+        const rawEtag = typeof item.eventsEtag === 'string' ? item.eventsEtag : ''
+        const wasStale = rawEtag.startsWith(STALE_EVENTS_ETAG_PREFIX)
+        const cleanEtag = wasStale ? rawEtag.slice(STALE_EVENTS_ETAG_PREFIX.length) : rawEtag
         const res = await provider.history!(String(conn.accountId), String(item.repo), Number(item.number), {
-          etag: typeof item.eventsEtag === 'string' && item.eventsEtag ? item.eventsEtag : undefined,
+          etag: cleanEtag || undefined,
         })
         if (res.notModified) {
-          if (res.etag && res.etag !== item.eventsEtag) {
+          const nextEtag = (res.etag ?? cleanEtag) || null
+          if (wasStale || (res.etag && res.etag !== cleanEtag)) {
             await payload.update({
               collection: ITEMS_COLLECTION as never,
               id: item.id,
-              data: { eventsEtag: res.etag } as never,
+              data: { eventsEtag: nextEtag } as never,
               depth: 0,
               overrideAccess: true,
             })

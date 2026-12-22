@@ -65,9 +65,12 @@ export async function syncSummarySignature(payload: Payload, project: number): P
       (SELECT count(*) || ':' || coalesce(max(r.updated_at), '') FROM remote_items r JOIN task_connections c ON c.id = r.connection_id WHERE c.project_id = ${project}) AS r,
       (SELECT coalesce(group_concat(id || ':' || coalesce(state, '') || ':' || coalesce(mode, '') || ':' || coalesce(pending_creates, '') || ':' || coalesce(pending_sends, '') || ':' || coalesce(login_map, '') || ':' || coalesce(repos, '') || ':' || coalesce(issue_fields, ''), ';'), '') FROM task_connections WHERE project_id = ${project}) AS c,
       (SELECT count(*) || ':' || coalesce(max(updated_at), '') FROM milestones WHERE project_id = ${project}) AS m,
-      (SELECT count(*) || ':' || coalesce(max(updated_at), '') FROM task_labels WHERE project_id = ${project}) AS b`,
+      (SELECT count(*) || ':' || coalesce(max(updated_at), '') FROM task_labels WHERE project_id = ${project}) AS b,
+      (SELECT count(*) || ':' || coalesce(max(updated_at), '') FROM assets WHERE project_id = ${project}) AS a,
+      (SELECT count(*) || ':' || coalesce(max(v.updated_at), '') FROM versions v JOIN assets a ON a.id = v.asset_id WHERE a.project_id = ${project}) AS v,
+      (SELECT count(*) || ':' || coalesce(max(updated_at), '') FROM profiles) AS p`,
   )
-  return ['t', 'l', 'r', 'c', 'm', 'b'].map((k) => String(r?.[k] ?? '')).join('|')
+  return ['t', 'l', 'r', 'c', 'm', 'b', 'a', 'v', 'p'].map((k) => String(r?.[k] ?? '')).join('|')
 }
 
 function parseList(v: unknown): unknown[] {

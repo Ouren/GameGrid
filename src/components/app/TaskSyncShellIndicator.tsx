@@ -104,12 +104,17 @@ export function TaskSyncShellIndicator() {
   // On mount (deferred past first paint), on a page change and when the project changes.
   useEffect(() => {
     let stale = false
+    seq.current++
     const t = setTimeout(() => {
       if (!stale) void load()
     }, 150)
     return () => {
       stale = true
       clearTimeout(t)
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current)
+        debounceRef.current = null
+      }
     }
   }, [load, pathname])
 

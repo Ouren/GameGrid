@@ -136,6 +136,10 @@ export function useProjectTaskConnection(
     if (prevProjectRef.current !== projectId) {
       prevProjectRef.current = projectId
       seqRef.current++
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current)
+        debounceRef.current = null
+      }
       setConn(undefined)
       setSuggestedRepos([])
       setLoadError(null)
@@ -149,6 +153,10 @@ export function useProjectTaskConnection(
     window.addEventListener('gg:tasks-changed', onTasksChanged)
     return () => {
       clearTimeout(t)
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current)
+        debounceRef.current = null
+      }
       window.removeEventListener('gg:tasks-changed', onTasksChanged)
     }
   }, [projectId, load, scheduleLoad])

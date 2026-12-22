@@ -107,6 +107,7 @@ export function createJiraProvider(client: TrackerHttpClient, baseUrl = ''): Tas
       const items: RemoteItemData[] = []
       let maxUpdated = cursor.since ?? ''
       let nextPageToken: string | undefined
+      const seenTokens = new Set<string>()
       let more = false
       for (let page = 0; page < DEFAULT_MAX_PAGES; page++) {
         const params = new URLSearchParams({
@@ -130,10 +131,11 @@ export function createJiraProvider(client: TrackerHttpClient, baseUrl = ''): Tas
           if (item.remoteUpdatedAt > maxUpdated) maxUpdated = item.remoteUpdatedAt
         }
         const token = typeof payload.nextPageToken === 'string' && payload.nextPageToken ? payload.nextPageToken : undefined
-        if (payload.isLast !== false || !token || rawIssues.length === 0) {
-          more = payload.isLast === false && !token
+        if (payload.isLast === true || !token || rawIssues.length === 0 || seenTokens.has(token)) {
+          more = false
           break
         }
+        seenTokens.add(token)
         nextPageToken = token
         if (page === DEFAULT_MAX_PAGES - 1) more = true
       }

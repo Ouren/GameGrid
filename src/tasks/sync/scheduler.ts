@@ -22,6 +22,7 @@ import { getTrackerRuntime } from './runtime'
 
 export const TICK_MS = 30_000
 export const CATCHUP_TICK_MS = 2_000
+const MAX_CONSECUTIVE_CATCHUPS = 10
 export const MAX_FAILURES = 3
 export const RECONCILE_EVERY_MS = 24 * 3600_000
 /** "Sync now" also reconciles every linked item, so a deleted issue shows at once: at most this often per connection. */
@@ -73,6 +74,7 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
       return () => clearTimeout(t)
     })
   const status = new Map<number, ConnectionStatus>()
+  const catchupsByConn = new Map<number, number>()
   let running = false
   let cancel: (() => void) | undefined
   /** The one queue every pass goes through. */
@@ -128,7 +130,11 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     const s = statusOf(conn.id)
     const t = now()
     if (!force) {
-      if (conn.state === 'paused' || conn.state === 'needs-signin' || conn.state === 'polling') return
+      if (conn.state === 'paused' || conn.state === 'needs-signin' || conn.state === 'polling') {
+        s.hasMore = false
+        catchupsByConn.delete(conn.id)
+        return
+      }
       if (s.waitingUntil && new Date(s.waitingUntil) > t) return
       const last = conn.lastPolledAt ? new Date(String(conn.lastPolledAt)).getTime() : 0
       const every = Math.max(60, Number(conn.pollSec ?? 300)) * 1000 * budget.stretch(t)
@@ -142,6 +148,7 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
       // skip it as busy (lead S1 verification). A rate limit is a wait, never a failure: the state
       // goes back to idle (lead S2 item D). Anything else is 'error', retried, and counts toward the pause.
       s.hasMore = false
+      catchupsByConn.delete(conn.id)
       if (e instanceof ProviderError && e.kind === 'rate_limited') {
         await setState(conn.id, 'idle')
         waitFor(s, e.retryAt, t)
@@ -154,19 +161,34 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     s.last = r
     if (r.state === 'waiting') {
       s.hasMore = false
+      catchupsByConn.delete(conn.id)
       waitFor(s, r.retryAt, t) // waiting is not a failure
       return
     }
     if (r.state === 'error') {
       s.hasMore = false
+      catchupsByConn.delete(conn.id)
       await failed(conn.id, s, t)
       return
     }
     if (r.state !== 'idle') {
       s.hasMore = false
+      catchupsByConn.delete(conn.id)
       return // needs-signin, paused, gone: nothing more to do
     }
-    s.hasMore = Boolean(r.more)
+    if (r.more && r.items > 0) {
+      const n = (catchupsByConn.get(conn.id) ?? 0) + 1
+      if (n >= MAX_CONSECUTIVE_CATCHUPS) {
+        s.hasMore = false
+        catchupsByConn.delete(conn.id)
+      } else {
+        catchupsByConn.set(conn.id, n)
+        s.hasMore = true
+      }
+    } else {
+      s.hasMore = false
+      catchupsByConn.delete(conn.id)
+    }
     s.failures = 0
     delete s.waitingUntil
     // Who the people are and their avatars, for the Assignees column: at most every few hours, in the background.
@@ -204,7 +226,15 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     try {
       await serial(async () => {
         if (budget.waitMs(now()) > 0) return
-        for (const c of await connections()) {
+        const list = await connections()
+        const liveIds = new Set(list.map((c) => c.id))
+        for (const id of [...status.keys()]) {
+          if (!liveIds.has(id)) {
+            status.delete(id)
+            catchupsByConn.delete(id)
+          }
+        }
+        for (const c of list) {
           if (budget.waitMs(now()) > 0) return
           await runOne(c, false)
         }
@@ -218,6 +248,7 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
   async function syncNow(connectionId: number): Promise<SyncResult | undefined> {
     return serial(async () => {
       const was = status.get(connectionId)
+      catchupsByConn.delete(connectionId)
       status.set(connectionId, { failures: 0, lastReconcileAt: was?.lastReconcileAt, lastSyncNowReconcileAt: was?.lastSyncNowReconcileAt })
       await deps.payload.update({ collection: COLLECTIONS.connections as never, id: connectionId, data: { state: 'idle' } as never, depth: 0 })
       const conn = (await deps.payload.findByID({ collection: COLLECTIONS.connections as never, id: connectionId, depth: 0 })) as unknown as Conn

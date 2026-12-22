@@ -14,11 +14,12 @@ import sharp, { type OverlayOptions } from 'sharp'
 import { gmAbgrToRgba, isObj } from '../engine/gamemaker/helpers'
 import { decodeRoomForRender, decodeTileCell, type DecodedTileLayer } from '../engine/gamemaker/roomDecode'
 import { getJobQueue, type JobHandle, type JobQueue } from '../jobs'
+import { chunked } from '../model/tx'
 import { outgoingForMany } from '../model/references'
 import type { CacheStore, FileAccess, FileDoc } from '../storage'
 import type { RuntimeEvent } from './events'
 
-type RoomThumbResult = { bytes: Uint8Array; etag: string } | null
+type RoomThumbResult = { bytes: Uint8Array; etag: string; fromCache?: boolean } | null
 const GM_G = globalThis as unknown as { __ggGmRoomThumbInflight?: Map<string, Promise<RoomThumbResult>> }
 const roomThumbInflight = (): Map<string, Promise<RoomThumbResult>> => (GM_G.__ggGmRoomThumbInflight ??= new Map())
 
@@ -148,17 +149,19 @@ async function gmMetaMany(payload: Payload, fileIds: readonly string[]): Promise
   const out = new Map<string, Record<string, unknown>>()
   const unique = [...new Set(fileIds)]
   if (!unique.length) return out
-  const res = await payload.find({
-    collection: 'file-metadata',
-    where: { and: [{ fileRecordId: { in: unique } }, { analyzer: { equals: 'gamemaker' } }] },
-    select: { fileRecordId: true, data: true, error: true },
-    depth: 0,
-    limit: unique.length,
-    pagination: false,
-    overrideAccess: true,
-  })
-  for (const row of res.docs as unknown as { fileRecordId?: string; data?: unknown; error?: string | null }[]) {
-    if (row.fileRecordId && !row.error && isObj(row.data)) out.set(String(row.fileRecordId), row.data)
+  for (const part of chunked(unique, 400)) {
+    const res = await payload.find({
+      collection: 'file-metadata',
+      where: { and: [{ fileRecordId: { in: part } }, { analyzer: { equals: 'gamemaker' } }] },
+      select: { fileRecordId: true, data: true, error: true },
+      depth: 0,
+      limit: part.length,
+      pagination: false,
+      overrideAccess: true,
+    })
+    for (const row of res.docs as unknown as { fileRecordId?: string; data?: unknown; error?: string | null }[]) {
+      if (row.fileRecordId && !row.error && isObj(row.data)) out.set(String(row.fileRecordId), row.data)
+    }
   }
   return out
 }
@@ -471,7 +474,7 @@ export async function renderGameMakerRoomThumbnail(opts: {
   cache: CacheStore
   doc: FileDoc
   meta?: Record<string, unknown> | null
-}): Promise<{ bytes: Uint8Array; etag: string } | null> {
+}): Promise<RoomThumbResult> {
   const { payload, access, cache, doc } = opts
   if (!doc.checksum || !sha256HexOf(doc.checksum)) return null
 
@@ -568,7 +571,7 @@ export async function renderGameMakerRoomThumbnail(opts: {
   const etag = `"sha256:${compositeHash}-gm-room-${ROOM_THUMB_VERSION}-${ROOM_THUMB_SIZE}"`
 
   const cached = await cache.get(cacheKey)
-  if (cached) return { bytes: cached, etag }
+  if (cached) return { bytes: cached, etag, fromCache: true }
 
   const inflight = roomThumbInflight()
   const running = inflight.get(cacheKey)
@@ -781,7 +784,7 @@ export async function renderGameMakerRoomThumbnail(opts: {
     const webp = await base.webp({ quality: 80 }).toBuffer()
     const bytes = new Uint8Array(webp.buffer, webp.byteOffset, webp.byteLength)
     await cache.put(cacheKey, bytes)
-    return { bytes, etag }
+    return { bytes, etag, fromCache: false }
   } catch {
     return null
   }
@@ -802,22 +805,27 @@ export async function enqueueGameMakerRoomThumbnails(
   deps: { payload: Payload; access: FileAccess; cache: CacheStore },
   opts: { sourceId: string; queue?: JobQueue; publish?: (e: RuntimeEvent) => void },
 ): Promise<JobHandle<boolean>[]> {
-  const yyRes = await deps.payload.find({
-    collection: 'files',
-    where: {
-      and: [
-        { sourceId: { equals: opts.sourceId } },
-        { status: { equals: 'present' } },
-        { class: { not_equals: 'code' } },
-        { ext: { equals: 'yy' } },
-      ],
-    },
-    limit: 500,
-    pagination: false,
-    depth: 0,
-  })
-  if (yyRes.docs.length === 0) return []
-  const byId = new Map(yyRes.docs.map((d) => [String(d.id), d as unknown as FileDoc]))
+  const byId = new Map<string, FileDoc>()
+  for (let page = 1; ; page++) {
+    const yyRes = await deps.payload.find({
+      collection: 'files',
+      where: {
+        and: [
+          { sourceId: { equals: opts.sourceId } },
+          { status: { equals: 'present' } },
+          { class: { not_equals: 'code' } },
+          { ext: { equals: 'yy' } },
+        ],
+      },
+      limit: 500,
+      page,
+      pagination: true,
+      depth: 0,
+    })
+    for (const d of yyRes.docs) byId.set(String(d.id), d as unknown as FileDoc)
+    if (!yyRes.hasNextPage || yyRes.docs.length === 0) break
+  }
+  if (byId.size === 0) return []
   const metaMap = await gmMetaMany(deps.payload, [...byId.keys()])
   const q = opts.queue ?? getJobQueue()
   const handles: JobHandle<boolean>[] = []
@@ -835,7 +843,7 @@ export async function enqueueGameMakerRoomThumbnails(
           doc,
           meta,
         }).catch(() => null)
-        if (rendered && !signal.aborted && opts.publish) {
+        if (rendered && !rendered.fromCache && !signal.aborted && opts.publish) {
           opts.publish({ name: 'analysisDone', data: { sourceId: opts.sourceId, fileId: doc.id } })
         }
         return Boolean(rendered)

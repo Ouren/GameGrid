@@ -21,7 +21,7 @@ import { descriptorFor } from '../providers/registry'
 import { MIRROR_BODY_MAX, ProviderError } from '../providers/types'
 import type { BrokerAccount, GetResult, ItemError, RemoteItemData, ProviderErrorKind, RepoCursor, TaskProvider } from '../providers/types'
 import { reconcile as reconcileFields, type SyncField } from './hybrid'
-import { reconcileCommentsForConnection, syncIssueComments, syncIssueHistoryForConnection, syncRepoComments } from './comments'
+import { markEventsEtagStale, reconcileCommentsForConnection, syncIssueComments, syncIssueHistoryForConnection, syncRepoComments } from './comments'
 import { clearAutoImportDismissal, clearDismissedInTx, dismissedAutoImportOf, recordAutoImportDismissal } from './taskConnection'
 
 type Doc = Record<string, unknown> & { id: number }
@@ -249,7 +249,16 @@ export async function upsertItems(payload: Payload, req: PayloadRequest, connect
       // changed body that was not prepared is stored without a document (shown as plain text) and
       // made on the next sync.
       const sameBody = doc !== undefined && doc.bodyDoc != null && String(doc.bodyMarkdown ?? '') === String(item.bodyMarkdown ?? '')
-      const data = { connection: connectionId, ...item, ...(sameBody || item.bodyDoc !== undefined ? {} : { bodyDoc: null }), missing: false, lastSeenAt: at }
+      const changedRemote = doc !== undefined && String(doc.remoteUpdatedAt ?? '') !== String(item.remoteUpdatedAt ?? '')
+      const staleEtag = changedRemote ? markEventsEtagStale(doc?.eventsEtag, Array.isArray(doc?.events)) : undefined
+      const data = {
+        connection: connectionId,
+        ...item,
+        ...(sameBody || item.bodyDoc !== undefined ? {} : { bodyDoc: null }),
+        ...(staleEtag !== undefined ? { eventsEtag: staleEtag } : {}),
+        missing: false,
+        lastSeenAt: at,
+      }
       const saved = doc
         ? await payload.update({ collection: COLLECTIONS.items as never, id: doc.id, data: data as never, req, depth: 0 })
         : await payload.create({ collection: COLLECTIONS.items as never, data: data as never, req, depth: 0 })
@@ -584,7 +593,12 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
     try {
       let page
       try {
-        page = await provider.changes(String(conn.accountId), repo.fullName, { etag: before.etag, since: before.since })
+        page = await provider.changes(String(conn.accountId), repo.fullName, {
+          etag: before.etag,
+          since: before.since,
+          ...(before.pageCursor ? { pageCursor: before.pageCursor } : {}),
+          ...(before.pendingSince ? { pendingSince: before.pendingSince } : {}),
+        })
       } catch (e) {
         if (e instanceof ProviderError && e.kind === 'not_found') {
           const renamed = await findRename(provider, String(conn.accountId), repo)
@@ -926,7 +940,7 @@ async function importCandidates(
   filter: ImportFilter,
   select?: Record<string, true>,
   opts?: { excludeRemoteIds?: ReadonlySet<string> },
-): Promise<{ items: Doc[]; skippedLinked: number }> {
+): Promise<{ items: Doc[]; skippedLinked: number; capped: boolean }> {
   const and: Record<string, unknown>[] = [{ connection: { equals: conn.id } }, { kind: { equals: 'issue' } }, { missing: { not_equals: true } }]
   if (filter.repo) and.push({ repo: { equals: filter.repo } })
   if (filter.state && filter.state !== 'all') and.push({ state: { equals: filter.state } })
@@ -972,9 +986,9 @@ async function importCandidates(
   const filtered = opts?.excludeRemoteIds && opts.excludeRemoteIds.size
     ? unlinked.filter((i) => typeof i.remoteId !== 'string' || !opts.excludeRemoteIds!.has(i.remoteId))
     : unlinked
-  if (select) return { items: filtered, skippedLinked: linked.size }
+  if (select) return { items: filtered, skippedLinked: linked.size, capped: filtered.length > IMPORT_MAX }
   const chosenIds = filtered.slice(0, IMPORT_MAX).map((i) => i.id)
-  if (!chosenIds.length) return { items: [], skippedLinked: linked.size }
+  if (!chosenIds.length) return { items: [], skippedLinked: linked.size, capped: false }
   const fullById = new Map<number, Doc>()
   for (const part of chunked(chosenIds, 400)) {
     for (const doc of await find(payload, COLLECTIONS.items, { id: { in: part } })) {
@@ -982,7 +996,7 @@ async function importCandidates(
     }
   }
   const hydrated = chosenIds.map((id) => fullById.get(id)).filter((d): d is Doc => Boolean(d))
-  return { items: hydrated, skippedLinked: linked.size }
+  return { items: hydrated, skippedLinked: linked.size, capped: filtered.length > IMPORT_MAX }
 }
 
 /** What one repo's sync looks like on the settings page, from its cursor alone. */
@@ -1064,7 +1078,7 @@ export async function importItems(
   const result: ImportResult = {
     count: chosen.length,
     skippedLinked,
-    capped: items.length > IMPORT_MAX,
+    capped: raw.capped,
     first: chosen.slice(0, IMPORT_PREVIEW).map((i) => ({ repo: String(i.repo), number: Number(i.number), title: taskTitleFromRemote(String(i.title), Number(i.number)) })),
   }
   if (dryRun) return result

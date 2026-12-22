@@ -246,16 +246,24 @@ export async function handlePostersPending(
   if (!cache) return Response.json({ items: [] }, { headers })
   const items: { fileRecordId: number | string }[] = []
   const seen = new Set<string>()
-  const takeBatch = async (docs: readonly Candidate[]): Promise<boolean> => {
+  const takeBatch = async (docs: readonly Candidate[], onExamined?: (doc: Candidate) => void): Promise<boolean> => {
     const fresh = docs.filter((d) => {
       const k = String(d.id)
-      if (seen.has(k)) return false
+      if (seen.has(k)) {
+        onExamined?.(d)
+        return false
+      }
       seen.add(k)
-      return eligible(d) !== null
+      if (eligible(d) === null) {
+        onExamined?.(d)
+        return false
+      }
+      return true
     })
     if (fresh.length === 0) return items.length >= limit
     const resolvedMap = await resolvePosterPage(payload, fresh)
     for (const d of fresh) {
+      onExamined?.(d)
       if (await needsPoster(state, cache, resolvedMap.get(String(d.id)))) {
         items.push({ fileRecordId: d.id })
         if (items.length >= limit) return true
@@ -288,15 +296,20 @@ export async function handlePostersPending(
       const freshNew = await payload.find({
         collection: 'files',
         where: { and: [...(BASE.and as Where[]), { id: { greater_than: state.highWaterId } }] },
-        sort: '-id',
+        sort: 'id',
         limit: pageSize,
         pagination: false,
         depth: 0,
       })
       if (freshNew.docs.length > 0) {
-        const newest = Number(freshNew.docs[0].id)
-        if (Number.isFinite(newest)) state.highWaterId = Math.max(state.highWaterId, newest)
-        if (await takeBatch(freshNew.docs)) return Response.json({ items }, { headers })
+        const full = await takeBatch(freshNew.docs, (d) => {
+          const n = Number(d.id)
+          if (Number.isFinite(n)) state.highWaterId = Math.max(state.highWaterId, n)
+        })
+        if (full) {
+          state.scanCursorAt = state.now()
+          return Response.json({ items }, { headers })
+        }
       }
     }
     let cursorId = state.scanBeforeId
@@ -315,7 +328,10 @@ export async function handlePostersPending(
         state.scanBeforeId = lastNum
         state.scanCursorAt = state.now()
       }
-      if (full) return Response.json({ items }, { headers })
+      if (full) {
+        if (state.scanBeforeId !== null) state.scanCursorAt = state.now()
+        return Response.json({ items }, { headers })
+      }
       if (!r.hasNextPage) {
         hitEnd = true
         resetPosterSweep(state)
@@ -327,6 +343,9 @@ export async function handlePostersPending(
     }
   } catch {
     return Response.json({ error: 'could not list posters' }, { status: 500, headers })
+  }
+  if (items.length > 0 && state.scanBeforeId !== null) {
+    state.scanCursorAt = state.now()
   }
   return Response.json({ items }, { headers })
 }

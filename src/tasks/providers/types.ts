@@ -117,6 +117,10 @@ export interface RemoteItemData {
 export interface RepoCursor {
   etag?: string
   since?: string
+  /** Optional in-flight pagination cursor for multi-pass descending feeds (cleared when `!more`). */
+  pageCursor?: string
+  /** Highest `remoteUpdatedAt` seen while a multi-pass `pageCursor` sweep is in progress. */
+  pendingSince?: string
   commentsEtag?: string
   commentsSince?: string
   /** The last error kind for this repo alone (one failing repo never stops the others). */

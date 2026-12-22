@@ -1005,7 +1005,7 @@ function toGraphEdge(d: Record<string, unknown>): GraphEdge {
     sourceFileId: String(d.sourceFileId ?? ''),
     targetFileId: typeof d.targetFileId === 'string' || typeof d.targetFileId === 'number' ? String(d.targetFileId) : null,
     targetPath: typeof d.targetPath === 'string' ? d.targetPath : null,
-    targetKey: typeof d.targetKey === 'string' ? d.targetKey : null,
+    targetKey: typeof d.targetKey === 'string' ? unscopedKey(d.targetKey) : null,
     kind: String(d.kind ?? ''),
     via: (d.via as ReferenceVia | null) ?? null,
     ambiguous: Boolean(d.ambiguous),

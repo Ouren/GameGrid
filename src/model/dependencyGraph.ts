@@ -185,31 +185,48 @@ export async function loadDependencyGraph(
   const visitedUp = new Set<string>([rootId])
   const visitedDown = new Set<string>([rootId])
 
+  let upstreamTruncated = false
   if (direction === 'both' || direction === 'usedBy') {
     let frontier = [rootId]
-    for (let hop = 1; hop <= maxDepth && frontier.length > 0 && !truncated; hop++) {
+    for (let hop = 1; hop <= maxDepth && frontier.length > 0 && !upstreamTruncated; hop++) {
       const incoming = await incomingForMany(payload, frontier, { excludeKinds: SIDECAR_KINDS })
-      const candidateCap = Math.max(0, maxNodes - totalNodes()) + 25
-      const candidateIds = new Set<string>()
-      let candidateOverflow = false
+      const unknownIds: string[] = []
+      const queuedUnknown = new Set<string>()
       for (const targetId of frontier) {
         for (const edge of incoming.get(targetId) ?? []) {
           const srcId = String(edge.sourceFileId)
-          if (knownRecords.has(srcId)) continue
-          if (candidateIds.size >= candidateCap) {
-            candidateOverflow = true
-            break
-          }
-          candidateIds.add(srcId)
+          if (knownRecords.has(srcId) || queuedUnknown.has(srcId)) continue
+          queuedUnknown.add(srcId)
+          unknownIds.push(srcId)
         }
-        if (candidateOverflow) break
       }
-      if (candidateOverflow) truncated = true
-      if (candidateIds.size > 0) {
-        const fetched = await loadFileRecords(payload, [...candidateIds])
-        for (const id of candidateIds) {
+      const fetchChunk = Math.max(25, Math.min(400, Math.max(0, maxNodes - totalNodes()) + 25))
+      const incomingBySource = new Map<string, { targetId: string; edge: GraphEdge }[]>()
+      for (const targetId of frontier) {
+        for (const edge of incoming.get(targetId) ?? []) {
+          const srcId = String(edge.sourceFileId)
+          const list = incomingBySource.get(srcId)
+          if (list) list.push({ targetId, edge })
+          else incomingBySource.set(srcId, [{ targetId, edge }])
+        }
+      }
+      // Fetch unknown incoming records in bounded chunks until capacity is genuinely full or all are inspected.
+      for (let i = 0; i < unknownIds.length && totalNodes() < maxNodes; i += fetchChunk) {
+        const chunkIds = unknownIds.slice(i, i + fetchChunk)
+        const fetched = await loadFileRecords(payload, chunkIds)
+        for (const id of chunkIds) {
           const doc = fetched.get(id)
           if (doc) knownRecords.set(id, doc)
+        }
+        // Early-stop chunk fetching as soon as we discover enough present nodes to fill remaining capacity.
+        let presentFound = 0
+        for (const id of chunkIds) {
+          const doc = knownRecords.get(id)
+          if (doc && (typeof doc.status !== 'string' || doc.status === 'present')) presentFound++
+        }
+        if (totalNodes() + presentFound >= maxNodes && i + fetchChunk < unknownIds.length) {
+          // Verify exact fit during edge processing below.
+          break
         }
       }
       const nextFrontier: string[] = []
@@ -224,7 +241,7 @@ export async function loadDependencyGraph(
           if (!visitedUp.has(srcId)) {
             if (!nodeDepth.has(srcId)) {
               if (totalNodes() >= maxNodes) {
-                truncated = true
+                upstreamTruncated = true
                 continue
               }
               nodeDepth.set(srcId, -hop)
@@ -236,13 +253,44 @@ export async function loadDependencyGraph(
           pushEdge(edge, srcId, targetId)
         }
       }
+      // If we stopped chunk-fetching early with uninspected candidates and still have room, fetch them.
+      if (!upstreamTruncated && totalNodes() < maxNodes && unknownIds.some((id) => !knownRecords.has(id))) {
+        const remaining = unknownIds.filter((id) => !knownRecords.has(id))
+        for (let i = 0; i < remaining.length && totalNodes() < maxNodes; i += fetchChunk) {
+          const chunkIds = remaining.slice(i, i + fetchChunk)
+          const fetched = await loadFileRecords(payload, chunkIds)
+          for (const id of chunkIds) {
+            const doc = fetched.get(id)
+            if (doc) knownRecords.set(id, doc)
+            const entries = incomingBySource.get(id)
+            if (!entries || !doc || (typeof doc.status === 'string' && doc.status !== 'present')) continue
+            for (const { targetId, edge } of entries) {
+              if (!visitedUp.has(id)) {
+                if (!nodeDepth.has(id)) {
+                  if (totalNodes() >= maxNodes) {
+                    upstreamTruncated = true
+                    continue
+                  }
+                  nodeDepth.set(id, -hop)
+                }
+                visitedUp.add(id)
+                nextFrontier.push(id)
+              }
+              if (edge.ambiguous) ambiguousNodes.add(id)
+              pushEdge(edge, id, targetId)
+            }
+          }
+        }
+      }
       frontier = nextFrontier
     }
   }
+  truncated = upstreamTruncated
 
+  let downstreamTruncated = false
   if (direction === 'both' || direction === 'uses') {
     let frontier = [rootId]
-    for (let hop = 1; hop <= maxDepth && frontier.length > 0 && !truncated; hop++) {
+    for (let hop = 1; hop <= maxDepth && frontier.length > 0 && !downstreamTruncated; hop++) {
       const outgoing = await outgoingForMany(payload, frontier, { excludeKinds: SIDECAR_KINDS })
       const nextFrontier: string[] = []
       for (const srcId of frontier) {
@@ -253,7 +301,7 @@ export async function loadDependencyGraph(
             if (!visitedDown.has(toId)) {
               if (!nodeDepth.has(toId)) {
                 if (totalNodes() >= maxNodes) {
-                  truncated = true
+                  downstreamTruncated = true
                   continue
                 }
                 nodeDepth.set(toId, hop)
@@ -268,7 +316,7 @@ export async function loadDependencyGraph(
             const missingId = `missing:${missingTarget}`
             if (!syntheticMissing.has(missingId)) {
               if (totalNodes() >= maxNodes) {
-                truncated = true
+                downstreamTruncated = true
                 continue
               }
               const name = baseNameOf(missingTarget) || missingTarget
@@ -294,6 +342,7 @@ export async function loadDependencyGraph(
       frontier = nextFrontier
     }
   }
+  truncated = upstreamTruncated || downstreamTruncated
 
   const missingIds = [...nodeDepth.keys()].filter((id) => !knownRecords.has(id))
   if (missingIds.length > 0) {

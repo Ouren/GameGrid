@@ -543,19 +543,20 @@ export function FileBrowser() {
 
   const refreshVisibleInPlace = useCallback((invalidate: boolean, reloadTree: boolean) => {
     const run = () => {
+      gen.current++
       const vis = visiblePagesRef.current.length ? [...visiblePagesRef.current] : [0]
       const keep = new Set(vis)
-      // Drop off-screen stale pages only; keep visible rows mounted so there is no Loading... flash.
+      // Drop off-screen stale pages and cancel in-flight off-screen asks; keep visible rows mounted.
       for (const k of [...pages.current.keys()]) {
-        if (!keep.has(k)) {
-          pages.current.delete(k)
-          asked.current.delete(k)
-        }
+        if (!keep.has(k)) pages.current.delete(k)
+      }
+      for (const k of [...asked.current]) {
+        if (!keep.has(k)) asked.current.delete(k)
       }
       for (const p of vis) void fetchPage(p, true)
       if (reloadTree) loadTree()
     }
-    if (invalidate) void browserInvalidate().then(run)
+    if (invalidate) void browserInvalidate().then(run).catch(() => setError(true))
     else run()
   }, [fetchPage, loadTree])
 

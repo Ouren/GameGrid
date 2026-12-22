@@ -159,14 +159,15 @@ export async function runAnalysis(deps: AnalysisDeps, fileRecordId: string | num
       const existing = (await storedRows()).get(analyzer.id)
       // A move with the same bytes still changes what was built from the path (target and owner paths).
       const moved = existing?.data?.[LOCATION] !== undefined && existing.data[LOCATION] !== file.relPath
+      let thumbMissing = false
       if (existing && !existing.error && existing.checksum === checksum && existing.analyzerVersion === analyzer.version && !moved) {
-        const thumbMissing = Boolean(existing.thumbnailKey) && !(await deps.cache.has(existing.thumbnailKey!).catch(() => true))
+        thumbMissing = Boolean(existing.thumbnailKey) && !(await deps.cache.has(existing.thumbnailKey!).catch(() => true))
         if (!thumbMissing) {
           report.skipped.push(analyzer.id)
           continue
         }
       }
-      await runOne(deps, analyzer, file, checksum, existing, report, since, opts.signal)
+      await runOne(deps, analyzer, file, checksum, existing, report, since, opts.signal, thumbMissing)
     } catch (e) {
       report.failed.push({ analyzer: analyzer.id, error: errMsg(e) })
     }
@@ -239,6 +240,7 @@ async function runOne(
   report: RunReport,
   since: number,
   signal?: AbortSignal,
+  thumbMissing = false,
 ): Promise<void> {
   const { payload, cache, access } = deps
   const fileRecordId = String(file.id)
@@ -274,8 +276,8 @@ async function runOne(
     }
     const thumbnail = result.thumbnail && result.thumbnail.byteLength > 0 ? result.thumbnail : undefined
     const thumbnailKey = thumbnail ? `thumbnails/${checksumHex(checksum) || String(file.id)}-256.webp` : undefined
-    // After a failure to make the picture the row goes on referring to the one it had.
-    const keptKey = !thumbnail && result.thumbnailFailed ? (existing?.thumbnailKey ?? undefined) : undefined
+    // After a failure to make the picture the row goes on referring to the one it had (unless it was already missing in cache).
+    const keptKey = !thumbnail && result.thumbnailFailed && !thumbMissing ? (existing?.thumbnailKey ?? undefined) : undefined
     const data = {
       fileRecordId,
       analyzer: analyzer.id,

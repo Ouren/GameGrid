@@ -337,7 +337,7 @@ export function ReadinessView({
               />
             </Group>
 
-            <Table striped highlightOnHover data-testid="readiness-table">
+            <Table striped highlightOnHover data-testid="readiness-table" data-gg-striped="odd">
               <TableThead>
                 <TableTr>
                   <TableTh>File</TableTh>
@@ -359,8 +359,8 @@ export function ReadinessView({
                   </TableTr>
                 ) : (
                   visibleDeps.map((dep) => (
-                    <tr key={dep.fileId} data-testid={`readiness-row-${dep.fileId}`}>
-                      <td>
+                    <tr key={dep.fileId} className="mantine-Table-tr gg-fast-tr" data-testid={`readiness-row-${dep.fileId}`}>
+                      <td className="mantine-Table-td gg-fast-td">
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                           <Link prefetch={false} className="gg-link" href={`/files/${dep.fileId}`}>
                             {dep.name}
@@ -370,7 +370,7 @@ export function ReadinessView({
                           </span>
                         </div>
                       </td>
-                      <td>
+                      <td className="mantine-Table-td gg-fast-td">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
                           <Badge variant="outline" color="gray" size="xs">
                             {dep.category}
@@ -380,7 +380,7 @@ export function ReadinessView({
                           </span>
                         </div>
                       </td>
-                      <td>
+                      <td className="mantine-Table-td gg-fast-td">
                         {dep.versionId ? (
                           <Link prefetch={false} href={`/versions/${dep.versionId}`} style={{ textDecoration: 'none' }}>
                             <DependencyReviewBadge status={dep.reviewStatus} testId={`readiness-review-${dep.fileId}`} />
@@ -389,12 +389,12 @@ export function ReadinessView({
                           <DependencyReviewBadge status={dep.reviewStatus} testId={`readiness-review-${dep.fileId}`} />
                         )}
                       </td>
-                      <td>
+                      <td className="mantine-Table-td gg-fast-td">
                         <span className="gg-num" style={{ fontSize: 12 }}>
                           {compactSpecsSummary(dep.specs, sizeMode)}
                         </span>
                       </td>
-                      <td>
+                      <td className="mantine-Table-td gg-fast-td">
                         {dep.budget.status === 'warn' ? (
                           <Badge
                             variant="light"
@@ -414,7 +414,7 @@ export function ReadinessView({
                           </Badge>
                         )}
                       </td>
-                      <td>
+                      <td className="mantine-Table-td gg-fast-td">
                         {dep.stale ? (
                           <Badge variant="light" color="orange" size="sm" title={dep.staleReason}>
                             <span aria-hidden="true">▲</span> Stale

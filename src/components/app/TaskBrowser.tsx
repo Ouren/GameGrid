@@ -69,19 +69,19 @@ const TaskRow = React.memo(function TaskRow({
         ? [
             { value: '', label: 'Unassigned' },
             { value: 'multi', label: r.assignees.map((a) => profileNameById.get(a) ?? '').filter(Boolean).join(', ') },
-            ...profileOptions,
+            ...profileOptions.filter((o) => o.value !== ''),
           ]
         : profileOptions,
     [r.assignees, profileNameById, profileOptions],
   )
   return (
-    <tr data-testid="task-row" data-id={r.id} data-status={r.status}>
-      <td style={{ overflowWrap: 'anywhere', minWidth: 220 }}>
+    <tr className="mantine-Table-tr gg-fast-tr" data-testid="task-row" data-id={r.id} data-status={r.status}>
+      <td className="mantine-Table-td gg-fast-td" style={{ overflowWrap: 'anywhere', minWidth: 220 }}>
         <Link className="gg-link" prefetch={false} href={`/tasks/${r.id}`} data-testid="task-row-title" style={{ fontWeight: 600 }}>
           {r.title}
         </Link>
       </td>
-      <td>
+      <td className="mantine-Table-td gg-fast-td">
         <span data-testid="task-status-badge" data-status={r.status} style={{ display: 'inline-block', border: `2px solid var(--mantine-color-${STATUS_COLOR[r.status] ?? 'gray'}-7)`, borderRadius: 4 }}>
           <select
             className="gg-task-status-select"
@@ -100,16 +100,16 @@ const TaskRow = React.memo(function TaskRow({
         </span>
       </td>
       {showTracker ? (
-        <td data-testid="task-row-tracker">
+        <td className="mantine-Table-td gg-fast-td" data-testid="task-row-tracker">
           <SyncBadge sync={r.sync ?? null} />
         </td>
       ) : null}
       {mine ? (
-        <td data-testid="task-project" style={{ whiteSpace: 'nowrap' }}>
+        <td className="mantine-Table-td gg-fast-td" data-testid="task-project" style={{ whiteSpace: 'nowrap' }}>
           {r.projectName || (r.project ? (projectNameById.get(r.project) ?? '') : '')}
         </td>
       ) : null}
-      <td>
+      <td className="mantine-Table-td gg-fast-td">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
           {hasExternalPeople && r.people ? <AssigneePeople people={r.people} /> : null}
           {hasProfiles ? (
@@ -138,7 +138,7 @@ const TaskRow = React.memo(function TaskRow({
           )}
         </div>
       </td>
-      <td style={{ whiteSpace: 'nowrap' }}>
+      <td className="mantine-Table-td gg-fast-td" style={{ whiteSpace: 'nowrap' }}>
         {r.priority === 'none' ? null : (
           <>
             <span aria-hidden="true">{PRIORITY_GLYPH[r.priority]} </span>
@@ -146,12 +146,12 @@ const TaskRow = React.memo(function TaskRow({
           </>
         )}
       </td>
-      <td style={{ whiteSpace: 'nowrap' }}>
+      <td className="mantine-Table-td gg-fast-td" style={{ whiteSpace: 'nowrap' }}>
         <span className={`gg-due-${dueState(r.dueDate, r.status)}`}>{dueText(r.dueDate, r.status)}</span>
       </td>
-      {mine ? null : <td>{r.milestone === null ? '' : (milestoneNameById.get(r.milestone) ?? '')}</td>}
+      {mine ? null : <td className="mantine-Table-td gg-fast-td">{r.milestone === null ? '' : (milestoneNameById.get(r.milestone) ?? '')}</td>}
       {mine ? null : (
-        <td>
+        <td className="mantine-Table-td gg-fast-td">
           {r.labels.map((id) => {
             const lbl = labelById.get(id)
             return (
@@ -163,7 +163,7 @@ const TaskRow = React.memo(function TaskRow({
           })}
         </td>
       )}
-      <td style={{ whiteSpace: 'nowrap' }}>{DATE_FMT.format(new Date(r.updatedAt))}</td>
+      <td className="mantine-Table-td gg-fast-td" style={{ whiteSpace: 'nowrap' }}>{DATE_FMT.format(new Date(r.updatedAt))}</td>
     </tr>
   )
 })

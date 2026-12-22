@@ -236,7 +236,7 @@ function classifyBreakdown(numId: number, rawUses: readonly BreakdownUseEdge[], 
       counts.missing++
       items.push({
         targetPath,
-        fileId: tid,
+        fileId: fileRec ? tid : null,
         name,
         relPath,
         kind: row.kind,
