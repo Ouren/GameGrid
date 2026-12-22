@@ -412,7 +412,7 @@ export async function countProjectLedger(
               OR r.versions_id IN (SELECT v.id FROM versions v JOIN assets a ON a.id = v.asset_id WHERE a.project_id = ${projectId})
             )) AS notes,
         (SELECT count(*) FROM audit_waivers w
-          JOIN files f ON CAST(f.id AS TEXT) = CAST(w.file_id AS TEXT)
+          JOIN files f ON w.file_id = CAST(f.id AS TEXT)
           JOIN folder_sources s ON CAST(s.id AS TEXT) = f.source_id
           WHERE s.project_id = ${projectId}) AS waivers,
         (SELECT count(DISTINCT o.id) FROM tag_overrides o JOIN tag_overrides_rels r ON r.parent_id = o.id

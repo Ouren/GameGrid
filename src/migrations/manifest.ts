@@ -4,4 +4,5 @@
  */
 export const EXPECTED_MIGRATIONS: readonly string[] = [
   '20261206_200000_v1_3_baseline',
+  '20261221_210000_v1_5_perf_indexes',
 ]

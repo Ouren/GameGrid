@@ -58,6 +58,8 @@ function compactSpecsSummary(specs: FileSpecs, sizeMode: 'iec' | 'si'): string {
   return parts.join(' · ') || '—'
 }
 
+export const READINESS_PAGE_SIZE = 100
+
 export function ReadinessView({
   levels,
   report,
@@ -69,6 +71,11 @@ export function ReadinessView({
   const { prefs } = usePrefs()
   const sizeMode = prefs.units.fileSize
   const [filter, setFilter] = useState<FilterMode>('all')
+  const pageKey = `${report?.level.id ?? 'none'}:${filter}`
+  const [pageState, setPageState] = useState<{ key: string; count: number }>({
+    key: pageKey,
+    count: READINESS_PAGE_SIZE,
+  })
   const [queuePending, startQueue] = useTransition()
   const [queueError, setQueueError] = useState<string | null>(null)
 
@@ -114,6 +121,13 @@ export function ReadinessView({
     if (filter === 'budget') return report.dependencies.filter((d) => d.budget.violations.length > 0)
     return report.dependencies.filter((d) => d.stale)
   }, [report, filter])
+
+  const visibleCount = pageState.key === pageKey ? pageState.count : READINESS_PAGE_SIZE
+  const visibleDeps = useMemo(
+    () => filteredDeps.slice(0, visibleCount),
+    [filteredDeps, visibleCount],
+  )
+  const remainingCount = filteredDeps.length - visibleDeps.length
 
   return (
     <Stack gap="md">
@@ -344,78 +358,110 @@ export function ReadinessView({
                     </TableTd>
                   </TableTr>
                 ) : (
-                  filteredDeps.map((dep) => (
-                      <TableTr key={dep.fileId} data-testid={`readiness-row-${dep.fileId}`}>
-                        <TableTd>
-                          <Stack gap={2}>
-                            <Link prefetch={false} className="gg-link" href={`/files/${dep.fileId}`}>
-                              {dep.name}
-                            </Link>
-                            <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
-                              {dep.relPath}
-                            </Text>
-                          </Stack>
-                        </TableTd>
-                        <TableTd>
-                          <Group gap={6} wrap="nowrap">
-                            <Badge variant="outline" color="gray" size="xs">
-                              {dep.category}
-                            </Badge>
-                            <Text size="xs" c="dimmed" className="gg-num">
-                              d{dep.depth}
-                            </Text>
-                          </Group>
-                        </TableTd>
-                        <TableTd>
-                          {dep.versionId ? (
-                            <Link prefetch={false} href={`/versions/${dep.versionId}`} style={{ textDecoration: 'none' }}>
-                              <DependencyReviewBadge status={dep.reviewStatus} testId={`readiness-review-${dep.fileId}`} />
-                            </Link>
-                          ) : (
+                  visibleDeps.map((dep) => (
+                    <tr key={dep.fileId} data-testid={`readiness-row-${dep.fileId}`}>
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <Link prefetch={false} className="gg-link" href={`/files/${dep.fileId}`}>
+                            {dep.name}
+                          </Link>
+                          <span style={{ fontSize: 12, color: 'var(--mantine-color-dimmed)', overflowWrap: 'anywhere' }}>
+                            {dep.relPath}
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
+                          <Badge variant="outline" color="gray" size="xs">
+                            {dep.category}
+                          </Badge>
+                          <span className="gg-num" style={{ fontSize: 12, color: 'var(--mantine-color-dimmed)' }}>
+                            d{dep.depth}
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        {dep.versionId ? (
+                          <Link prefetch={false} href={`/versions/${dep.versionId}`} style={{ textDecoration: 'none' }}>
                             <DependencyReviewBadge status={dep.reviewStatus} testId={`readiness-review-${dep.fileId}`} />
-                          )}
-                        </TableTd>
-                        <TableTd>
-                          <Text size="xs" className="gg-num">
-                            {compactSpecsSummary(dep.specs, sizeMode)}
-                          </Text>
-                        </TableTd>
-                        <TableTd>
-                          {dep.budget.status === 'warn' ? (
-                            <Badge
-                              variant="light"
-                              color="orange"
-                              size="sm"
-                              title={dep.budget.violations.map((v) => v.message).join('; ')}
-                            >
-                              <span aria-hidden="true">▲</span> {dep.budget.violations.length} warn
-                            </Badge>
-                          ) : dep.budget.status === 'nanite-exempt' ? (
-                            <Badge variant="light" color="blue" size="sm">
-                              <span aria-hidden="true">◆</span> Nanite
-                            </Badge>
-                          ) : (
-                            <Badge variant="light" color="green" size="sm">
-                              <span aria-hidden="true">✓</span> OK
-                            </Badge>
-                          )}
-                        </TableTd>
-                        <TableTd>
-                          {dep.stale ? (
-                            <Badge variant="light" color="orange" size="sm" title={dep.staleReason}>
-                              <span aria-hidden="true">▲</span> Stale
-                            </Badge>
-                          ) : (
-                            <Text size="xs" c="dimmed">
-                              Current
-                            </Text>
-                          )}
-                        </TableTd>
-                      </TableTr>
-                    ))
+                          </Link>
+                        ) : (
+                          <DependencyReviewBadge status={dep.reviewStatus} testId={`readiness-review-${dep.fileId}`} />
+                        )}
+                      </td>
+                      <td>
+                        <span className="gg-num" style={{ fontSize: 12 }}>
+                          {compactSpecsSummary(dep.specs, sizeMode)}
+                        </span>
+                      </td>
+                      <td>
+                        {dep.budget.status === 'warn' ? (
+                          <Badge
+                            variant="light"
+                            color="orange"
+                            size="sm"
+                            title={dep.budget.violations.map((v) => v.message).join('; ')}
+                          >
+                            <span aria-hidden="true">▲</span> {dep.budget.violations.length} warn
+                          </Badge>
+                        ) : dep.budget.status === 'nanite-exempt' ? (
+                          <Badge variant="light" color="blue" size="sm">
+                            <span aria-hidden="true">◆</span> Nanite
+                          </Badge>
+                        ) : (
+                          <Badge variant="light" color="green" size="sm">
+                            <span aria-hidden="true">✓</span> OK
+                          </Badge>
+                        )}
+                      </td>
+                      <td>
+                        {dep.stale ? (
+                          <Badge variant="light" color="orange" size="sm" title={dep.staleReason}>
+                            <span aria-hidden="true">▲</span> Stale
+                          </Badge>
+                        ) : (
+                          <span style={{ fontSize: 12, color: 'var(--mantine-color-dimmed)' }}>Current</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))
                 )}
               </TableTbody>
             </Table>
+            {remainingCount > 0 ? (
+              <Group justify="space-between" align="center" wrap="wrap" gap="sm" data-testid="readiness-pagination">
+                <Text size="xs" c="dimmed" className="gg-num">
+                  Showing {visibleDeps.length} of {filteredDeps.length} dependencies
+                </Text>
+                <Group gap="xs">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="default"
+                    onClick={() =>
+                      setPageState({
+                        key: pageKey,
+                        count: Math.min(filteredDeps.length, visibleCount + READINESS_PAGE_SIZE),
+                      })
+                    }
+                    data-testid="readiness-show-more"
+                  >
+                    Show {Math.min(READINESS_PAGE_SIZE, remainingCount)} more
+                  </Button>
+                  {remainingCount > READINESS_PAGE_SIZE ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="subtle"
+                      onClick={() => setPageState({ key: pageKey, count: filteredDeps.length })}
+                      data-testid="readiness-show-all"
+                    >
+                      Show all ({filteredDeps.length})
+                    </Button>
+                  ) : null}
+                </Group>
+              </Group>
+            ) : null}
           </Stack>
         </>
       ) : null}

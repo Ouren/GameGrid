@@ -4,6 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { ensureMigrated } from '@/lib/fastMigrate'
 import { down, up } from '@/migrations/20261206_200000_v1_3_baseline'
+import { down as perfDown, PERF_INDEX_NAMES, up as perfUp } from '@/migrations/20261221_210000_v1_5_perf_indexes'
+import { EXPECTED_MIGRATIONS } from '@/migrations/manifest'
 
 import { boot, mkVersion, tempDb } from '../helpers/reviewFixtures'
 
@@ -23,7 +25,7 @@ describe('v1.3 single baseline migration', () => {
   it('applies only 20261206_200000_v1_3_baseline and supports FTS5, counters, and Wave 1-4 schema additions', async () => {
     const db = (payload.db as unknown as { drizzle: Db }).drizzle
     const applied = await db.all(sql`SELECT name, batch FROM payload_migrations ORDER BY id`)
-    expect(applied.map((r) => r.name)).toEqual(['20261206_200000_v1_3_baseline'])
+    expect(applied.map((r) => r.name)).toEqual([...EXPECTED_MIGRATIONS])
 
     const proj = await payload.create({ collection: 'projects', data: { name: 'BaselineProj' } })
     const asset = await payload.create({
@@ -274,6 +276,35 @@ describe('v1.3 single baseline migration', () => {
 
       const remoteRows = await db.all(sql`SELECT remote_id, body_truncated FROM remote_items WHERE id = 1`)
       expect(remoteRows[0]).toEqual({ remote_id: 'r1', body_truncated: 1 })
+    } finally {
+      await payload.db.rollbackTransaction(txId)
+    }
+  })
+
+  it('applies additive v1.5 perf indexes and supports idempotent down()/up() rollback', async () => {
+    const db = (payload.db as unknown as { drizzle: Db }).drizzle
+    const nameList = PERF_INDEX_NAMES.map((n) => `'${n}'`).join(', ')
+    const initial = await db.all(
+      sql.raw(`SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (${nameList}) ORDER BY name`),
+    )
+    expect(initial.map((r) => r.name)).toEqual([...PERF_INDEX_NAMES].sort())
+
+    const txId = (await payload.db.beginTransaction())!
+    const session = (payload.db as unknown as { sessions: Record<string, { db: Db }> }).sessions[String(txId)]
+    try {
+      await perfDown({ db: session.db, payload, req: {} } as never)
+      const afterDown = await session.db.all(
+        sql.raw(`SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (${nameList})`),
+      )
+      expect(afterDown).toEqual([])
+
+      await perfUp({ db: session.db, payload, req: {} } as never)
+      // Running up() a second time must be idempotent.
+      await perfUp({ db: session.db, payload, req: {} } as never)
+      const afterUp = await session.db.all(
+        sql.raw(`SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (${nameList}) ORDER BY name`),
+      )
+      expect(afterUp.map((r) => r.name)).toEqual([...PERF_INDEX_NAMES].sort())
     } finally {
       await payload.db.rollbackTransaction(txId)
     }

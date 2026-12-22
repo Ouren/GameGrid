@@ -50,6 +50,8 @@ export function AssetsViewToggle({ view }: { view: 'list' | 'matrix' }) {
   )
 }
 
+export const MATRIX_PAGE_SIZE = 100
+
 export function AssetMatrix({
   assets,
   pipeline,
@@ -65,6 +67,10 @@ export function AssetMatrix({
 }) {
   const router = useRouter()
   const [typeFilter, setTypeFilter] = useState(initialTypeFilter)
+  const [pageState, setPageState] = useState<{ filter: string; count: number }>({
+    filter: initialTypeFilter,
+    count: MATRIX_PAGE_SIZE,
+  })
   const [focusCell, setFocusCell] = useState<{ r: number; c: number }>({ r: 0, c: 0 })
   const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null)
   const [pending, start] = useTransition()
@@ -75,21 +81,44 @@ export function AssetMatrix({
     [assets, typeFilter],
   )
 
+  const visibleCount = pageState.filter === typeFilter ? pageState.count : MATRIX_PAGE_SIZE
+  const visibleAssets = useMemo(
+    () => filteredAssets.slice(0, visibleCount),
+    [filteredAssets, visibleCount],
+  )
+  const remainingCount = filteredAssets.length - visibleAssets.length
+
+  const stepsByAssetType = useMemo(() => {
+    const map = new Map<string, { steps: PipelineStep[]; ids: Set<string> }>()
+    for (const type of ASSET_TYPES) {
+      const steps = stepsForAssetType(pipeline, type)
+      map.set(type, { steps, ids: new Set(steps.map((s) => s.id)) })
+    }
+    return map
+  }, [pipeline])
+
+  const getTypeSteps = (assetType: string) => {
+    const cached = stepsByAssetType.get(assetType)
+    if (cached) return cached
+    const steps = stepsForAssetType(pipeline, assetType)
+    return { steps, ids: new Set(steps.map((s) => s.id)) }
+  }
+
   const columns: PipelineStep[] = useMemo(() => {
-    if (typeFilter) return stepsForAssetType(pipeline, typeFilter)
+    if (typeFilter) return (stepsByAssetType.get(typeFilter) ?? { steps: stepsForAssetType(pipeline, typeFilter) }).steps
     const seen = new Set<string>()
     const out: PipelineStep[] = []
     const relevantTypes = new Set(assets.map((a) => a.assetType))
     const listTypes = relevantTypes.size > 0 ? ASSET_TYPES.filter((t) => relevantTypes.has(t)) : ASSET_TYPES
     for (const type of listTypes) {
-      for (const s of stepsForAssetType(pipeline, type)) {
+      for (const s of (stepsByAssetType.get(type) ?? { steps: stepsForAssetType(pipeline, type) }).steps) {
         if (seen.has(s.id)) continue
         seen.add(s.id)
         out.push(s)
       }
     }
     return out
-  }, [assets, pipeline, typeFilter])
+  }, [assets, pipeline, stepsByAssetType, typeFilter])
 
   const statusByTaskId = useMemo(() => new Map(tasks.map((t) => [t.id, t.status])), [tasks])
 
@@ -115,6 +144,12 @@ export function AssetMatrix({
   const moveFocus = (r: number, c: number) => {
     const clampedR = Math.max(0, Math.min(filteredAssets.length - 1, r))
     const clampedC = Math.max(0, Math.min(columns.length, c)) // col 0 = asset col, 1..columns.length = step cols
+    if (clampedR >= visibleCount) {
+      setPageState({
+        filter: typeFilter,
+        count: Math.min(filteredAssets.length, Math.max(visibleCount + MATRIX_PAGE_SIZE, clampedR + 1)),
+      })
+    }
     setFocusCell({ r: clampedR, c: clampedC })
     requestAnimationFrame(() => {
       const el = gridRef.current?.querySelector<HTMLElement>(
@@ -172,7 +207,9 @@ export function AssetMatrix({
           label="Asset type filter"
           value={typeFilter}
           onChange={(e) => {
-            setTypeFilter(e.currentTarget.value)
+            const next = e.currentTarget.value
+            setTypeFilter(next)
+            setPageState({ filter: next, count: MATRIX_PAGE_SIZE })
             setFocusCell({ r: 0, c: 0 })
           }}
           data={[{ value: '', label: 'All asset types' }, ...ASSET_TYPES.map((t) => ({ value: t, label: t }))]}
@@ -258,8 +295,8 @@ export function AssetMatrix({
               </tr>
             </thead>
             <tbody>
-              {filteredAssets.map((asset, rIdx) => {
-                const assetSteps = stepsForAssetType(pipeline, asset.assetType)
+              {visibleAssets.map((asset, rIdx) => {
+                const { steps: assetSteps, ids: assetStepIds } = getTypeSteps(asset.assetType)
                 const hasAnyStepTask = assetSteps.some((s) => taskByAssetStep.has(`${asset.id}:${s.id}`))
                 const isRowFocus0 = focusCell.r === rIdx && focusCell.c === 0
 
@@ -285,15 +322,15 @@ export function AssetMatrix({
                         fontWeight: 600,
                       }}
                     >
-                      <Stack gap={4}>
-                        <Group gap={6} wrap="nowrap" justify="space-between">
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'nowrap' }}>
                           <Link prefetch={false} className="gg-link" href={`/assets/${asset.id}`} style={{ fontSize: 13 }}>
                             {asset.name}
                           </Link>
                           <Badge size="xs" variant="outline" color="gray">
                             {asset.assetType}
                           </Badge>
-                        </Group>
+                        </div>
                         {!hasAnyStepTask ? (
                           <Button
                             type="button"
@@ -306,13 +343,13 @@ export function AssetMatrix({
                             Generate steps
                           </Button>
                         ) : null}
-                      </Stack>
+                      </div>
                     </th>
 
                     {columns.map((s, cOffset) => {
                       const cIdx = cOffset + 1
                       const isFocused = focusCell.r === rIdx && focusCell.c === cIdx
-                      const applicable = assetSteps.some((x) => x.id === s.id)
+                      const applicable = assetStepIds.has(s.id)
                       const task = taskByAssetStep.get(`${asset.id}:${s.id}`)
                       const ver = latestVersionByAssetStep.get(`${asset.id}:${s.id}`)
                       const blockInfo = task ? isTaskBlocked(task.blockedBy, statusByTaskId) : { blocked: false, openBlockers: [] }
@@ -335,13 +372,11 @@ export function AssetMatrix({
                           }}
                         >
                           {!applicable ? (
-                            <Text size="xs" c="dimmed">
-                              n/a
-                            </Text>
+                            <span style={{ fontSize: 12, color: 'var(--mantine-color-dimmed)' }}>n/a</span>
                           ) : (
-                            <Stack gap={4}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                               {task ? (
-                                <Group gap={4} wrap="wrap">
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                                   <Link prefetch={false} href={`/tasks/${task.id}`} style={{ textDecoration: 'none' }}>
                                     <Badge
                                       size="xs"
@@ -361,23 +396,21 @@ export function AssetMatrix({
                                       Blocked
                                     </Badge>
                                   ) : null}
-                                </Group>
+                                </div>
                               ) : (
-                                <Text size="xs" c="dimmed">
-                                  —
-                                </Text>
+                                <span style={{ fontSize: 12, color: 'var(--mantine-color-dimmed)' }}>—</span>
                               )}
                               {ver ? (
                                 <Link prefetch={false} href={`/versions/${ver.id}`} style={{ textDecoration: 'none' }}>
-                                  <Group gap={4} wrap="nowrap">
-                                    <Text size="xs" c="dimmed" className="gg-num">
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'nowrap' }}>
+                                    <span className="gg-num" style={{ fontSize: 12, color: 'var(--mantine-color-dimmed)' }}>
                                       v{ver.number}
-                                    </Text>
+                                    </span>
                                     <ReviewBadge status={ver.reviewStatus} />
-                                  </Group>
+                                  </div>
                                 </Link>
                               ) : null}
-                            </Stack>
+                            </div>
                           )}
                         </td>
                       )
@@ -389,6 +422,40 @@ export function AssetMatrix({
           </table>
         </div>
       )}
+      {remainingCount > 0 ? (
+        <Group justify="space-between" align="center" wrap="wrap" gap="sm" data-testid="matrix-pagination">
+          <Text size="xs" c="dimmed" className="gg-num">
+            Showing {visibleAssets.length} of {filteredAssets.length} assets
+          </Text>
+          <Group gap="xs">
+            <Button
+              type="button"
+              size="xs"
+              variant="default"
+              onClick={() =>
+                setPageState({
+                  filter: typeFilter,
+                  count: Math.min(filteredAssets.length, visibleCount + MATRIX_PAGE_SIZE),
+                })
+              }
+              data-testid="matrix-show-more"
+            >
+              Show {Math.min(MATRIX_PAGE_SIZE, remainingCount)} more
+            </Button>
+            {remainingCount > MATRIX_PAGE_SIZE ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="subtle"
+                onClick={() => setPageState({ filter: typeFilter, count: filteredAssets.length })}
+                data-testid="matrix-show-all"
+              >
+                Show all ({filteredAssets.length})
+              </Button>
+            ) : null}
+          </Group>
+        </Group>
+      ) : null}
     </Stack>
   )
 }
