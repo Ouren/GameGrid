@@ -29,6 +29,8 @@ import { PALETTE_FILE_HITS_MAX, PALETTE_QUERY_MAX } from '@/model/palette'
 import { effectiveTagNamesFor } from '@/model/tags'
 import { getLocksForFiles, type VcsLockEntry } from '@/model/vcsLocks'
 import { GROUP_BYS, type GroupBy } from '@/prefs/filterState'
+import { subscribeRuntimeEvents } from '@/runtime/events'
+import { sharedCache } from '@/runtime/shared'
 
 export interface BrowserRow {
   id: number
@@ -108,6 +110,8 @@ export interface BrowserPage {
     spriteSet?: SpriteSetSummary
     /** Key of the expanded sprite set this child frame row belongs to. */
     spriteSetChildOf?: string
+    /** True when a cached thumbnail exists (or can be delegated); false skips the <img> request to avoid 404 storms. */
+    hasThumbnail?: boolean
   })[]
   facets: { types: string[]; statuses: string[] }
 }
@@ -131,41 +135,111 @@ export interface CachedFileFilter {
   limit?: number
 }
 
-const TTL_MS = 2000
+const TTL_MS = 30_000
+const MAX_VIEW_CACHE = 4
+const MAX_TREE_CACHE = 4
 /** Pre-built natural collator: avoids rebuilding ICU options on every comparator call during 50k-row sorts. */
 const NATURAL_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+const THUMB_KEY_RE = /^sha256:([0-9a-f]{64})$/
+const STRUCTURAL_EVENTS = new Set(['fileAdded', 'fileChanged', 'fileRemoved', 'fileMoved'])
+
+type ViewRow = BrowserRow & { spriteSet?: SpriteSetSummary; spriteSetChildOf?: string }
+interface CachedView {
+  viewRows: ViewRow[]
+  groups?: BrowserGroup[]
+  engineHidden: number
+}
+interface CachedTree {
+  sources: { id: string; name: string; count: number }[]
+  dirs: TreeDir[]
+  gameMaker: boolean
+}
 
 interface Loaded {
+  gen: number
   rows: BrowserRow[]
   hidden: Set<number>
   /** GameMaker resource file id -> the path it has in the IDE's folder tree. */
   ide: Map<number, string>
+  checksums: Map<number, string>
+  nameLower: Map<number, string>
+  relPathLower: Map<number, string>
+  facetsVisible: { types: string[]; statuses: string[] }
+  facetsAll: { types: string[]; statuses: string[] }
 }
 
 interface BrowserCacheSlot {
+  gen: number
   cache: ({ at: number } & Loaded) | null
   inflight: Promise<Loaded> | null
+  viewCache: Map<string, CachedView>
+  treeCache: Map<string, CachedTree>
+  subscribed: boolean
 }
 
 // Shared across Next.js route/action bundles so invalidateBrowserCache() always reaches queryBrowserFiles().
 const G = globalThis as unknown as { __ggBrowserCache?: BrowserCacheSlot }
-const slot = (): BrowserCacheSlot => (G.__ggBrowserCache ??= { cache: null, inflight: null })
-
-async function loadRows(payload: Payload, force: boolean): Promise<Loaded> {
-  const s = slot()
-  if (!force && s.cache && Date.now() - s.cache.at < TTL_MS) return s.cache
-  if (s.inflight) return s.inflight
-  s.inflight = (async () => {
-    const res = await payload.find({
-      collection: 'files',
-      where: { class: { not_equals: 'code' } },
-      limit: 0,
-      pagination: false,
-      depth: 0,
-      select: { sourceId: true, name: true, relPath: true, ext: true, assetType: true, class: true, status: true, size: true, mtimeMs: true },
+const slot = (): BrowserCacheSlot => {
+  const s: BrowserCacheSlot = (G.__ggBrowserCache ??= {
+    gen: 0,
+    cache: null,
+    inflight: null,
+    viewCache: new Map(),
+    treeCache: new Map(),
+    subscribed: false,
+  })
+  if (!s.subscribed) {
+    s.subscribed = true
+    subscribeRuntimeEvents((e) => {
+      if (STRUCTURAL_EVENTS.has(e.name)) invalidateBrowserCache()
     })
-    const rows: BrowserRow[] = res.docs.map((d) => ({
-      id: Number(d.id),
+  }
+  return s
+}
+
+async function readAllNonCodeRows(payload: Payload): Promise<{ rows: BrowserRow[]; checksums: Map<number, string> }> {
+  const client = (payload.db as unknown as { client?: { execute?: (q: string) => Promise<{ rows: Record<string, unknown>[] }> } })?.client
+  if (client && typeof client.execute === 'function') {
+    try {
+      const qr = await client.execute(
+        "SELECT id, source_id, name, rel_path, ext, asset_type, class, status, size, mtime_ms, checksum FROM files WHERE class != 'code'",
+      )
+      const checksums = new Map<number, string>()
+      const rows: BrowserRow[] = qr.rows.map((d) => {
+        const id = Number(d.id)
+        if (typeof d.checksum === 'string' && d.checksum) checksums.set(id, d.checksum)
+        return {
+          id,
+          sourceId: String(d.source_id),
+          name: String(d.name),
+          relPath: String(d.rel_path),
+          ext: String(d.ext ?? ''),
+          assetType: String(d.asset_type ?? ''),
+          class: String(d.class ?? ''),
+          status: String(d.status ?? ''),
+          size: Number(d.size ?? 0),
+          mtimeMs: Number(d.mtime_ms ?? 0),
+        }
+      })
+      return { rows, checksums }
+    } catch {
+      // Fall back to Payload ORM if schema/client shape differs (e.g. mocks).
+    }
+  }
+  const res = await payload.find({
+    collection: 'files',
+    where: { class: { not_equals: 'code' } },
+    limit: 0,
+    pagination: false,
+    depth: 0,
+    select: { sourceId: true, name: true, relPath: true, ext: true, assetType: true, class: true, status: true, size: true, mtimeMs: true, checksum: true },
+  })
+  const checksums = new Map<number, string>()
+  const rows: BrowserRow[] = res.docs.map((d) => {
+    const id = Number(d.id)
+    if (typeof d.checksum === 'string' && d.checksum) checksums.set(id, d.checksum)
+    return {
+      id,
       sourceId: String(d.sourceId),
       name: String(d.name),
       relPath: String(d.relPath),
@@ -175,11 +249,58 @@ async function loadRows(payload: Payload, force: boolean): Promise<Loaded> {
       status: String(d.status ?? ''),
       size: Number(d.size ?? 0),
       mtimeMs: Number(d.mtimeMs ?? 0),
-    }))
+    }
+  })
+  return { rows, checksums }
+}
+
+function buildFacets(rows: readonly BrowserRow[]): { types: string[]; statuses: string[] } {
+  const types = new Set<string>()
+  const statuses = new Set<string>()
+  for (const r of rows) {
+    types.add(r.assetType)
+    statuses.add(r.status)
+  }
+  return { types: [...types].sort(), statuses: [...statuses].sort() }
+}
+
+async function loadRows(payload: Payload, force: boolean): Promise<Loaded> {
+  const s = slot()
+  if (!force && s.cache && Date.now() - s.cache.at < TTL_MS) return s.cache
+  if (s.inflight) return s.inflight
+  const startGen = s.gen
+  s.inflight = (async () => {
+    const { rows, checksums } = await readAllNonCodeRows(payload)
     const classifier = createEngineClassifier(rows.filter((r) => r.status !== 'missing'))
     const hidden = new Set([...(await engineHiddenIds(payload, rows, { classifier }))].map(Number))
-    s.cache = { at: Date.now(), rows, hidden, ide: await loadIdePaths(payload, rows) }
-    return s.cache
+    const ide = await loadIdePaths(payload, rows)
+    const nameLower = new Map<number, string>()
+    const relPathLower = new Map<number, string>()
+    for (const r of rows) {
+      nameLower.set(r.id, r.name.toLowerCase())
+      relPathLower.set(r.id, r.relPath.toLowerCase())
+    }
+    const facetsAll = buildFacets(rows)
+    const facetsVisible = hidden.size === 0 ? facetsAll : buildFacets(rows.filter((r) => !hidden.has(r.id)))
+    const loaded: { at: number } & Loaded = {
+      at: Date.now(),
+      gen: startGen + 1,
+      rows,
+      hidden,
+      ide,
+      checksums,
+      nameLower,
+      relPathLower,
+      facetsVisible,
+      facetsAll,
+    }
+    if (s.gen === startGen) {
+      s.gen = loaded.gen
+      s.viewCache.clear()
+      s.treeCache.clear()
+      s.cache = loaded
+    }
+    return loaded
   })().finally(() => {
     s.inflight = null
   })
@@ -277,14 +398,15 @@ async function groupLabeler(
   }
 }
 
-/** Loads lightweight engine display subtypes for one visible slice using the canonical list in `fileSpecs.ts`. */
+/** Loads lightweight engine display subtypes and SpriteFrames flags for one visible slice using `fileSpecs.ts`. */
 async function loadEngineSubtypes(
   payload: Payload,
   slice: BrowserRow[],
-): Promise<Map<number, { typeLabel?: string; kindHint?: FileKind }>> {
+): Promise<{ subtypes: Map<number, { typeLabel?: string; kindHint?: FileKind }>; spriteFrameIds: Set<number> }> {
   const ids = slice.filter((r) => isEngineSubtypeCandidate(r.ext, r.name)).map((r) => String(r.id))
-  const out = new Map<number, { typeLabel?: string; kindHint?: FileKind }>()
-  if (!ids.length) return out
+  const subtypes = new Map<number, { typeLabel?: string; kindHint?: FileKind }>()
+  const spriteFrameIds = new Set<number>()
+  if (!ids.length) return { subtypes, spriteFrameIds }
   const res = await payload.find({
     collection: 'file-metadata',
     where: {
@@ -302,110 +424,183 @@ async function loadEngineSubtypes(
   for (const m of res.docs) {
     if (m.error || !m.data || typeof m.data !== 'object') continue
     const id = Number(m.fileRecordId)
+    const data = m.data as Record<string, unknown>
+    if (m.analyzer === 'godot' && Array.isArray(data.spriteFrames) && data.spriteFrames.length > 0) {
+      spriteFrameIds.add(id)
+    }
     let map = byFile.get(id)
     if (!map) {
       map = new Map()
       byFile.set(id, map)
     }
-    map.set(m.analyzer, m.data as Record<string, unknown>)
+    map.set(m.analyzer, data)
   }
   for (const [id, map] of byFile) {
     const sub = deriveEngineSubtype(map)
     if (sub.subtypeLabel || sub.kindHint) {
-      out.set(id, {
+      subtypes.set(id, {
         ...(sub.subtypeLabel ? { typeLabel: sub.subtypeLabel } : {}),
         ...(sub.kindHint ? { kindHint: sub.kindHint } : {}),
       })
     }
   }
+  return { subtypes, spriteFrameIds }
+}
+
+async function resolveHasThumbnails(
+  slice: readonly BrowserRow[],
+  checksums: ReadonlyMap<number, string>,
+  spriteFrameIds: ReadonlySet<number>,
+): Promise<Map<number, boolean> | null> {
+  const cache = sharedCache()
+  if (!cache) return null
+  const out = new Map<number, boolean>()
+  await Promise.all(
+    slice.map(async (r) => {
+      const checksum = checksums.get(r.id)
+      const m = checksum ? THUMB_KEY_RE.exec(checksum) : null
+      if (m && (await cache.has(`thumbnails/${m[1]}-256.webp`).catch(() => false))) {
+        out.set(r.id, true)
+        return
+      }
+      const ext = r.ext.replace(/^\./, '').toLowerCase()
+      if (ext === 'yy') {
+        out.set(r.id, true)
+        return
+      }
+      if (ext === 'tres' && spriteFrameIds.has(r.id)) {
+        out.set(r.id, true)
+        return
+      }
+      out.set(r.id, false)
+    }),
+  )
   return out
+}
+
+function viewCacheKey(query: BrowserQuery): string {
+  const collapsed = query.collapsed?.length ? [...new Set(query.collapsed)].sort() : []
+  const expandedSets = query.expandedSets?.length ? [...new Set(query.expandedSets)].sort() : []
+  return JSON.stringify([
+    (query.q ?? '').trim().toLowerCase(),
+    (query.tag ?? '').trim().toLowerCase(),
+    query.assetType ?? '',
+    query.status ?? '',
+    query.folder ?? '',
+    query.filters ?? null,
+    query.groupBy ?? 'none',
+    collapsed,
+    query.gmIde !== false,
+    query.groupSpriteSets !== false,
+    expandedSets,
+    query.showEngine === true,
+    query.sortKey ?? 'name',
+    query.sortDir === 'desc' ? 'desc' : 'asc',
+  ])
 }
 
 /** Queries, filters, sorts, groups, and enriches one page of indexed files from the cached row list. */
 export async function queryBrowserFiles(payload: Payload, query: BrowserQuery = {}): Promise<BrowserPage> {
-  const { rows: all, hidden, ide } = await loadRows(payload, false)
-  const pathOf = (r: BrowserRow) => (query.gmIde === false ? r.relPath : ide.get(r.id) ?? r.relPath)
+  const loaded = await loadRows(payload, false)
+  const { rows: all, hidden, ide, checksums, nameLower, relPathLower, facetsVisible, facetsAll } = loaded
   const showEngine = query.showEngine === true
-  const visible = showEngine || hidden.size === 0 ? all : all.filter((r) => !hidden.has(r.id))
-
-  const q = (query.q ?? '').trim().toLowerCase()
-  const tagIds = query.tag?.trim() ? await idsWithTag(payload, query.tag) : null
-  let folderSource: string | null = null
-  let folderDir = ''
-  if (query.folder) {
-    const i = query.folder.indexOf(':')
-    folderSource = i < 0 ? query.folder : query.folder.slice(0, i)
-    folderDir = i < 0 ? '' : query.folder.slice(i + 1)
-  }
-
-  let rows = all.filter((r) => {
-    if (query.assetType && r.assetType !== query.assetType) return false
-    if (query.status && r.status !== query.status) return false
-    if (q && !r.name.toLowerCase().includes(q) && !r.relPath.toLowerCase().includes(q)) return false
-    if (tagIds && !tagIds.has(r.id)) return false
-    if (folderSource !== null) {
-      if (r.sourceId !== folderSource) return false
-      if (folderDir && !pathOf(r).startsWith(folderDir + '/')) return false
+  const s = slot()
+  const vKey = viewCacheKey(query)
+  let cachedView = s.cache?.gen === loaded.gen ? s.viewCache.get(vKey) : undefined
+  if (cachedView) {
+    // Refresh LRU order.
+    s.viewCache.delete(vKey)
+    s.viewCache.set(vKey, cachedView)
+  } else {
+    const pathOf = (r: BrowserRow) => (query.gmIde === false ? r.relPath : ide.get(r.id) ?? r.relPath)
+    const q = (query.q ?? '').trim().toLowerCase()
+    const tagIds = query.tag?.trim() ? await idsWithTag(payload, query.tag) : null
+    let folderSource: string | null = null
+    let folderDir = ''
+    if (query.folder) {
+      const i = query.folder.indexOf(':')
+      folderSource = i < 0 ? query.folder : query.folder.slice(0, i)
+      folderDir = i < 0 ? '' : query.folder.slice(i + 1)
     }
-    return true
-  })
 
-  const group = filterGroupSchema.safeParse(query.filters)
-  if (group.success && group.data.clauses.length > 0) rows = await filterFiles(payload, rows, group.data)
+    let rows = all.filter((r) => {
+      if (query.assetType && r.assetType !== query.assetType) return false
+      if (query.status && r.status !== query.status) return false
+      if (q && !(nameLower.get(r.id) ?? r.name.toLowerCase()).includes(q) && !(relPathLower.get(r.id) ?? r.relPath.toLowerCase()).includes(q)) return false
+      if (tagIds && !tagIds.has(r.id)) return false
+      if (folderSource !== null) {
+        if (r.sourceId !== folderSource) return false
+        if (folderDir && !pathOf(r).startsWith(folderDir + '/')) return false
+      }
+      return true
+    })
 
-  let engineHidden = 0
-  if (!showEngine && hidden.size > 0) {
-    const shown = rows.filter((r) => !hidden.has(r.id))
-    engineHidden = rows.length - shown.length
-    rows = shown
-  }
+    const group = filterGroupSchema.safeParse(query.filters)
+    if (group.success && group.data.clauses.length > 0) rows = await filterFiles(payload, rows, group.data)
 
-  const key = query.sortKey ?? 'name'
-  const dir = query.sortDir === 'desc' ? -1 : 1
-  rows = [...rows].sort((a, b) => {
-    const x = a[key]
-    const y = b[key]
-    const c = typeof x === 'number' && typeof y === 'number' ? x - y : NATURAL_COLLATOR.compare(String(x), String(y))
-    return (c || a.id - b.id) * dir
-  })
-
-  type ViewRow = BrowserRow & { spriteSet?: SpriteSetSummary; spriteSetChildOf?: string }
-  let viewRows: ViewRow[] =
-    query.groupSpriteSets === false
-      ? rows
-      : groupSpriteSets(rows, { expanded: new Set(query.expandedSets ?? []) }).rows
-
-  let groups: BrowserGroup[] | undefined
-  const by = GROUP_BYS.includes(query.groupBy as GroupBy) ? (query.groupBy as GroupBy) : 'none'
-  if (by !== 'none') {
-    const labelOf = await groupLabeler(payload, by, viewRows, folderDir, pathOf)
-    const order = new Map<string, { label: string; unset: boolean; n: number }>()
-    const labels = new Map<ViewRow, { label: string; unset: boolean }>()
-    for (const r of viewRows) {
-      const l = labelOf(r)
-      labels.set(r, l)
-      const e = order.get(l.label)
-      if (e) e.n++
-      else order.set(l.label, { label: l.label, unset: l.unset, n: 1 })
+    let engineHidden = 0
+    if (!showEngine && hidden.size > 0) {
+      const shown = rows.filter((r) => !hidden.has(r.id))
+      engineHidden = rows.length - shown.length
+      rows = shown
     }
-    const sorted = [...order.values()].sort((a, b) => Number(a.unset) - Number(b.unset) || NATURAL_COLLATOR.compare(a.label, b.label))
-    const rank = new Map(sorted.map((g, i) => [g.label, i]))
-    viewRows = [...viewRows].sort((a, b) => rank.get(labels.get(a)!.label)! - rank.get(labels.get(b)!.label)!)
-    const collapsed = new Set(query.collapsed ?? [])
-    groups = sorted.map((g) => ({ key: g.label, label: g.label, count: g.n, collapsed: collapsed.has(g.label) }))
-    viewRows = viewRows.filter((r) => !collapsed.has(labels.get(r)!.label))
+
+    const key = query.sortKey ?? 'name'
+    const dir = query.sortDir === 'desc' ? -1 : 1
+    rows = [...rows].sort((a, b) => {
+      const x = a[key]
+      const y = b[key]
+      const c = typeof x === 'number' && typeof y === 'number' ? x - y : NATURAL_COLLATOR.compare(String(x), String(y))
+      return (c || a.id - b.id) * dir
+    })
+
+    let viewRows: ViewRow[] =
+      query.groupSpriteSets === false
+        ? rows
+        : groupSpriteSets(rows, { expanded: new Set(query.expandedSets ?? []) }).rows
+
+    let groups: BrowserGroup[] | undefined
+    const by = GROUP_BYS.includes(query.groupBy as GroupBy) ? (query.groupBy as GroupBy) : 'none'
+    if (by !== 'none') {
+      const labelOf = await groupLabeler(payload, by, viewRows, folderDir, pathOf)
+      const order = new Map<string, { label: string; unset: boolean; n: number }>()
+      const labels = new Map<ViewRow, { label: string; unset: boolean }>()
+      for (const r of viewRows) {
+        const l = labelOf(r)
+        labels.set(r, l)
+        const e = order.get(l.label)
+        if (e) e.n++
+        else order.set(l.label, { label: l.label, unset: l.unset, n: 1 })
+      }
+      const sorted = [...order.values()].sort((a, b) => Number(a.unset) - Number(b.unset) || NATURAL_COLLATOR.compare(a.label, b.label))
+      const rank = new Map(sorted.map((g, i) => [g.label, i]))
+      viewRows = [...viewRows].sort((a, b) => rank.get(labels.get(a)!.label)! - rank.get(labels.get(b)!.label)!)
+      const collapsed = new Set(query.collapsed ?? [])
+      groups = sorted.map((g) => ({ key: g.label, label: g.label, count: g.n, collapsed: collapsed.has(g.label) }))
+      viewRows = viewRows.filter((r) => !collapsed.has(labels.get(r)!.label))
+    }
+
+    cachedView = { viewRows, groups, engineHidden }
+    if (s.cache?.gen === loaded.gen) {
+      s.viewCache.set(vKey, cachedView)
+      while (s.viewCache.size > MAX_VIEW_CACHE) {
+        const oldest = s.viewCache.keys().next().value
+        if (oldest === undefined) break
+        s.viewCache.delete(oldest)
+      }
+    }
   }
 
   const offset = Math.max(0, Math.floor(query.offset ?? 0))
   const limit = Math.min(200, Math.max(1, Math.floor(query.limit ?? 60)))
-  const slice = viewRows.slice(offset, offset + limit)
+  const slice = cachedView.viewRows.slice(offset, offset + limit)
   let rules: ReturnType<typeof parseHighlightRules> = []
   try {
     rules = parseHighlightRules(query.highlights ?? [])
   } catch {
     rules = []
   }
-  const [tagMap, reviews, publishes, marks, engineSubtypes, vcsLocks] = await Promise.all([
+  const [tagMap, reviews, publishes, marks, engineMeta, vcsLocks] = await Promise.all([
     effectiveTagsMany(payload, slice.map((r) => ({ relationTo: 'files' as const, value: r.id }))),
     reviewStatusForFiles(payload, slice.map((r) => r.id)),
     getPublishState(payload, slice.map((r) => r.id)),
@@ -413,15 +608,17 @@ export async function queryBrowserFiles(payload: Payload, query: BrowserQuery = 
     loadEngineSubtypes(payload, slice),
     getLocksForFiles(payload, slice).catch(() => new Map<number, VcsLockEntry>()),
   ])
+  const hasThumbs = await resolveHasThumbnails(slice, checksums, engineMeta.spriteFrameIds)
 
   return {
-    groups,
-    total: viewRows.length,
-    engineHidden,
+    groups: cachedView.groups,
+    total: cachedView.viewRows.length,
+    engineHidden: cachedView.engineHidden,
     offset,
     rows: slice.map((r) => {
-      const sub = engineSubtypes.get(r.id)
+      const sub = engineMeta.subtypes.get(r.id)
       const vcsLock = vcsLocks.get(r.id)
+      const hasThumbnail = hasThumbs?.get(r.id)
       return {
         ...r,
         review: reviews.get(String(r.id)),
@@ -431,12 +628,10 @@ export async function queryBrowserFiles(payload: Payload, query: BrowserQuery = 
         tags: (tagMap.get(targetKeyOf({ relationTo: 'files', value: r.id })) ?? []).map((t) => ({ name: t.name, source: t.source, overridden: t.overridden })),
         ...(sub?.typeLabel ? { typeLabel: sub.typeLabel } : {}),
         ...(sub?.kindHint ? { kindHint: sub.kindHint } : {}),
+        ...(hasThumbnail !== undefined ? { hasThumbnail } : {}),
       }
     }),
-    facets: {
-      types: [...new Set(visible.map((r) => r.assetType))].sort(),
-      statuses: [...new Set(visible.map((r) => r.status))].sort(),
-    },
+    facets: showEngine || hidden.size === 0 ? facetsAll : facetsVisible,
   }
 }
 
@@ -444,8 +639,14 @@ export async function queryBrowserFiles(payload: Payload, query: BrowserQuery = 
 export async function buildBrowserTree(
   payload: Payload,
   opts: { showEngine?: boolean; gmIde?: boolean } = {},
-): Promise<{ sources: { id: string; name: string; count: number }[]; dirs: TreeDir[]; gameMaker: boolean }> {
-  const { rows: all, hidden, ide } = await loadRows(payload, false)
+): Promise<CachedTree> {
+  const loaded = await loadRows(payload, false)
+  const s = slot()
+  const tKey = `${opts.showEngine === true ? 1 : 0}:${opts.gmIde === false ? 0 : 1}`
+  const hit = s.cache?.gen === loaded.gen ? s.treeCache.get(tKey) : undefined
+  if (hit) return hit
+
+  const { rows: all, hidden, ide } = loaded
   const counts = new Map<string, number>()
   const perSource = new Map<string, number>()
   for (const r of all) {
@@ -459,14 +660,23 @@ export async function buildBrowserTree(
     }
   }
   const srcDocs = await payload.find({ collection: 'folder-sources', limit: 0, pagination: false, depth: 0 })
-  const sources = srcDocs.docs.map((s) => ({ id: String(s.id), name: s.name, count: perSource.get(String(s.id)) ?? 0 }))
+  const sources = srcDocs.docs.map((src) => ({ id: String(src.id), name: src.name, count: perSource.get(String(src.id)) ?? 0 }))
   const dirs: TreeDir[] = [...counts.entries()]
     .map(([k, count]) => {
       const i = k.indexOf(':')
       return { sourceId: k.slice(0, i), path: k.slice(i + 1), count }
     })
     .sort((a, b) => (a.sourceId + a.path < b.sourceId + b.path ? -1 : 1))
-  return { sources, dirs, gameMaker: ide.size > 0 }
+  const out: CachedTree = { sources, dirs, gameMaker: ide.size > 0 }
+  if (s.cache?.gen === loaded.gen) {
+    s.treeCache.set(tKey, out)
+    while (s.treeCache.size > MAX_TREE_CACHE) {
+      const oldest = s.treeCache.keys().next().value
+      if (oldest === undefined) break
+      s.treeCache.delete(oldest)
+    }
+  }
+  return out
 }
 
 const clampFileLimit = (limit: number | undefined) =>
@@ -532,5 +742,9 @@ export async function searchCachedFiles(
 
 /** Drops the cached row list so the next query sees the latest index (used by live updates and deletes). */
 export function invalidateBrowserCache(): void {
-  slot().cache = null
+  const s = slot()
+  s.gen++
+  s.cache = null
+  s.viewCache.clear()
+  s.treeCache.clear()
 }

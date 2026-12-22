@@ -21,5 +21,5 @@ export function NavItemLink({ href, label, hint, icon, on }: { href: string; lab
     () => (REMEMBERING.includes(href) ? backHref(href, recallList(href, scope)) : href),
     () => href,
   )
-  return <NavLink className="gg-navlink" component={Link} href={to} label={label} title={hint} leftSection={<GameIcon name={icon} size={18} />} active={on} aria-current={on ? 'page' : undefined} />
+  return <NavLink className="gg-navlink" component={Link} prefetch={false} href={to} label={label} title={hint} leftSection={<GameIcon name={icon} size={18} />} active={on} aria-current={on ? 'page' : undefined} />
 }

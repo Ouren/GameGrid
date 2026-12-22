@@ -39,6 +39,7 @@ export {
 }
 
 export const VCS_LOCKS_TTL_MS = 20_000
+export const VCS_EMPTY_TTL_MS = 60_000
 
 /** Case-insensitive lookup key joining `sourceId` and root-relative path. */
 export function lockLookupKey(sourceId: string, relPath: string): string {
@@ -73,6 +74,7 @@ interface SourceScanCacheEntry {
   at: number
   locks: VcsLockEntry[]
   providers: VcsProviderStatus[]
+  indexed: Map<string, VcsLockEntry>
 }
 
 export interface VcsLockResolver {
@@ -137,11 +139,18 @@ export function createVcsLockResolver(config?: {
 }): VcsLockResolver {
   const now = config?.now ?? Date.now
   const ttlMs = config?.ttlMs ?? VCS_LOCKS_TTL_MS
+  const emptyTtlMs = config?.ttlMs ?? VCS_EMPTY_TTL_MS
   const defaultRunCmd = config?.runCmd
   const bySource = new Map<string, SourceScanCacheEntry>()
   const inflight = new Map<string, Promise<SourceScanCacheEntry>>()
   const sourceSeq = new Map<string, number>()
   let generation = 0
+
+  const isFresh = (entry: SourceScanCacheEntry | undefined): entry is SourceScanCacheEntry => {
+    if (!entry) return false
+    const ttl = entry.providers.length === 0 ? emptyTtlMs : ttlMs
+    return now() - entry.at < ttl
+  }
 
   async function scanSourceCached(
     payload: Payload,
@@ -155,7 +164,7 @@ export function createVcsLockResolver(config?: {
 
     if (!bypassCache) {
       const cached = bySource.get(source.id)
-      if (cached && now() - cached.at < ttlMs) return cached
+      if (isFresh(cached)) return cached
       const existing = inflight.get(source.id)
       if (existing) return existing
     }
@@ -191,6 +200,7 @@ export function createVcsLockResolver(config?: {
         at: now(),
         locks: result.locks,
         providers: result.providers,
+        indexed: indexVcsLocks(result.locks),
       }
       if (!perCallOverride && myGen === generation && sourceSeq.get(source.id) === mySeq) {
         bySource.set(source.id, entry)
@@ -252,22 +262,50 @@ export function createVcsLockResolver(config?: {
       const sourceIds = [...new Set(files.map((f) => String(f.sourceId)).filter((id) => /^\d+$/.test(id)))]
       if (!sourceIds.length) return out
 
-      const sourceDocs = await payload.find({
-        collection: 'folder-sources',
-        where: { id: { in: sourceIds.map(Number) } },
-        limit: 0,
-        pagination: false,
-        depth: 0,
-      })
-      if (!sourceDocs.docs.length) return out
+      const perCallOverride = Boolean(opts?.runCmd && opts.runCmd !== defaultRunCmd)
+      const scansBySource = new Map<string, SourceScanCacheEntry>()
+      const missingIds: string[] = []
+      const inflightIds: string[] = []
+      for (const sid of sourceIds) {
+        if (perCallOverride) {
+          missingIds.push(sid)
+          continue
+        }
+        const cached = bySource.get(sid)
+        if (isFresh(cached)) scansBySource.set(sid, cached)
+        else if (inflight.has(sid)) inflightIds.push(sid)
+        else missingIds.push(sid)
+      }
 
-      const scans = await Promise.all(sourceDocs.docs.map((doc) => scanSourceCached(payload, doc, { runCmd: opts?.runCmd })))
-      const allLocks = scans.flatMap((s) => s.locks)
-      if (!allLocks.length) return out
+      if (inflightIds.length) {
+        await Promise.all(
+          inflightIds.map(async (sid) => {
+            const p = inflight.get(sid)
+            if (p) scansBySource.set(sid, await p)
+          }),
+        )
+      }
 
-      const indexed = indexVcsLocks(allLocks)
+      if (missingIds.length) {
+        const sourceDocs = await payload.find({
+          collection: 'folder-sources',
+          where: { id: { in: missingIds.map(Number) } },
+          limit: 0,
+          pagination: false,
+          depth: 0,
+        })
+        await Promise.all(
+          sourceDocs.docs.map(async (doc) => {
+            const entry = await scanSourceCached(payload, doc, { runCmd: opts?.runCmd })
+            scansBySource.set(String(doc.id), entry)
+          }),
+        )
+      }
+
       for (const f of files) {
-        const match = indexed.get(lockLookupKey(String(f.sourceId), f.relPath))
+        const scan = scansBySource.get(String(f.sourceId))
+        if (!scan || scan.indexed.size === 0) continue
+        const match = scan.indexed.get(lockLookupKey(String(f.sourceId), f.relPath))
         if (match) {
           out.set(Number(f.id), { ...match, fileId: Number(f.id) })
         }

@@ -19,7 +19,7 @@ const base = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 const parentOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '')
 
 /** A plain tree: text and counts only (no icons), keyboard reachable, one tab stop per item. */
-export function FolderTree({ sources, dirs, selected, onSelect, error, onRetry }: Props) {
+export const FolderTree = React.memo(function FolderTree({ sources, dirs, selected, onSelect, error, onRetry }: Props) {
   const [open, setOpen] = useState<Set<string>>(() => new Set())
   const children = useMemo(() => {
     const m = new Map<string, TreeDir[]>()
@@ -98,4 +98,4 @@ export function FolderTree({ sources, dirs, selected, onSelect, error, onRetry }
       </ul>
     </nav>
   )
-}
+})

@@ -25,7 +25,7 @@ export default function FilesPage() {
     <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - var(--gg-chrome, 32px) - var(--gg-drawer-row, 0px))', minHeight: 420 }}>
       <PageHeader icon="files" title="Files" hint="Search and filter what is in your folders. Tick files to make an asset or a new version from them; tick exactly two to compare them.">
         <AutoGroupButton />
-        <Link className="gg-link" href="/graph" data-testid="files-graph-link">
+        <Link className="gg-link" href="/graph" prefetch={false} data-testid="files-graph-link">
           Dependency graph
         </Link>
       </PageHeader>
