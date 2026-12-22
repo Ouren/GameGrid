@@ -105,7 +105,7 @@ export default async function OverviewPage() {
           </>
         )}
       </section>
-      <VcsLocksCard projectId={Number(project.id)} />
+      {hasFolders ? <VcsLocksCard projectId={Number(project.id)} /> : null}
     </>
   )
 }

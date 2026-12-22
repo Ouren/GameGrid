@@ -1,7 +1,10 @@
-import type { CollectionBeforeDeleteHook, CollectionConfig } from 'payload'
+import type { CollectionBeforeDeleteHook, CollectionBeforeValidateHook, CollectionConfig } from 'payload'
 import { ValidationError } from 'payload'
 
-import { customFieldsHook } from '../model/customFields'
+const projectsCustomFieldsHook: CollectionBeforeValidateHook = async (args) => {
+  const { customFieldsHook } = await import('../model/customFields')
+  return customFieldsHook('projects')(args)
+}
 
 /**
  * A project with tasks, milestones, labels, assets, folder sources, a GitHub connection or a project tag is not
@@ -43,7 +46,7 @@ export const Projects: CollectionConfig = {
     update: () => true,
     delete: () => true,
   },
-  hooks: { beforeValidate: [customFieldsHook('projects')], beforeDelete: [refuseWhileTracked] },
+  hooks: { beforeValidate: [projectsCustomFieldsHook], beforeDelete: [refuseWhileTracked] },
   fields: [
     { name: 'name', type: 'text', required: true },
     { name: 'description', type: 'text' },

@@ -5,8 +5,6 @@
 import type { CollectionConfig } from 'payload'
 import { ValidationError } from 'payload'
 
-import { versionFilterSchema } from '../model/filterSchema'
-
 export const MAX_PLAYLIST_NAME = 120
 export const MAX_PLAYLIST_VERSIONS = 500
 
@@ -19,7 +17,7 @@ export const Playlists: CollectionConfig = {
   indexes: [{ fields: ['project'] }],
   hooks: {
     beforeValidate: [
-      ({ data, originalDoc }) => {
+      async ({ data, originalDoc }) => {
         if (!data) return data
         const merged = { ...(originalDoc ?? {}), ...data }
         const name = typeof merged.name === 'string' ? merged.name.trim() : ''
@@ -55,6 +53,7 @@ export const Playlists: CollectionConfig = {
           }
         }
         if ('filter' in data && merged.filter != null) {
+          const { versionFilterSchema } = await import('../model/filterSchema')
           const parsed = versionFilterSchema.safeParse(merged.filter)
           if (!parsed.success) {
             throw new ValidationError({

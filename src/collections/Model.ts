@@ -3,19 +3,42 @@
  * so user-editable collections allow create/update/delete over REST. `tag-assignments` holds
  * derived values and is written only by src/model/tags.ts.
  */
-import type { CollectionBeforeValidateHook, CollectionConfig, Field } from 'payload'
+import type { CollectionBeforeDeleteHook, CollectionBeforeValidateHook, CollectionConfig, Field } from 'payload'
 import { ValidationError } from 'payload'
 
-import { customFieldsHook, fieldDefinitionHook } from '../model/customFields'
-import { defaultSourceProject, ignoreSchema, mappingsSchema } from '../model/folderSources'
 // The limits are enforced, with clearer messages, by src/tasks; maxRows here is the backstop.
 import { TASK_LIMITS } from '../tasks/constants'
 import { taskHooks } from '../tasks/hooks'
 import { assignTaskRef, optionalDay } from './TaskCollections'
-import { notesBeforeDelete, notesBeforeValidate } from '../model/notes'
 import { normalizeTagName, targetKeyOf } from '../model/tags'
-import { APP_DATA_MESSAGE, currentOs, rootHoldsAppData } from '../storage'
 import type { TagTarget } from '../model/tags'
+
+const lazyCustomFields =
+  (collection: 'assets' | 'versions' | 'tasks'): CollectionBeforeValidateHook =>
+  async (args) => {
+    const { customFieldsHook } = await import('../model/customFields')
+    return customFieldsHook(collection)(args)
+  }
+
+const lazyFieldDefinitionHook: CollectionBeforeValidateHook = async (args) => {
+  const { fieldDefinitionHook } = await import('../model/customFields')
+  return fieldDefinitionHook(args)
+}
+
+const lazyDefaultSourceProject: CollectionBeforeValidateHook = async (args) => {
+  const { defaultSourceProject } = await import('../model/folderSources')
+  return defaultSourceProject(args)
+}
+
+const lazyNotesBeforeValidate: CollectionBeforeValidateHook = async (args) => {
+  const { notesBeforeValidate } = await import('../model/notes')
+  return notesBeforeValidate(args)
+}
+
+const lazyNotesBeforeDelete: CollectionBeforeDeleteHook = async (args) => {
+  const { notesBeforeDelete } = await import('../model/notes')
+  return notesBeforeDelete(args)
+}
 
 const open = { read: () => true, create: () => true, update: () => true, delete: () => true }
 const readOnly = { read: () => true, create: () => false, update: () => false, delete: () => false }
@@ -43,6 +66,10 @@ export const FolderSources: CollectionConfig = {
     beforeValidate: [
       async ({ data, originalDoc }) => {
         const m = { ...(originalDoc ?? {}), ...(data ?? {}) }
+        const [{ ignoreSchema, mappingsSchema }, { APP_DATA_MESSAGE, currentOs, rootHoldsAppData }] = await Promise.all([
+          import('../model/folderSources'),
+          import('../storage'),
+        ])
         const maps = mappingsSchema.safeParse(m.mappings)
         if (!maps.success) throw fail('folder-sources', 'mappings', maps.error.issues.map((i) => i.message).join('; '))
         const ig = ignoreSchema.safeParse(m.ignore ?? [])
@@ -53,7 +80,7 @@ export const FolderSources: CollectionConfig = {
         if (mine && (await rootHoldsAppData(mine))) throw fail('folder-sources', 'mappings', APP_DATA_MESSAGE)
         return data
       },
-      defaultSourceProject,
+      lazyDefaultSourceProject,
     ],
   },
   fields: [
@@ -70,7 +97,7 @@ export const Assets: CollectionConfig = {
   slug: 'assets',
   admin: { useAsTitle: 'name' },
   access: open,
-  hooks: { beforeValidate: [customFieldsHook('assets')] },
+  hooks: { beforeValidate: [lazyCustomFields('assets')] },
   fields: [
     { name: 'project', type: 'relationship', relationTo: 'projects', required: true },
     { name: 'name', type: 'text', required: true },
@@ -120,7 +147,7 @@ export const Versions: CollectionConfig = {
         }
         return data
       },
-      customFieldsHook('versions'),
+      lazyCustomFields('versions'),
     ],
   },
   fields: [
@@ -166,7 +193,7 @@ export const Tasks: CollectionConfig = {
   // tasks_rels; its composite index for "my tasks" is written by hand in the migration.)
   indexes: [{ fields: ['project', 'status'] }, { fields: ['project', 'dueDate'] }, { fields: ['project', 'updatedAt'] }],
   // The task rules, the change log and the tombstoning of comments are src/tasks'.
-  hooks: { ...taskHooks, beforeValidate: [...taskHooks.beforeValidate, customFieldsHook('tasks')], beforeChange: [assignTaskRef] },
+  hooks: { ...taskHooks, beforeValidate: [...taskHooks.beforeValidate, lazyCustomFields('tasks')], beforeChange: [assignTaskRef] },
   fields: [
     { name: 'project', type: 'relationship', relationTo: 'projects', required: true },
     // The task's lasting number (GGT-<ref>), assigned on create and never reused. Required of every
@@ -228,7 +255,7 @@ export const Notes: CollectionConfig = {
   slug: 'notes',
   access: open,
   // The rules (body validation, author, tombstones, replies) live in src/model/notes.ts.
-  hooks: { beforeValidate: [notesBeforeValidate], beforeDelete: [notesBeforeDelete] },
+  hooks: { beforeValidate: [lazyNotesBeforeValidate], beforeDelete: [lazyNotesBeforeDelete] },
   fields: [
     { name: 'body', type: 'json', required: true, validate: isDoc },
     { name: 'annotation', type: 'json' },
@@ -246,7 +273,7 @@ export const FieldDefinitions: CollectionConfig = {
   admin: { useAsTitle: 'label', defaultColumns: ['entity', 'key', 'label', 'type'] },
   access: open,
   indexes: [{ fields: ['entity', 'key'], unique: true }],
-  hooks: { beforeValidate: [fieldDefinitionHook] },
+  hooks: { beforeValidate: [lazyFieldDefinitionHook] },
   fields: [
     { name: 'entity', type: 'select', options: ['projects', 'assets', 'versions', 'tasks'], required: true },
     { name: 'key', type: 'text', required: true },

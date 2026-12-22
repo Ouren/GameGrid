@@ -2,7 +2,6 @@ import type { CollectionConfig } from 'payload'
 import { ValidationError } from 'payload'
 
 import { assertViewLimits } from '../model/limits'
-import { validatePreferences as normalizePreferences } from '../prefs/schema'
 
 /**
  * Local profiles (backlog B2): a name, a colour, preferences and recent items for whoever is at
@@ -47,6 +46,7 @@ export const Profiles: CollectionConfig = {
           assertViewLimits(data.preferences)
           // UX/UI's schema: throws on a non-object or >64 KB, otherwise returns the normalized document.
           try {
+            const { validatePreferences: normalizePreferences } = await import('../prefs/schema')
             data.preferences = normalizePreferences(data.preferences ?? {})
           } catch {
             throw fail('preferences', 'must be a JSON object under 64 KB')

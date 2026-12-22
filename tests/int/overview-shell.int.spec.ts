@@ -321,10 +321,22 @@ describe('CSS upgrades & Milestones quiet copy', () => {
     const globalCss = read('src/app/(frontend)/styles.css')
     expect(globalCss).not.toContain('.gg-wiz-desktop')
     expect(globalCss).not.toContain('.gg-wiz-window')
+    expect(globalCss).not.toContain('.gg-textdoc')
     const setupCss = read('src/app/(frontend)/setup/setup.css')
     expect(setupCss).toContain('.gg-wiz-desktop')
     expect(setupCss).toContain('.gg-wiz-window')
     expect(read('src/app/(frontend)/setup/page.tsx')).toContain("import './setup.css'")
+    const textDocCss = read('src/components/preview/textDocument.css')
+    expect(textDocCss).toContain('.gg-textdoc')
+    expect(read('src/components/preview/TextDocumentViewer.tsx')).toContain("import './textDocument.css'")
+
+    const overviewPageSrc = read('src/app/(frontend)/page.tsx')
+    expect(overviewPageSrc).toContain('hasFolders ? <VcsLocksCard')
+
+    const profilesSrc = read('src/collections/Profiles.ts')
+    expect(profilesSrc).not.toMatch(/^import\s+.*from\s+['"]\.\.\/prefs\/schema['"]/m)
+    const modelSrc = read('src/collections/Model.ts')
+    expect(modelSrc).not.toMatch(/^import\s+.*from\s+['"]\.\.\/storage['"]/m)
 
     const overviewSrc = read('src/model/overviewPage.ts')
     expect(overviewSrc).toContain('EXISTS(SELECT 1 FROM tasks)')

@@ -21,6 +21,7 @@ import {
 } from '@/preview/textDocument'
 import type { PreviewSource } from '@/preview/types'
 
+import './textDocument.css'
 import { useTextPreviewPrefs } from './useTextPreviewPrefs'
 import { ViewerBar } from './ViewerBar'
 

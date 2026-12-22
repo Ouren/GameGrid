@@ -26,14 +26,19 @@ export function VcsLocksCard({ projectId }: { projectId: number }) {
 
   useEffect(() => {
     const controller = new AbortController()
-    void fetchLocks(projectId, false, controller.signal)
-      .then((data) => {
-        if (!controller.signal.aborted && data) setSnapshot(data)
-      })
-      .catch(() => {
-        // Silent: VCS locks are advisory and must never disrupt Overview.
-      })
-    return () => controller.abort()
+    const timer = setTimeout(() => {
+      void fetchLocks(projectId, false, controller.signal)
+        .then((data) => {
+          if (!controller.signal.aborted && data) setSnapshot(data)
+        })
+        .catch(() => {
+          // Silent: VCS locks are advisory and must never disrupt Overview.
+        })
+    }, 150)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
   }, [projectId])
 
   const handleRefresh = async () => {

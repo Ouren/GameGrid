@@ -13,16 +13,13 @@ import type {
   CollectionBeforeValidateHook,
 } from 'payload'
 
-import { diffTask, writeTaskEvents } from './events'
-import { recordAutoImportDismissal } from './sync/taskConnection'
-import { idOf, validateLabel, validateMilestone, validateTask } from './validate'
-
 /** Set on req.context while this module tombstones a deleted task's notes. Server-set only. */
 export const TASK_DELETE_CONTEXT = 'ggTaskDelete'
 
 /** Validates a task (project-scoped refs, limits, title, dates, description) and derives descriptionText. */
 export const tasksBeforeValidate: CollectionBeforeValidateHook = async ({ data, originalDoc, operation, req }) => {
   if (!data) return data
+  const { idOf, validateTask } = await import('./validate')
   const checked = await validateTask(req.payload, req, data, originalDoc, operation === 'create' ? 'create' : 'update')
   if (operation === 'update' && originalDoc && checked.project !== undefined && idOf(checked.project) !== idOf(originalDoc.project)) {
     await unlinkMovedTask(req, originalDoc as Record<string, unknown>)
@@ -38,6 +35,11 @@ export const tasksBeforeValidate: CollectionBeforeValidateHook = async ({ data, 
 async function unlinkMovedTask(req: Parameters<CollectionBeforeValidateHook>[0]['req'], task: Record<string, unknown>): Promise<void> {
   const { payload } = req
   if (!(payload.collections as Record<string, unknown>)['task-links']) return
+  const [{ idOf }, { recordAutoImportDismissal }, { writeTaskEvents }] = await Promise.all([
+    import('./validate'),
+    import('./sync/taskConnection'),
+    import('./events'),
+  ])
   const links = (await payload.find({ collection: 'task-links' as never, where: { task: { equals: task.id } } as never, limit: 0, pagination: false, depth: 0, req })).docs as unknown as { id: number; connection: unknown; remoteItem: unknown }[]
   for (const link of links) {
     const item = (await payload.find({ collection: 'remote-items' as never, where: { id: { equals: idOf(link.remoteItem) } } as never, limit: 1, depth: 0, req })).docs[0] as { id?: number; repo?: unknown; number?: unknown; remoteId?: unknown } | undefined
@@ -55,6 +57,7 @@ async function unlinkMovedTask(req: Parameters<CollectionBeforeValidateHook>[0][
 
 /** Writes task-events rows: one per changed field on update (none for a no-op), one `create` row on create. */
 export const tasksAfterChange: CollectionAfterChangeHook = async ({ doc, previousDoc, operation, req }) => {
+  const { diffTask, writeTaskEvents } = await import('./events')
   const keepOld = (req.context as { ggKeepOld?: unknown } | undefined)?.ggKeepOld === true
   const rows = operation === 'create' ? [{ field: 'create', from: null, to: null }] : diffTask(previousDoc ?? {}, doc, { keepOld })
   await writeTaskEvents(req.payload, req, doc, rows)
@@ -86,6 +89,10 @@ export const tasksBeforeDelete: CollectionBeforeDeleteHook = async ({ id, req })
   // A linked task's link goes with it (T2 contract §1). The remote issue is never touched, and its
   // remoteId is dismissed from automatic import so future sync passes never resurrect the deleted task.
   if ((req.payload.collections as Record<string, unknown>)['task-links']) {
+    const [{ idOf }, { recordAutoImportDismissal }] = await Promise.all([
+      import('./validate'),
+      import('./sync/taskConnection'),
+    ])
     const links = (
       await req.payload.find({
         collection: 'task-links' as never,
@@ -116,17 +123,24 @@ export const tasksBeforeDelete: CollectionBeforeDeleteHook = async ({ id, req })
 
 /** Writes the task-events `delete` row, with the title as it was. */
 export const tasksAfterDelete: CollectionAfterDeleteHook = async ({ doc, req }) => {
+  const { writeTaskEvents } = await import('./events')
   await writeTaskEvents(req.payload, req, doc, [{ field: 'delete', from: null, to: null }])
   return doc
 }
 
 /** Validates a task label: name 1-50, colour #rrggbb, derives nameKey (unique per project, any case). */
-export const labelBeforeValidate: CollectionBeforeValidateHook = async ({ data, originalDoc, req }) =>
-  data ? validateLabel(req.payload, req, data, originalDoc) : data
+export const labelBeforeValidate: CollectionBeforeValidateHook = async ({ data, originalDoc, req }) => {
+  if (!data) return data
+  const { validateLabel } = await import('./validate')
+  return validateLabel(req.payload, req, data, originalDoc)
+}
 
 /** Validates a milestone: title 1-120, dueOn YYYY-MM-DD, state, derives titleKey (unique per project, any case). */
-export const milestoneBeforeValidate: CollectionBeforeValidateHook = async ({ data, originalDoc, req }) =>
-  data ? validateMilestone(req.payload, req, data, originalDoc) : data
+export const milestoneBeforeValidate: CollectionBeforeValidateHook = async ({ data, originalDoc, req }) => {
+  if (!data) return data
+  const { validateMilestone } = await import('./validate')
+  return validateMilestone(req.payload, req, data, originalDoc)
+}
 
 export const taskHooks = {
   beforeValidate: [tasksBeforeValidate],
