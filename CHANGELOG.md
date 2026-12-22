@@ -2,6 +2,11 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
+## 1.5.4 (2026-12-22)
+
+- **Startup footprint & Overview polish (`c9e5658`):** Lazy-loaded write-only collection hooks (`Profiles`, `Playlists`, `Projects`, `Model`, and `src/tasks/hooks.ts`) out of eager server boot, isolated text-viewer CSS into `src/components/preview/textDocument.css` (-7.2 KB minified global inline CSS), and gated/deferred the Overview `VcsLocksCard` fetch when a project has no folders — cutting startup `uniqueFilesOpened` from 421 to 409 (62% below the v1.2.0 baseline).
+- **Documentation cleanup (`2c912a7`):** Removed marketing phrasing and internal implementation jargon from `README.md`.
+
 ## 1.5.3 (2026-12-21)
 
 - **SSR & preference persistence fixes (`952e443`):** Moved `firstFileId` out of `'use client'` `FileThumb.tsx` into `src/model/relationIds.ts` so `/assets` and `/versions` Server Components render reliably in production Next.js builds (with a regression test preventing lowercase helper imports from client components); flushed optimistic `PrefsProvider` writes immediately for lazy Zod-backed sections (Highlights, Naming presets, Saved Views) so edits persist before navigation; and stabilized CI E2E timing (`render-idle` settle window and awaiting the profile PATCH in `browse-extras`).

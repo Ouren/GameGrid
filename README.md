@@ -117,6 +117,7 @@ Full details are in [CHANGELOG.md](CHANGELOG.md).
 
 | Release | Date | Highlights |
 |---|---|---|
+| **v1.5.4** | 2026-12-22 | Lighter startup (lazy-loaded collection write hooks, isolated text-viewer stylesheet, and deferred Overview binary-lock checks when folders exist) plus a cleaner, plain-language README. |
 | **v1.5.3** | 2026-12-21 | Hide generated Godot `{GUID}.tres` middleware files by default; faster large-folder browsing, task lists, and matrix/readiness pagination; reliable background thumbnail generation and lower-overhead issue-tracker sync; plus rendering and preference-saving fixes. |
 | **v1.5.1** | 2026-12-21 | Binary **VCS lock** visibility (Git LFS, Perforce, Unity VCS) & Smart Auto-Asset grouping; opt-in Local **Publish Vault**; **Alembic** (`.abc`), **Localization** (`.po`/`.pot`/`.locres`) & deep UE5 specs; multi-tracker adapters (GitLab, Gitea/Codeberg, Linear, Jira — **untested against live servers**) & opt-in **MCP Phase 2** audited writes; **3D Material Ball**/lookdev/advanced PBR lobes; compressed audio waveforms; bounded script & metadata text preview with search/themes/line numbers; plus performance and architecture hardening. |
 | **v1.5.0** | 2026-12-20 | Read-only loopback **`/agent/v1/*`** API & stdio **MCP server** (`gamegrid-mcp`); headless/live **`gamegrid-cli`**; dedicated interactive **`/graph`** explorer; one-click **`Starforge Arena (Demo)`** project; and local macOS/Linux self-build scripts (official GitHub Releases remain Windows-only). |
