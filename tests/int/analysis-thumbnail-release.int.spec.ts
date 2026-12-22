@@ -448,4 +448,15 @@ describe('the order of writes', () => {
     expect((await rowOf(b!.id))!.thumbnailKey).toBe(a.key)
     expect(await cache.has(a.key)).toBe(true)
   }, 30_000)
+
+  it('regenerates a missing cached thumbnail instead of skipping an unchanged row', async () => {
+    const a = await drawn('regen/a.map')
+    await cache.delete(a.key)
+    expect(await cache.has(a.key)).toBe(false)
+
+    const report = await run(a.file.id)
+    expect(report.ran).toContain('quake-map')
+    expect(report.skipped).not.toContain('quake-map')
+    expect(await cache.has(a.key)).toBe(true)
+  })
 })

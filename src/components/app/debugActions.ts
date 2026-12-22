@@ -1,6 +1,10 @@
 'use server'
 
+import { invalidateBrowserCache } from '@/model/fileBrowser'
+import { clearPosterPolicyCache } from '@/preview/posterPolicy'
 import { setDebugLogging } from '@/runtime/logs'
+import { clearPosterRuntimeState } from '@/runtime/posters'
+import { reanalyzeAllSources } from '@/runtime/state'
 import { cacheStats, databaseSizes, sweepCache } from '@/storage/cacheStore'
 
 /** Tells the server's logger about the debug switch as soon as it is flipped, without waiting for a page render. */
@@ -33,5 +37,11 @@ export async function clearCache(): Promise<{ removedFiles: number; removedBytes
   const dir = process.env.GG_CACHE_DIR
   if (!dir) return null
   const r = await sweepCache(dir, { mode: 'all' })
+  if (r.removedFiles > 0) {
+    clearPosterRuntimeState()
+    clearPosterPolicyCache()
+    invalidateBrowserCache()
+    reanalyzeAllSources()
+  }
   return { removedFiles: r.removedFiles, removedBytes: r.removedBytes }
 }

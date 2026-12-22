@@ -410,10 +410,14 @@ async function writeAndLeave(base: string, count: number): Promise<{ sent: numbe
  * paused: true while the user is busy, so this loop never competes with the user.
  */
 function startPosterLoop(base: string): void {
-  const IDLE_MS = 30_000
-  const BUSY_MS = 2_000
+  const STARTUP_DELAY_MS = 4_000
+  const IDLE_MS = 10_000
+  const BETWEEN_POSTERS_MS = 350
+  const PAUSED_BACKOFF_MS = 1_500
   const PER_POSTER_MS = 60_000
+  const IDLE_WINDOW_CLOSE_TICKS = 3
   let win: BrowserWindow | null = null
+  let idleTicks = 0
   let stopped = false
   app.on('before-quit', () => {
     stopped = true
@@ -468,10 +472,11 @@ function startPosterLoop(base: string): void {
     try {
       const res = await fetch(`${base}/runtime/posters/pending?limit=1`)
       if (res.ok) {
-        const body = (await res.json()) as { items?: { fileRecordId: string | number }[]; paused?: boolean }
-        if (body.paused) wait = BUSY_MS * 5
-        // A quit can start while the answer is on its way: no new render then.
-        else if (!stopped && body.items && body.items.length > 0) {
+        const body = (await res.json()) as { items?: { fileRecordId: string | number }[]; paused?: boolean; more?: boolean }
+        if (body.paused) {
+          wait = PAUSED_BACKOFF_MS
+        } else if (!stopped && body.items && body.items.length > 0) {
+          idleTicks = 0
           const id = body.items[0].fileRecordId
           const outcome = await renderOne(id)
           // A render cut short by quitting says nothing about the file.
@@ -484,7 +489,17 @@ function startPosterLoop(base: string): void {
               body: JSON.stringify({ fileRecordId: id, reason: outcome.slice(0, 200) }),
             }).catch(() => undefined)
           }
-          wait = BUSY_MS
+          wait = BETWEEN_POSTERS_MS
+        } else if (!stopped && body.more) {
+          idleTicks = 0
+          wait = BETWEEN_POSTERS_MS
+        } else {
+          idleTicks++
+          if (idleTicks >= IDLE_WINDOW_CLOSE_TICKS && win && !win.isDestroyed()) {
+            win.destroy()
+            win = null
+          }
+          wait = IDLE_MS
         }
       }
     } catch {
@@ -492,7 +507,7 @@ function startPosterLoop(base: string): void {
     }
     if (!stopped) setTimeout(() => void tick(), wait)
   }
-  setTimeout(() => void tick(), 8_000)
+  setTimeout(() => void tick(), STARTUP_DELAY_MS)
 }
 
 /** Test env hooks are active in dev runs, or in packaged automated runs that isolate GG_USER_DATA. */

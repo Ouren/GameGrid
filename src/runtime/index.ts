@@ -108,6 +108,7 @@ async function startSource(rt: Runtime, doc: { id: string | number }): Promise<v
     nextRevision: bumpRevision,
     analysis: () => rt.analysis,
   })
+  entry.reanalyze = () => lifecycle.reanalyze()
   entry.stop = () => lifecycle.stop()
   lifecycle.start()
 }

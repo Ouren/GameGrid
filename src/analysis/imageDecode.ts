@@ -7,6 +7,9 @@ import sharp from 'sharp'
 
 import { decodeLegacyImage, type LegacyImageInfo, readLegacyImageInfo, sniffLegacyFormat } from '@/engine/image'
 
+// Bound libvips internal thread pool so parallel JobQueue workers do not oversubscribe CPU cores.
+sharp.concurrency(1)
+
 export { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS, IMAGE_ANALYSIS_EXTS } from '@/engine/image/exts'
 
 export interface OpenedImage {

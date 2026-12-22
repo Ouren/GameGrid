@@ -216,3 +216,113 @@ describe('a poster that fails is not offered for ever', () => {
     expect((await report({ fileRecordId: ids['picture.png'], reason: 'poster:failed:x' })).status).toBe(404)
   })
 })
+
+describe('cursor-based full-library sweep and poster upload events', () => {
+  it('sweeps past maxPages with more:true, preempts on newly added higher-id files, and resets cleanly', async () => {
+    const { clearPosterRuntimeState, createPosterRuntimeState, handlePostersPending } = await import('@/runtime/posters')
+    const state = createPosterRuntimeState()
+    const mkReq = (qs = '') => new Request(`http://localhost:3000/runtime/posters/pending${qs}`, { headers: { host: 'localhost:3000' } })
+    const makeDoc = (name: string) =>
+      payload.create({
+        collection: 'files',
+        data: {
+          sourceId: 'sweep',
+          relPath: `sweep/${name}`,
+          identityKey: `sweep/${name}`,
+          name,
+          ext: 'glb',
+          kind: 'file',
+          class: 'asset',
+          assetType: 'gltf',
+          size: 100,
+          mtimeMs: 1,
+          checksum: `sha256:${Buffer.from(`sweep-${name}`).toString('hex').padEnd(64, '0').slice(0, 64)}`,
+          status: 'present',
+          firstSeenAt: 'x',
+          lastSeenAt: 'x',
+        } as never,
+      })
+    const oldest = await makeDoc('oldest.glb')
+    const mid = await makeDoc('mid.glb')
+    const newest = await makeDoc('newest.glb')
+    const cache = createCacheStore({ dir: cacheDir })
+    // Cache newest and mid so page 1 returns empty items and advances cursor past them.
+    await cache.put(posterCacheKey(String(newest.checksum).replace('sha256:', ''))!, new Uint8Array([1]))
+    await cache.put(posterCacheKey(String(mid.checksum).replace('sha256:', ''))!, new Uint8Array([1]))
+
+    const r1 = (await (await handlePostersPending(payload, mkReq('?limit=1'), state, { pageSize: 2, maxPages: 1 })).json()) as {
+      items: { fileRecordId: number }[]
+      more?: boolean
+    }
+    expect(r1.items).toEqual([])
+    expect(r1.more).toBe(true)
+    expect(state.scanBeforeId).not.toBeNull()
+
+    // Adding a brand-new higher-id file preempts the cursor immediately.
+    const arrived = await makeDoc('arrived.glb')
+    const r2 = (await (await handlePostersPending(payload, mkReq('?limit=1'), state, { pageSize: 2, maxPages: 1 })).json()) as {
+      items: { fileRecordId: number }[]
+      more?: boolean
+    }
+    expect(r2.items.map((i) => Number(i.fileRecordId))).toEqual([Number(arrived.id)])
+    await cache.put(posterCacheKey(String(arrived.checksum).replace('sha256:', ''))!, new Uint8Array([1]))
+
+    // Next sweep call reaches the older file past the initial pageSize*maxPages ceiling.
+    const r3 = (await (await handlePostersPending(payload, mkReq('?limit=1'), state, { pageSize: 2, maxPages: 1 })).json()) as {
+      items: { fileRecordId: number }[]
+    }
+    expect(r3.items.map((i) => Number(i.fileRecordId))).toEqual([Number(oldest.id)])
+
+    // clearPosterRuntimeState clears done, failures, and cursor state.
+    clearPosterRuntimeState(state)
+    expect(state.done.size).toBe(0)
+    expect(state.failures.size).toBe(0)
+    expect(state.scanBeforeId).toBeNull()
+    expect(state.highWaterId).toBe(0)
+  })
+
+  it('POST /files/:id/poster emits analysisDone and marks the poster done', async () => {
+    const sharp = (await import('sharp')).default
+    const { subscribeRuntimeEvents } = await import('@/runtime/events')
+    const { handlePoster } = await import('@/runtime/poster')
+    const events: { name: string; data: Record<string, unknown> }[] = []
+    const unsub = subscribeRuntimeEvents((e) => events.push(e))
+    try {
+      const hex = `sha256:${'d'.repeat(64)}`
+      const doc = await payload.create({
+        collection: 'files',
+        data: {
+          sourceId: 'sweep',
+          relPath: 'sweep/event.glb',
+          identityKey: 'sweep/event.glb',
+          name: 'event.glb',
+          ext: 'glb',
+          kind: 'file',
+          class: 'asset',
+          assetType: 'gltf',
+          size: 100,
+          mtimeMs: 1,
+          checksum: hex,
+          status: 'present',
+          firstSeenAt: 'x',
+          lastSeenAt: 'x',
+        } as never,
+      })
+      const webp = await sharp({ create: { width: 16, height: 16, channels: 4, background: '#336699' } }).webp().toBuffer()
+      const res = await handlePoster(
+        payload,
+        String(doc.id),
+        new Request(`http://localhost:3000/files/${doc.id}/poster`, {
+          method: 'POST',
+          headers: { host: 'localhost:3000', origin: 'http://localhost:3000', 'content-type': 'image/webp' },
+          body: new Uint8Array(webp),
+        }),
+      )
+      expect(res.status).toBe(204)
+      expect(events.some((e) => e.name === 'analysisDone' && Number(e.data.fileId) === Number(doc.id))).toBe(true)
+      expect((await list('?limit=20')).map(Number)).not.toContain(Number(doc.id))
+    } finally {
+      unsub()
+    }
+  })
+})

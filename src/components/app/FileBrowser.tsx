@@ -98,6 +98,7 @@ const Thumb = React.memo(function Thumb({
   name,
   hint,
   hasThumbnail,
+  thumbRev,
 }: {
   id: number
   ext: string
@@ -106,9 +107,11 @@ const Thumb = React.memo(function Thumb({
   name: string
   hint?: FileKind
   hasThumbnail?: boolean
+  thumbRev: number
 }) {
-  const [failedId, setFailedId] = useState<number | null>(null)
-  const failed = hasThumbnail === false || failedId === id
+  const [failedKey, setFailedKey] = useState<string | null>(null)
+  const key = `${id}:${thumbRev}`
+  const failed = hasThumbnail === false || failedKey === key
   const box: React.CSSProperties = { width: size, height: size, flex: `0 0 ${size}px`, display: 'grid', placeItems: 'center', background: 'var(--mantine-color-default-hover)', overflow: 'hidden', borderRadius: 4 }
   return (
     <div style={box} aria-hidden="true">
@@ -123,7 +126,7 @@ const Thumb = React.memo(function Thumb({
         )
       ) : (
         // eslint-disable-next-line @next/next/no-img-element -- local thumbnail route; next/image would try to optimise it
-        <img src={`/files/${id}/thumbnail`} alt="" loading="lazy" decoding="async" width={size} height={size} style={{ objectFit: 'contain', width: '100%', height: '100%' }} onError={() => setFailedId(id)} />
+        <img src={`/files/${id}/thumbnail`} alt="" loading="lazy" decoding="async" width={size} height={size} style={{ objectFit: 'contain', width: '100%', height: '100%' }} onError={() => setFailedKey(key)} />
       )}
     </div>
   )
@@ -140,6 +143,7 @@ interface FileRowProps {
   rowH: number
   gridColumns: string
   sizeMode: 'iec' | 'si'
+  thumbRev: number
   onSelectActive: (i: number) => void
   onToggle: (id: number) => void
   onToggleMany: (ids: number[]) => void
@@ -159,6 +163,7 @@ const FileRow = React.memo(function FileRow({
   rowH,
   gridColumns,
   sizeMode,
+  thumbRev,
   onSelectActive,
   onToggle,
   onToggleMany,
@@ -207,7 +212,7 @@ const FileRow = React.memo(function FileRow({
             </span>
           ) : null}
         </div>
-        <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} hint={setInfo ? 'animation' : r.kindHint} size={thumb} hasThumbnail={r.hasThumbnail} />
+        <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} hint={setInfo ? 'animation' : r.kindHint} size={thumb} hasThumbnail={r.hasThumbnail} thumbRev={thumbRev} />
         {isSeq && setInfo ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
             <button
@@ -285,7 +290,7 @@ const FileRow = React.memo(function FileRow({
         <input type="checkbox" style={CHECK_STYLE} data-testid="file-select" aria-label={`Select ${setInfo ? setInfo.label : r.name}`} checked={isChecked} onChange={onCheck} />
       </span>
       <span role="gridcell">
-        <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} hint={setInfo ? 'animation' : r.kindHint} size={Math.min(32, rowH - 4)} hasThumbnail={r.hasThumbnail} />
+        <Thumb id={r.id} ext={r.ext} type={r.assetType} name={r.name} hint={setInfo ? 'animation' : r.kindHint} size={Math.min(32, rowH - 4)} hasThumbnail={r.hasThumbnail} thumbRev={thumbRev} />
       </span>
       <span role="gridcell" style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, overflow: 'hidden' }}>
         {isSeq && setInfo ? (
@@ -448,6 +453,7 @@ export function FileBrowser() {
   const [error, setError] = useState(false)
   const [active, setActive] = useState(0)
   const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [thumbRev, setThumbRev] = useState(0)
   const colW = useGridColumns('files-list', 6)
   const headerRef = useRef<HTMLDivElement>(null)
   const measureCols = () => [...(headerRef.current?.children ?? [])].slice(2).map((c) => c.getBoundingClientRect().width)
@@ -588,6 +594,7 @@ export function FileBrowser() {
       if (analysisTimer.current) clearTimeout(analysisTimer.current)
       analysisTimer.current = setTimeout(() => {
         analysisTimer.current = null
+        setThumbRev((n) => n + 1)
         refreshVisibleInPlace(false, false)
       }, 2500)
       return
@@ -845,6 +852,7 @@ export function FileBrowser() {
         rowH={rowH}
         gridColumns={gridColsCss}
         sizeMode={sizeMode}
+        thumbRev={thumbRev}
         onSelectActive={setActive}
         onToggle={toggle}
         onToggleMany={toggleMany}

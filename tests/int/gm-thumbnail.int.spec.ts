@@ -16,6 +16,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 
 import {
   computeRoomThumbDimensions,
+  enqueueGameMakerRoomThumbnails,
   isSafeRoomRefPath,
   renderGameMakerRoomThumbnail,
   resolveGameMakerThumbnail,
@@ -24,6 +25,7 @@ import {
   roomThumbnailKeyFor,
   sanitizeRoomBgColor,
 } from '@/runtime/gmThumbnail'
+import { JobQueue } from '@/jobs'
 import { CodeFileExcludedError, createCacheStore, type FileAccess, type FileDoc } from '@/storage'
 
 interface M {
@@ -490,5 +492,45 @@ describe('renderGameMakerRoomThumbnail & resolveGameMakerThumbnail', () => {
     expect(res).not.toBeNull()
     expect(res!.etag).toBe(`"${frameDoc.checksum}-256"`)
     expect([...res!.bytes]).toEqual([...spriteThumbBytes])
+  })
+
+  it('deduplicates concurrent room overview renders and pre-warms rooms via enqueueGameMakerRoomThumbnails', async () => {
+    const cache = createCacheStore({ dir: path.join(tmpDir, 'cache-dedup') })
+    const roomJson = JSON.stringify({
+      $GMRoom: 'v1',
+      name: 'rm_dedup',
+      roomSettings: { Width: 320, Height: 240 },
+      layers: [{ $GMRBackgroundLayer: 'v1', name: 'Bg', depth: 100, visible: true, colour: 0xff443322 }],
+    })
+    const roomDoc = makeDoc({ id: 60, name: 'rm_dedup.yy', relPath: 'rooms/rm_dedup/rm_dedup.yy', checksum: checksumOf('d') })
+    const { access, readBytesSpy } = fakeAccess({ '60': roomDoc }, { '60': new TextEncoder().encode(roomJson) })
+    const payload = {
+      async find(args: { collection: string; where: Record<string, unknown> }) {
+        if (args.collection === 'files') return { docs: [roomDoc] }
+        if (args.collection === 'file-metadata') return { docs: [{ fileRecordId: '60', analyzer: 'gamemaker', data: { resourceType: 'room', width: 320, height: 240 } }] }
+        return { docs: [] }
+      },
+    } as unknown as Payload
+
+    const [a, b] = await Promise.all([
+      renderGameMakerRoomThumbnail({ payload, access, cache, doc: roomDoc }),
+      renderGameMakerRoomThumbnail({ payload, access, cache, doc: roomDoc }),
+    ])
+    expect(a).not.toBeNull()
+    expect(b).not.toBeNull()
+    expect(a!.etag).toBe(b!.etag)
+    expect(readBytesSpy).toHaveBeenCalledTimes(1)
+
+    const queue = new JobQueue({ cpuLimit: 1 })
+    const events: { name: string; data: { sourceId: string; fileId?: string | number } }[] = []
+    const handles = await enqueueGameMakerRoomThumbnails(
+      { payload, access, cache },
+      { sourceId: '1', queue, publish: (e) => events.push(e) },
+    )
+    expect(handles).toHaveLength(1)
+    const results = await Promise.all(handles.map((h) => h.promise))
+    expect(results).toEqual([true])
+    expect(events).toEqual([{ name: 'analysisDone', data: { sourceId: '1', fileId: 60 } }])
+    queue.dispose()
   })
 })

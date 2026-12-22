@@ -160,8 +160,11 @@ export async function runAnalysis(deps: AnalysisDeps, fileRecordId: string | num
       // A move with the same bytes still changes what was built from the path (target and owner paths).
       const moved = existing?.data?.[LOCATION] !== undefined && existing.data[LOCATION] !== file.relPath
       if (existing && !existing.error && existing.checksum === checksum && existing.analyzerVersion === analyzer.version && !moved) {
-        report.skipped.push(analyzer.id)
-        continue
+        const thumbMissing = Boolean(existing.thumbnailKey) && !(await deps.cache.has(existing.thumbnailKey!).catch(() => true))
+        if (!thumbMissing) {
+          report.skipped.push(analyzer.id)
+          continue
+        }
       }
       await runOne(deps, analyzer, file, checksum, existing, report, since, opts.signal)
     } catch (e) {

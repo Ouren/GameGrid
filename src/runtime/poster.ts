@@ -7,10 +7,11 @@ import type { Payload } from 'payload'
 import sharp from 'sharp'
 
 import { posterCacheKey } from '../preview/poster'
+import { publishRuntimeEvent } from './events'
 import { errorResponse, parseId, thumbnailKeyFor } from './fileResponse'
 import { assertSameOrigin } from './http'
 import { HttpError, NO_STORE_HEADERS, readBytesBody } from './jsonRoute'
-import { clearPosterFailure, POSTER_MAX_BYTES, posterHexFor } from './posters'
+import { clearPosterFailure, markPosterDone, POSTER_MAX_BYTES, posterHexFor } from './posters'
 import { sharedCache, sharedFileAccess } from './shared'
 
 export const MAX_POSTER_BYTES = 2 * 1024 * 1024
@@ -64,6 +65,8 @@ export async function handlePoster(payload: Payload, rawId: string, req: Request
     await cache.put(bigKey, body)
     await cache.put(smallKey, small)
     clearPosterFailure(hex)
+    markPosterDone(hex)
+    publishRuntimeEvent({ name: 'analysisDone', data: { sourceId: String(doc.sourceId), fileId: doc.id } })
     return new Response(null, { status: 204, headers })
   } catch (e) {
     return errorResponse(e)

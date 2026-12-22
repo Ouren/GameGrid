@@ -13,8 +13,14 @@ import sharp, { type OverlayOptions } from 'sharp'
 
 import { gmAbgrToRgba, isObj } from '../engine/gamemaker/helpers'
 import { decodeRoomForRender, decodeTileCell, type DecodedTileLayer } from '../engine/gamemaker/roomDecode'
+import { getJobQueue, type JobHandle, type JobQueue } from '../jobs'
 import { outgoingForMany } from '../model/references'
 import type { CacheStore, FileAccess, FileDoc } from '../storage'
+import type { RuntimeEvent } from './events'
+
+type RoomThumbResult = { bytes: Uint8Array; etag: string } | null
+const GM_G = globalThis as unknown as { __ggGmRoomThumbInflight?: Map<string, Promise<RoomThumbResult>> }
+const roomThumbInflight = (): Map<string, Promise<RoomThumbResult>> => (GM_G.__ggGmRoomThumbInflight ??= new Map())
 
 const MAX_PARENT_HOPS = 8
 const ROOM_THUMB_VERSION = 'v1'
@@ -564,7 +570,12 @@ export async function renderGameMakerRoomThumbnail(opts: {
   const cached = await cache.get(cacheKey)
   if (cached) return { bytes: cached, etag }
 
-  let room: ReturnType<typeof decodeRoomForRender>
+  const inflight = roomThumbInflight()
+  const running = inflight.get(cacheKey)
+  if (running) return running
+
+  const task: Promise<RoomThumbResult> = (async () => {
+    let room: ReturnType<typeof decodeRoomForRender>
   try {
     const rawBytes = await access.readBytes(doc.id, MAX_ROOM_YY_BYTES)
     room = decodeRoomForRender(new TextDecoder('utf-8').decode(rawBytes))
@@ -774,6 +785,64 @@ export async function renderGameMakerRoomThumbnail(opts: {
   } catch {
     return null
   }
+  })()
+  inflight.set(cacheKey, task)
+  try {
+    return await task
+  } finally {
+    if (inflight.get(cacheKey) === task) inflight.delete(cacheKey)
+  }
+}
+
+/**
+ * Enqueues background pre-warming of GameMaker room overview thumbnails for a folder source.
+ * Fast-returns `[]` when the source has no `.yy` files (zero overhead for non-GameMaker projects).
+ */
+export async function enqueueGameMakerRoomThumbnails(
+  deps: { payload: Payload; access: FileAccess; cache: CacheStore },
+  opts: { sourceId: string; queue?: JobQueue; publish?: (e: RuntimeEvent) => void },
+): Promise<JobHandle<boolean>[]> {
+  const yyRes = await deps.payload.find({
+    collection: 'files',
+    where: {
+      and: [
+        { sourceId: { equals: opts.sourceId } },
+        { status: { equals: 'present' } },
+        { class: { not_equals: 'code' } },
+        { ext: { equals: 'yy' } },
+      ],
+    },
+    limit: 500,
+    pagination: false,
+    depth: 0,
+  })
+  if (yyRes.docs.length === 0) return []
+  const byId = new Map(yyRes.docs.map((d) => [String(d.id), d as unknown as FileDoc]))
+  const metaMap = await gmMetaMany(deps.payload, [...byId.keys()])
+  const q = opts.queue ?? getJobQueue()
+  const handles: JobHandle<boolean>[] = []
+  for (const [idStr, meta] of metaMap) {
+    if (meta.resourceType !== 'room') continue
+    const doc = byId.get(idStr)
+    if (!doc || !doc.checksum) continue
+    handles.push(
+      q.enqueue('analysis-small', { key: `gm-room:${idStr}`, priority: 2 }, async ({ signal }) => {
+        if (signal.aborted) return false
+        const rendered = await renderGameMakerRoomThumbnail({
+          payload: deps.payload,
+          access: deps.access,
+          cache: deps.cache,
+          doc,
+          meta,
+        }).catch(() => null)
+        if (rendered && !signal.aborted && opts.publish) {
+          opts.publish({ name: 'analysisDone', data: { sourceId: opts.sourceId, fileId: doc.id } })
+        }
+        return Boolean(rendered)
+      }),
+    )
+  }
+  return handles
 }
 
 /**

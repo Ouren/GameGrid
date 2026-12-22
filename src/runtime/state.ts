@@ -41,6 +41,7 @@ export interface RuntimeStatus {
 export interface SourceEntry {
   status: SourceStatus
   indexer?: Indexer
+  reanalyze?: () => void
   stop(): Promise<void>
 }
 
@@ -80,4 +81,17 @@ export function rescanSource(id: string): { started: boolean } | null {
   entry.status.phase = 'scanning'
   entry.indexer.reconcile().catch(() => undefined) // failures show up as source states, never as a crash
   return { started: true }
+}
+
+/** Queues a full analysis pass on every running source (e.g. after clearing derived cache). */
+export function reanalyzeAllSources(): number {
+  const rt = G.__ggRuntime
+  if (!rt) return 0
+  let started = 0
+  for (const entry of rt.entries.values()) {
+    if (!entry.reanalyze) continue
+    entry.reanalyze()
+    started++
+  }
+  return started
 }

@@ -51,6 +51,9 @@ export interface PosterFailureEntry {
 export interface PosterRuntimeState {
   done: Map<string, number>
   failures: Map<string, PosterFailureEntry>
+  scanBeforeId: number | null
+  highWaterId: number
+  scanCursorAt: number
   now: () => number
 }
 
@@ -63,20 +66,67 @@ export function createPosterRuntimeState(opts?: {
   return {
     done: opts?.done ?? new Map(),
     failures: opts?.failures ?? new Map(),
+    scanBeforeId: null,
+    highWaterId: 0,
+    scanCursorAt: 0,
     now: opts?.now ?? Date.now,
   }
+}
+
+interface PosterSweepStore {
+  scanBeforeId: number | null
+  highWaterId: number
+  scanCursorAt: number
 }
 
 const G = globalThis as unknown as {
   __ggPosterDone?: Map<string, number>
   __ggPosterFailures?: Map<string, PosterFailureEntry>
+  __ggPosterSweep?: PosterSweepStore
 }
 
 function defaultState(): PosterRuntimeState {
-  return createPosterRuntimeState({
+  const sweep = (G.__ggPosterSweep ??= { scanBeforeId: null, highWaterId: 0, scanCursorAt: 0 })
+  return {
     done: (G.__ggPosterDone ??= new Map()),
     failures: (G.__ggPosterFailures ??= new Map()),
-  })
+    get scanBeforeId() {
+      return sweep.scanBeforeId
+    },
+    set scanBeforeId(v: number | null) {
+      sweep.scanBeforeId = v
+    },
+    get highWaterId() {
+      return sweep.highWaterId
+    },
+    set highWaterId(v: number) {
+      sweep.highWaterId = v
+    },
+    get scanCursorAt() {
+      return sweep.scanCursorAt
+    },
+    set scanCursorAt(v: number) {
+      sweep.scanCursorAt = v
+    },
+    now: Date.now,
+  }
+}
+
+export function markPosterDone(hex: string, state: PosterRuntimeState = defaultState()): void {
+  if (state.done.size > 50_000) state.done.clear()
+  state.done.set(hex, state.now())
+}
+
+export function resetPosterSweep(state: PosterRuntimeState = defaultState()): void {
+  state.scanBeforeId = null
+  state.highWaterId = 0
+  state.scanCursorAt = 0
+}
+
+export function clearPosterRuntimeState(state: PosterRuntimeState = defaultState()): void {
+  state.done.clear()
+  state.failures.clear()
+  resetPosterSweep(state)
 }
 
 const failureKey = (hex: string) => `${hex}:${POSTER_RENDERER_VERSION}`
@@ -178,7 +228,10 @@ export async function handlePostersPending(
   payload: Payload,
   req: Request,
   state: PosterRuntimeState = defaultState(),
+  opts?: { pageSize?: number; maxPages?: number },
 ): Promise<Response> {
+  const pageSize = Math.max(1, opts?.pageSize ?? PAGE)
+  const maxPages = Math.max(1, opts?.maxPages ?? MAX_PAGES)
   const refused = assertSameOriginIfPresent(req)
   if (refused) return refused
   const raw = new URL(req.url).searchParams.get('limit')
@@ -227,11 +280,50 @@ export async function handlePostersPending(
       const ordered = priority.map((id) => byId.get(id)).filter((d): d is NonNullable<typeof d> => Boolean(d))
       if (await takeBatch(ordered)) return Response.json({ items }, { headers })
     }
-    // 2. Everything else, most recently added first, stopping as soon as there are enough.
-    for (let page = 1; page <= MAX_PAGES; page++) {
-      const r = await payload.find({ collection: 'files', where: BASE, sort: '-id', limit: PAGE, page, depth: 0, pagination: true })
-      if (await takeBatch(r.docs)) return Response.json({ items }, { headers })
-      if (!r.hasNextPage) break
+    // 2. Everything else, most recently added first, sweeping past maxPages via id cursor.
+    if (state.scanBeforeId !== null && state.now() - state.scanCursorAt >= DONE_TTL_MS) {
+      resetPosterSweep(state)
+    }
+    if (state.scanBeforeId !== null && state.highWaterId > 0) {
+      const freshNew = await payload.find({
+        collection: 'files',
+        where: { and: [...(BASE.and as Where[]), { id: { greater_than: state.highWaterId } }] },
+        sort: '-id',
+        limit: pageSize,
+        pagination: false,
+        depth: 0,
+      })
+      if (freshNew.docs.length > 0) {
+        const newest = Number(freshNew.docs[0].id)
+        if (Number.isFinite(newest)) state.highWaterId = Math.max(state.highWaterId, newest)
+        if (await takeBatch(freshNew.docs)) return Response.json({ items }, { headers })
+      }
+    }
+    let cursorId = state.scanBeforeId
+    let hitEnd = false
+    for (let p = 0; p < maxPages; p++) {
+      const where: Where = cursorId !== null ? { and: [...(BASE.and as Where[]), { id: { less_than: cursorId } }] } : BASE
+      const r = await payload.find({ collection: 'files', where, sort: '-id', limit: pageSize, page: 1, depth: 0, pagination: true })
+      if (state.scanBeforeId === null && p === 0 && r.docs.length > 0) {
+        const newest = Number(r.docs[0].id)
+        if (Number.isFinite(newest)) state.highWaterId = Math.max(state.highWaterId, newest)
+      }
+      const full = await takeBatch(r.docs)
+      const lastNum = r.docs.length > 0 ? Number(r.docs[r.docs.length - 1].id) : NaN
+      if (Number.isFinite(lastNum)) cursorId = lastNum
+      if (items.length === 0 && Number.isFinite(lastNum)) {
+        state.scanBeforeId = lastNum
+        state.scanCursorAt = state.now()
+      }
+      if (full) return Response.json({ items }, { headers })
+      if (!r.hasNextPage) {
+        hitEnd = true
+        resetPosterSweep(state)
+        break
+      }
+    }
+    if (items.length === 0 && !hitEnd && state.scanBeforeId !== null) {
+      return Response.json({ items, more: true }, { headers })
     }
   } catch {
     return Response.json({ error: 'could not list posters' }, { status: 500, headers })

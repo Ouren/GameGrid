@@ -27,6 +27,8 @@ import { matchProjectRoot, type EngineName } from '../lib/engineFiles'
 import { relinkUnresolved, resolveWaitingOn } from '../model/references'
 import { announceNaming, namingPass } from '../naming/pass'
 import { sourceStatusEventData, type RuntimeEvent, type RuntimeEventName } from './events'
+import { enqueueGameMakerRoomThumbnails } from './gmThumbnail'
+import { resetPosterSweep } from './posters'
 import { createArrivedResolver, createRelinkScheduler, needsFullRelink } from './relink'
 import type { SourceStatus } from './state'
 
@@ -91,6 +93,8 @@ export interface SourceLifecycle {
   readonly status: SourceStatus
   /** Registers the indexer listeners and starts it without awaiting the first scan. Call once. */
   start(): void
+  /** Marks a full analysis pass due and starts it if the source is running. */
+  reanalyze(): void
   /** Cancels what is outstanding and waits for the indexer, the running link step and the naming run. Idempotent. */
   stop(): Promise<void>
 }
@@ -158,9 +162,12 @@ export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLi
         await invalidation // a rerun because a result was superseded must see the marking, too
         const ids = fullPassDue ? undefined : [...new Set([...pendingAnalysis, ...failedAnalyses])]
         if (ids?.length === 0) break
+        const wasFullPass = fullPassDue
         fullPassDue = false
         pendingAnalysis.clear()
         failedAnalyses.clear()
+        let hadChanges = false
+        let gmRan = false
         // The job queue decides when each file runs (visible items first, CPU limits, pauses).
         const handles = await ports.enqueueAnalysisPending(deps, { sourceId: id, ids, ...injected })
         if (stopped) {
@@ -188,7 +195,11 @@ export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLi
                 // A result dropped because the file or its project changed meanwhile: run again right after this pass.
                 if (failed?.some((f) => f.error === SUPERSEDED)) again = true
                 // A removal changes what an open page shows as much as a new result does.
-                if (ran?.length || removed?.length) publish({ name: 'analysisDone', data: { sourceId: id, fileId: /^\d+$/.test(h.key) ? Number(h.key) : h.key } })
+                if (ran?.length || removed?.length) {
+                  hadChanges = true
+                  if (ran?.includes('gamemaker')) gmRan = true
+                  publish({ name: 'analysisDone', data: { sourceId: id, fileId: /^\d+$/.test(h.key) ? Number(h.key) : h.key } })
+                }
               },
               () => {
                 finished() // a failed or cancelled analysis is not fatal here
@@ -197,6 +208,21 @@ export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLi
             )
           }),
         )
+        if (!stopped && hadChanges) resetPosterSweep()
+        if (!stopped && (wasFullPass || gmRan)) {
+          void enqueueGameMakerRoomThumbnails(deps, { sourceId: id, ...injected, publish })
+            .then((roomHandles) => {
+              if (stopped) {
+                for (const h of roomHandles) h.cancel()
+                return
+              }
+              for (const h of roomHandles) {
+                outstanding.add(h)
+                void h.promise.catch(() => undefined).finally(() => outstanding.delete(h))
+              }
+            })
+            .catch((e) => log('gamemaker room thumbnails', e))
+        }
       } while (again && !stopped)
     } catch (e) {
       fullPassDue = true // which files were reached is unknown
@@ -466,6 +492,11 @@ export function createSourceLifecycle(options: SourceLifecycleOptions): SourceLi
         status.state = 'error'
         log('starting a source', e)
       })
+    },
+    reanalyze() {
+      if (stopped) return
+      fullPassDue = true
+      void analyze()
     },
     async stop() {
       stopped = true
