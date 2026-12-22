@@ -6,9 +6,10 @@
 import type { Payload } from 'payload'
 import sharp from 'sharp'
 
+import { thumbnailKeyFor } from '../lib/thumbnailKeys'
 import { posterCacheKey } from '../preview/poster'
 import { publishRuntimeEvent } from './events'
-import { errorResponse, parseId, thumbnailKeyFor } from './fileResponse'
+import { errorResponse, parseId } from './fileResponse'
 import { assertSameOrigin } from './http'
 import { HttpError, NO_STORE_HEADERS, readBytesBody } from './jsonRoute'
 import { clearPosterFailure, markPosterDone, POSTER_MAX_BYTES, posterHexFor } from './posters'

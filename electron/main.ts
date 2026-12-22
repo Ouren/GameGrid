@@ -20,15 +20,17 @@ import type { BrokerMessage } from '../src/desktop/ipcBroker'
 import { isBrokerMessage } from '../src/desktop/ipcBrokerGuard'
 import { isServerListeningMessage, SERVER_STOP_MS } from '../src/desktop/lifecycle'
 import { singleWriterEnabled } from '../src/lib/writerMode'
-import type * as GithubBridgeModule from './githubBridge'
-import { classifyExternalUrl } from './externalUrl'
 import { readAgentAccess, removeAgentEndpoint, writeAgentAccess, writeAgentEndpoint } from '../src/storage/agentEndpoint'
 import { createRotatingLog, rotateIfLarge } from '../src/storage/logRotate'
-import { buildLaunchArgs, detectInstalledTools, readTools, writeTools } from './toolsStore'
-import { isOpenable, isScriptCapable } from './openable'
+import { atomicWriteFile, readJsonFile, writeJsonFile } from '../src/storage/userDataFiles'
+import type * as GithubBridgeModule from './githubBridge'
+import { classifyExternalUrl } from './externalUrl'
+import { detectInstalledTools, readTools, writeTools } from './toolsStore'
 import { isAppOrigin, mayArmSend } from './origin'
 import { plainText } from './plainLog'
+import { startPosterLoop as startPosterLoopController } from './posterLoop'
 import { buildServerEnv } from './serverEnv'
+import { createShellLauncher } from './shellLauncher'
 import { stopServer, type StoppableServer } from './shutdown'
 import { healthOrExit, ServerStoppedError, startupFailure } from './startup'
 import { resolveInitialRoute } from './setupTrigger'
@@ -173,7 +175,7 @@ function payloadSecret(userData: string): string {
   const file = path.join(userData, 'payload-secret')
   if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8').trim()
   const secret = crypto.randomBytes(32).toString('hex')
-  fs.writeFileSync(file, secret, { mode: 0o600 })
+  atomicWriteFile(file, secret, { mode: 0o600 })
   return secret
 }
 
@@ -410,155 +412,53 @@ async function writeAndLeave(base: string, count: number): Promise<{ sent: numbe
  * paused: true while the user is busy, so this loop never competes with the user.
  */
 function startPosterLoop(base: string): void {
-  const STARTUP_DELAY_MS = 4_000
-  const IDLE_MS = 10_000
-  const BETWEEN_POSTERS_MS = 350
-  const PAUSED_BACKOFF_MS = 1_500
-  const PER_POSTER_MS = 60_000
-  const IDLE_WINDOW_CLOSE_TICKS = 3
-  let win: BrowserWindow | null = null
-  let idleTicks = 0
-  let stopped = false
-  app.on('before-quit', () => {
-    stopped = true
-    // This runs twice when the main window holds a quit to save: the second time the window is gone.
-    if (win && !win.isDestroyed()) win.destroy()
+  startPosterLoopController({
+    base,
+    onBeforeQuit: (handler) => {
+      app.on('before-quit', handler)
+    },
+    createWindow: () => {
+      const win = new BrowserWindow({
+        show: false,
+        width: 512,
+        height: 512,
+        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, devTools: !app.isPackaged },
+      })
+      win.webContents.on('will-navigate', (e, url) => {
+        if (!isAppOrigin(url, base)) e.preventDefault()
+      })
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      const titleMap = new WeakMap<(title: string) => void, (_e: unknown, title: string) => void>()
+      return {
+        isDestroyed: () => win.isDestroyed(),
+        destroy: () => win.destroy(),
+        onTitleUpdated: (listener) => {
+          const wrapped = (_e: unknown, title: string) => listener(title)
+          titleMap.set(listener, wrapped)
+          win.webContents.on('page-title-updated', wrapped)
+        },
+        offTitleUpdated: (listener) => {
+          const wrapped = titleMap.get(listener)
+          if (wrapped) {
+            win.webContents.removeListener('page-title-updated', wrapped)
+            titleMap.delete(listener)
+          }
+        },
+        onRendererGone: (listener) => {
+          win.webContents.on('render-process-gone', listener)
+        },
+        offRendererGone: (listener) => {
+          win.webContents.removeListener('render-process-gone', listener)
+        },
+        loadURL: (url) => win.loadURL(url),
+      }
+    },
   })
-
-  const ensureWindow = () => {
-    if (win && !win.isDestroyed()) return win
-    win = new BrowserWindow({
-      show: false,
-      width: 512,
-      height: 512,
-      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, devTools: !app.isPackaged },
-    })
-    win.webContents.on('will-navigate', (e, url) => {
-      if (!isAppOrigin(url, base)) e.preventDefault()
-    })
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    return win
-  }
-
-  const renderOne = (id: string | number): Promise<string> =>
-    new Promise((resolve) => {
-      const w = ensureWindow()
-      let settled = false
-      const done = (result: string) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        // Remove both listeners every time, so the long-lived poster window never accumulates them.
-        // Quitting may have destroyed the window already.
-        if (!w.isDestroyed()) {
-          w.webContents.removeListener('page-title-updated', onTitle)
-          w.webContents.removeListener('render-process-gone', onGone)
-        }
-        resolve(result)
-      }
-      const onTitle = (_e: unknown, title: string) => {
-        if (title.startsWith('poster:')) done(title)
-      }
-      const onGone = () => done('poster:failed:renderer-gone')
-      const timer = setTimeout(() => done('poster:failed:timeout'), PER_POSTER_MS)
-      w.webContents.on('page-title-updated', onTitle)
-      w.webContents.on('render-process-gone', onGone)
-      void w.loadURL(`${base}/posters/${encodeURIComponent(String(id))}`).catch(() => done('poster:failed:load'))
-    })
-
-  const tick = async () => {
-    if (stopped) return
-    let wait = IDLE_MS
-    try {
-      const res = await fetch(`${base}/runtime/posters/pending?limit=1`)
-      if (res.ok) {
-        const body = (await res.json()) as { items?: { fileRecordId: string | number }[]; paused?: boolean; more?: boolean }
-        if (body.paused) {
-          wait = PAUSED_BACKOFF_MS
-        } else if (!stopped && body.items && body.items.length > 0) {
-          idleTicks = 0
-          const id = body.items[0].fileRecordId
-          const outcome = await renderOne(id)
-          // A render cut short by quitting says nothing about the file.
-          if (!stopped && outcome.startsWith('poster:failed')) {
-            // Tell the server, so a file that cannot be rendered is not offered again forever.
-            // The route is same-origin only; this process sets the server's own origin explicitly.
-            await fetch(`${base}/runtime/posters/failed`, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json', origin: base },
-              body: JSON.stringify({ fileRecordId: id, reason: outcome.slice(0, 200) }),
-            }).catch(() => undefined)
-          }
-          wait = BETWEEN_POSTERS_MS
-        } else if (!stopped && body.more) {
-          idleTicks = 0
-          wait = BETWEEN_POSTERS_MS
-        } else {
-          idleTicks++
-          if (idleTicks >= IDLE_WINDOW_CLOSE_TICKS && win && !win.isDestroyed()) {
-            win.destroy()
-            win = null
-          }
-          wait = IDLE_MS
-        }
-      }
-    } catch {
-      wait = IDLE_MS // server not ready or route missing: try again later
-    }
-    if (!stopped) setTimeout(() => void tick(), wait)
-  }
-  setTimeout(() => void tick(), STARTUP_DELAY_MS)
 }
 
 /** Test env hooks are active in dev runs, or in packaged automated runs that isolate GG_USER_DATA. */
 function testHooksAllowed(): boolean {
   return !app.isPackaged || Boolean(process.env.GG_USER_DATA)
-}
-
-/**
- * Folders whose script-capable scene files (.blend, .ma, .mb, .max) the person has already agreed to open. The answer
- * is kept in userData so that it is asked once per folder, not on every launch. Bounded; never holds file names.
- */
-const SCRIPT_ACK_MAX = 200
-const scriptAckFile = () => path.join(app.getPath('userData'), 'script-file-ack.json')
-let scriptAck: string[] | null = null
-function loadScriptAck(): string[] {
-  if (scriptAck) return scriptAck
-  try {
-    const raw: unknown = JSON.parse(fs.readFileSync(scriptAckFile(), 'utf8'))
-    scriptAck = Array.isArray(raw) ? raw.filter((s): s is string => typeof s === 'string').slice(-SCRIPT_ACK_MAX) : []
-  } catch {
-    scriptAck = []
-  }
-  return scriptAck
-}
-
-/** True when the file may be opened: the folder was agreed to before, or the person agrees now. */
-async function confirmScriptCapableOpen(win: BrowserWindow, filePath: string): Promise<boolean> {
-  // Automated runs have no one to answer a box.
-  if (testHooksAllowed() && (process.env.GG_TEST_SHELL === 'record' || process.env.GG_USER_DATA)) return true
-  const folder = path.dirname(filePath)
-  const key = process.platform === 'linux' ? folder : folder.toLowerCase()
-  const known = loadScriptAck()
-  if (known.includes(key)) return true
-  const r = await dialog.showMessageBox(win, {
-    type: 'warning',
-    title: 'Open scene file',
-    message: `Open ${path.basename(filePath)}?`,
-    detail: 'This kind of scene file can contain scripts. The app that opens it may run them. Open it only if you trust where it came from.\n\nYou are asked once for each folder.',
-    buttons: ['Cancel', 'Open file'],
-    defaultId: 0,
-    cancelId: 0,
-  })
-  if (r.response !== 1) return false
-  known.push(key)
-  if (known.length > SCRIPT_ACK_MAX) known.splice(0, known.length - SCRIPT_ACK_MAX)
-  try {
-    fs.writeFileSync(scriptAckFile(), JSON.stringify(known))
-  } catch {
-    // asked again next launch
-  }
-  return true
 }
 
 /** Opens an external link after validating scheme, auto-allowing github.com, or prompting the user. */
@@ -679,23 +579,12 @@ function splashBg(): string {
 const splashAppearanceFile = () => path.join(app.getPath('userData'), 'splash-appearance.json')
 
 function loadSplashAppearance(): Appearance {
-  try {
-    return parseAppearance(JSON.parse(fs.readFileSync(splashAppearanceFile(), 'utf8')))
-  } catch {
-    return DEFAULT_APPEARANCE
-  }
+  const raw = readJsonFile(splashAppearanceFile())
+  return raw === null ? DEFAULT_APPEARANCE : parseAppearance(raw)
 }
 
 function saveSplashAppearance(raw: unknown): void {
-  try {
-    const file = splashAppearanceFile()
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    const tmp = `${file}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(parseAppearance(raw)))
-    fs.renameSync(tmp, file)
-  } catch {
-    // non-fatal: splash just uses Classic on the next launch
-  }
+  writeJsonFile(splashAppearanceFile(), parseAppearance(raw), { pretty: false })
 }
 
 function createSplashWindow(): BrowserWindow {
@@ -770,12 +659,8 @@ const boundsFile = () => path.join(app.getPath('userData'), 'window-bounds.json'
 /** Where the window opens: the saved size and place, kept on a display that still exists; else the default, centred. */
 function loadWindowPlacement(): WindowPlacement {
   if (!realUseOnly()) return placeWindow(null, [])
-  let saved = null
-  try {
-    saved = parseSavedBounds(JSON.parse(fs.readFileSync(boundsFile(), 'utf8')))
-  } catch {
-    // none yet, or unreadable: the default
-  }
+  const raw = readJsonFile(boundsFile())
+  const saved = raw === null ? null : parseSavedBounds(raw)
   return placeWindow(saved, screen.getAllDisplays().map((d) => d.workArea))
 }
 
@@ -789,15 +674,9 @@ function rememberWindowBounds(win: BrowserWindow): void {
     if (timer) clearTimeout(timer)
     timer = undefined
     if (win.isDestroyed()) return
-    try {
-      // The restored bounds, so that a maximized or minimized window does not save its full-screen size.
-      const b = win.getNormalBounds()
-      const tmp = `${boundsFile()}.tmp`
-      fs.writeFileSync(tmp, JSON.stringify({ x: b.x, y: b.y, width: b.width, height: b.height, maximized: win.isMaximized() }))
-      fs.renameSync(tmp, boundsFile())
-    } catch {
-      // the window just opens at the default next time
-    }
+    // The restored bounds, so that a maximized or minimized window does not save its full-screen size.
+    const b = win.getNormalBounds()
+    writeJsonFile(boundsFile(), { x: b.x, y: b.y, width: b.width, height: b.height, maximized: win.isMaximized() }, { pretty: false })
   }
   const later = () => {
     if (timer) clearTimeout(timer)
@@ -1038,49 +917,46 @@ if (!app.requestSingleInstanceLock()) {
 
   const isAppMainFrame = (event: Electron.IpcMainInvokeEvent): BrowserWindow | null => {
     const win = BrowserWindow.fromWebContents(event.sender)
-    return win && win === appWindow && event.senderFrame === event.sender.mainFrame && isAppOrigin(event.senderFrame?.url ?? '', serverBase) ? win : null
+    const from = {
+      isAppWindow: Boolean(win && win === appWindow),
+      isMainFrame: event.senderFrame === event.sender.mainFrame,
+      url: event.senderFrame?.url ?? '',
+    }
+    return mayArmSend(from, serverBase) ? win : null
   }
 
-  // Native folder picker for "Add folder" (window.gamegrid.pickFolder in electron/preload.ts).
-  // Only the GameGrid window may ask, and only for a folder; the user's own choice is returned.
+  const shellLauncher = createShellLauncher<BrowserWindow>({
+    getServerBase: () => serverBase,
+    mainToken: MAIN_TOKEN,
+    getUserDataDir: () => app.getPath('userData'),
+    shouldRecordShell: () => testHooksAllowed() && process.env.GG_TEST_SHELL === 'record',
+    bypassScriptConfirm: () => testHooksAllowed() && (process.env.GG_TEST_SHELL === 'record' || Boolean(process.env.GG_USER_DATA)),
+    openPath: (targetPath) => shell.openPath(targetPath),
+    showItemInFolder: (targetPath) => shell.showItemInFolder(targetPath),
+    confirmDialog: async (win, filePath) => {
+      const r = await dialog.showMessageBox(win, {
+        type: 'warning',
+        title: 'Open scene file',
+        message: `Open ${path.basename(filePath)}?`,
+        detail: 'This kind of scene file can contain scripts. The app that opens it may run them. Open it only if you trust where it came from.\n\nYou are asked once for each folder.',
+        buttons: ['Cancel', 'Open file'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      return r.response === 1
+    },
+  })
+
   // Open with the OS default app / show in folder. The page passes a file id only; this process
   // fetches the real path with its per-launch token, so no page ever sees or chooses a path.
-  const shellAction = async (event: Electron.IpcMainInvokeEvent, fileId: unknown, purpose: 'open' | 'reveal') => {
-    const senderWindow = isAppMainFrame(event)
-    if (!senderWindow) return { ok: false, reason: 'not-allowed' }
-    if (typeof fileId !== 'string' && typeof fileId !== 'number') return { ok: false, reason: 'bad-id' }
-    let p: string
-    try {
-      const res = await fetch(`${serverBase}/files/${encodeURIComponent(String(fileId))}/os-path?purpose=${purpose}`, {
-        headers: { 'x-gg-main-token': MAIN_TOKEN },
-      })
-      if (res.status === 403) return { ok: false, reason: 'code-file' }
-      if (!res.ok) return { ok: false, reason: 'not-found' }
-      p = String(((await res.json()) as { path?: unknown }).path ?? '')
-    } catch {
-      return { ok: false, reason: 'server' }
-    }
-    if (!p || !path.isAbsolute(p)) return { ok: false, reason: 'not-found' }
-    if (purpose === 'open' && !isOpenable(p)) return { ok: false, reason: 'not-openable' }
-    if (testHooksAllowed() && process.env.GG_TEST_SHELL === 'record') {
-      // Test builds: record instead of touching the OS.
-      const log = path.join(app.getPath('userData'), 'shell-calls.json')
-      const calls = fs.existsSync(log) ? (JSON.parse(fs.readFileSync(log, 'utf8')) as unknown[]) : []
-      calls.push({ purpose, path: p })
-      fs.writeFileSync(log, JSON.stringify(calls, null, 2))
-      return { ok: true }
-    }
-    if (purpose === 'reveal') {
-      shell.showItemInFolder(p)
-      return { ok: true }
-    }
-    // Scene files of some modelling tools can carry scripts that their own app may run: ask once per folder.
-    if (isScriptCapable(p) && !(await confirmScriptCapableOpen(senderWindow, p))) return { ok: false, reason: 'cancelled' }
-    const err = await shell.openPath(p)
-    return err ? { ok: false, reason: 'no-app' } : { ok: true }
-  }
-  ipcMain.handle('gamegrid:open-file', (e, id) => shellAction(e, id, 'open'))
-  ipcMain.handle('gamegrid:reveal-file', (e, id) => shellAction(e, id, 'reveal'))
+  ipcMain.handle('gamegrid:open-file', async (e, id) => {
+    const win = isAppMainFrame(e)
+    return win ? shellLauncher.openFile(win, id) : { ok: false, reason: 'not-allowed' }
+  })
+  ipcMain.handle('gamegrid:reveal-file', async (e, id) => {
+    const win = isAppMainFrame(e)
+    return win ? shellLauncher.revealFile(win, id) : { ok: false, reason: 'not-allowed' }
+  })
 
   ipcMain.handle('gamegrid:tools-list', (event) => {
     if (!isAppMainFrame(event)) return []
@@ -1110,67 +986,15 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   ipcMain.handle('gamegrid:open-file-with-tool', async (event, fileId: unknown, toolId: unknown) => {
-    const senderWindow = isAppMainFrame(event)
-    if (!senderWindow) return { ok: false, reason: 'not-allowed' }
-    if ((typeof fileId !== 'string' && typeof fileId !== 'number') || typeof toolId !== 'string' || !toolId.trim()) {
-      return { ok: false, reason: 'bad-id' }
-    }
-    const tool = readTools(app.getPath('userData')).find((t) => t.id === toolId && t.enabled)
-    if (!tool) return { ok: false, reason: 'tool-not-found' }
-
-    let p: string
-    try {
-      const res = await fetch(`${serverBase}/files/${encodeURIComponent(String(fileId))}/os-path?purpose=open`, {
-        headers: { 'x-gg-main-token': MAIN_TOKEN },
-      })
-      if (res.status === 403) return { ok: false, reason: 'code-file' }
-      if (!res.ok) return { ok: false, reason: 'not-found' }
-      p = String(((await res.json()) as { path?: unknown }).path ?? '')
-    } catch {
-      return { ok: false, reason: 'server' }
-    }
-    if (!p || !path.isAbsolute(p)) return { ok: false, reason: 'not-found' }
-    if (!isOpenable(p)) return { ok: false, reason: 'not-openable' }
-
-    if (testHooksAllowed() && process.env.GG_TEST_SHELL === 'record') {
-      const log = path.join(app.getPath('userData'), 'shell-calls.json')
-      const calls = fs.existsSync(log) ? (JSON.parse(fs.readFileSync(log, 'utf8')) as unknown[]) : []
-      calls.push({ purpose: 'tool', toolId: tool.id, execPath: tool.execPath, path: p })
-      fs.writeFileSync(log, JSON.stringify(calls, null, 2))
-      return { ok: true }
-    }
-
-    if (!fs.existsSync(tool.execPath)) return { ok: false, reason: 'tool-missing' }
-    if (isScriptCapable(p) && !(await confirmScriptCapableOpen(senderWindow, p))) return { ok: false, reason: 'cancelled' }
-
-    try {
-      const child = spawn(tool.execPath, buildLaunchArgs(tool.argsTemplate, p), {
-        shell: false,
-        detached: true,
-        stdio: 'ignore',
-      })
-      child.unref()
-      return { ok: true }
-    } catch {
-      return { ok: false, reason: 'launch-failed' }
-    }
+    const win = isAppMainFrame(event)
+    return win ? shellLauncher.openFileWithTool(win, fileId, toolId) : { ok: false, reason: 'not-allowed' }
   })
 
   // Settings > Diagnostics "Open log folder". Opens only GameGrid's own userData/logs folder; the
   // page passes nothing. The sender must be a page of our own server (exact origin, not a prefix).
   ipcMain.handle('gamegrid:open-log-folder', async (event) => {
     if (!isAppMainFrame(event)) return { ok: false, reason: 'not-allowed' }
-    const dir = path.join(app.getPath('userData'), 'logs')
-    fs.mkdirSync(dir, { recursive: true })
-    if (testHooksAllowed() && process.env.GG_TEST_SHELL === 'record') {
-      const log = path.join(app.getPath('userData'), 'shell-calls.json')
-      const calls = fs.existsSync(log) ? (JSON.parse(fs.readFileSync(log, 'utf8')) as unknown[]) : []
-      calls.push({ purpose: 'logs', path: dir })
-      fs.writeFileSync(log, JSON.stringify(calls, null, 2))
-      return { ok: true }
-    }
-    const err = await shell.openPath(dir)
-    return err ? { ok: false, reason: 'no-app' } : { ok: true }
+    return shellLauncher.openLogFolder()
   })
 
   ipcMain.handle('gamegrid:remember-appearance', (event, raw) => {
@@ -1194,8 +1018,7 @@ if (!app.requestSingleInstanceLock()) {
   // The Send / Create click arms the next GitHub write before its own save and the server's reads, which can outlast
   // the 2 s a click counts for. Only the app's own page, in its main frame, and only for real input (src/desktop/githubWrites.ts arm()).
   ipcMain.handle('gamegrid:arm-github-send', (event) => {
-    const from = { isAppWindow: BrowserWindow.fromWebContents(event.sender) === appWindow && appWindow !== undefined, isMainFrame: event.senderFrame === event.sender.mainFrame, url: event.senderFrame?.url ?? '' }
-    if (!mayArmSend(from, serverBase)) return { ok: false, reason: 'no-input' }
+    if (!isAppMainFrame(event)) return { ok: false, reason: 'no-input' }
     return githubWriter?.arm() ?? { ok: true }
   })
 

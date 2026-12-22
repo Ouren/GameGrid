@@ -15,7 +15,7 @@ afterAll(async () => {
 
 describe('loadTaskData for an asset', () => {
   it('lists direct and version-only tasks once each, and no other asset\'s', async () => {
-    const { loadTaskData } = await import('@/components/app/serverHelpers')
+    const { loadTaskData } = await import('@/model/pageHelpers')
     const [mine, other] = [await mkAsset(payload, 'PanelHero'), await mkAsset(payload, 'PanelOther')]
     const files = await mkFiles(payload, 2)
     const version = await mkVersion(payload, mine.id, [files[0]!.id])

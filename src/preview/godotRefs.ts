@@ -26,6 +26,45 @@ export { imagePreviewUrl }
 /** Alias kept for clarity inside Godot preview modules. */
 export const godotTextureUrl = imagePreviewUrl
 
+/** Shared guard for instanced `.tscn`/`.escn` sub-scenes across `godotScene` and `godotScene2d`. */
+export async function resolveGodotSubScene(opts: {
+  resolver: GodotRefResolver
+  ownerFileId: Id
+  extResources: readonly Record<string, unknown>[]
+  ref: { path: string; uid?: string }
+  ancestors: ReadonlySet<string>
+  canNestMore: boolean
+  canAddSubScene: boolean
+  metaKey: 'scene3d' | 'scene2d'
+  emptyReason: string
+  noteMissing: (path: string, reason: string) => void
+  noteSubSceneSkip: (path: string, reason: 'cycle' | 'depth' | 'cap') => void
+}): Promise<{ id: Id; ref: string; payload: Record<string, unknown> } | undefined> {
+  const target = await opts.resolver.resolveRefFile(opts.ownerFileId, opts.extResources, opts.ref.path, opts.ref.uid)
+  if (!target || target.status !== 'present' || target.class === 'code') {
+    opts.noteMissing(opts.ref.path, !target || target.status !== 'present' ? 'scene file not found' : 'excluded (code)')
+    return undefined
+  }
+  if (opts.ancestors.has(String(target.id))) {
+    opts.noteSubSceneSkip(opts.ref.path, 'cycle')
+    return undefined
+  }
+  if (!opts.canNestMore) {
+    opts.noteSubSceneSkip(opts.ref.path, 'depth')
+    return undefined
+  }
+  if (!opts.canAddSubScene) {
+    opts.noteSubSceneSkip(opts.ref.path, 'cap')
+    return undefined
+  }
+  const subMeta = await opts.resolver.getMeta(target.id, 'godot')
+  if (subMeta && isObj(subMeta[opts.metaKey])) {
+    return { id: target.id, ref: opts.ref.path, payload: subMeta }
+  }
+  opts.noteMissing(opts.ref.path, subMeta ? opts.emptyReason : 'instanced scene not analyzed yet')
+  return undefined
+}
+
 /** True when a texture file extension can be decoded in the browser (directly or via `/image`). */
 export function isPreviewableGodotTexture(ext: string, allowHdr = false): boolean {
   return isPreviewableImageExt(ext, { includeHdr: allowHdr })

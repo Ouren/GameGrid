@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { readJsonFile, writeJsonFile } from '../src/storage/userDataFiles'
 import { isOpenable } from './openable'
 
 export interface ExternalTool {
@@ -258,21 +259,13 @@ export function sanitizeToolsList(raw: unknown): ExternalTool[] {
 
 export function readTools(userDataDir: string): ExternalTool[] {
   const file = path.join(userDataDir, TOOLS_FILE)
-  try {
-    if (!fs.existsSync(file)) return []
-    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return sanitizeToolsList(parsed)
-  } catch {
-    return []
-  }
+  const parsed = readJsonFile(file)
+  return parsed === null ? [] : sanitizeToolsList(parsed)
 }
 
 export function writeTools(userDataDir: string, tools: unknown): ExternalTool[] {
   const clean = sanitizeToolsList(tools)
-  fs.mkdirSync(userDataDir, { recursive: true })
   const file = path.join(userDataDir, TOOLS_FILE)
-  const tmp = `${file}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify(clean, null, 2))
-  fs.renameSync(tmp, file)
+  writeJsonFile(file, clean)
   return clean
 }

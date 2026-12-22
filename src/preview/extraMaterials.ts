@@ -168,6 +168,69 @@ async function resolveUsedImageFiles(payload: Payload, fileId: Id, limit = 64): 
   return out
 }
 
+interface ScalarPbrInput {
+  diffuseColor?: [number, number, number]
+  opacity?: number
+  emissiveColor?: [number, number, number]
+  roughness?: number
+  metallic?: number
+  clearcoat?: number
+  clearcoatRoughness?: number
+  sheen?: number
+  anisotropy?: number
+  anisotropyRotation?: number
+  transmission?: number
+  ior?: number
+  opacityThreshold?: number
+}
+
+function applyScalarPbrProps(base: ReturnType<typeof createDefaultPbrMaterial>, primary: ScalarPbrInput): void {
+  if (primary.diffuseColor) {
+    base.albedoColor = [primary.diffuseColor[0], primary.diffuseColor[1], primary.diffuseColor[2], primary.opacity ?? 1]
+  } else if (primary.opacity !== undefined) {
+    base.albedoColor = [1, 1, 1, primary.opacity]
+  }
+  if (primary.roughness !== undefined) base.roughness = primary.roughness
+  if (primary.metallic !== undefined) base.metallic = primary.metallic
+  if (primary.emissiveColor && (primary.emissiveColor[0] > 0 || primary.emissiveColor[1] > 0 || primary.emissiveColor[2] > 0)) {
+    base.emissionEnabled = true
+    base.emissionColor = primary.emissiveColor
+  }
+  if (primary.clearcoat !== undefined && primary.clearcoat > 0) {
+    base.clearcoatEnabled = true
+    base.clearcoat = primary.clearcoat
+    base.clearcoatRoughness = primary.clearcoatRoughness ?? 0.1
+  }
+  if (primary.sheen !== undefined && primary.sheen > 0) {
+    base.sheenEnabled = true
+    base.sheen = primary.sheen
+    base.sheenRoughness = 0.5
+  }
+  if (primary.anisotropy !== undefined && primary.anisotropy > 0) {
+    base.anisotropyEnabled = true
+    base.anisotropy = primary.anisotropy
+    base.anisotropyRotation = primary.anisotropyRotation ?? 0
+  }
+  if (primary.opacityThreshold !== undefined && primary.opacityThreshold > 0) {
+    base.transparency = 'alpha-scissor'
+    base.alphaScissorThreshold = primary.opacityThreshold
+  } else if (primary.opacity !== undefined && primary.opacity < 0.99) {
+    base.transparency = 'alpha'
+    base.cullMode = 'disabled'
+  }
+  if (primary.transmission !== undefined && primary.transmission > 0) {
+    base.transmissionEnabled = true
+    base.transmission = primary.transmission
+    base.ior = primary.ior ?? 1.5
+    base.thickness = 0.5
+  } else if (primary.ior !== undefined && primary.ior > 1.05 && primary.opacity !== undefined && primary.opacity < 0.99) {
+    base.transmissionEnabled = true
+    base.transmission = Math.max(0.2, 1 - primary.opacity)
+    base.ior = primary.ior
+    base.thickness = 0.5
+  }
+}
+
 /** Builds a `MaterialSource` (`engine: 'mtl'`) for standalone Wavefront `.mtl` files. */
 export async function mtlMaterialSource(
   payload: Payload,
@@ -216,49 +279,7 @@ export async function mtlMaterialSource(
     materialType: textures.orm ? 'ORMMaterial3D' : 'StandardMaterial3D',
     aoEnabled: Boolean(textures.orm),
   })
-  if (primary) {
-    if (primary.diffuseColor) {
-      base.albedoColor = [primary.diffuseColor[0], primary.diffuseColor[1], primary.diffuseColor[2], primary.opacity ?? 1]
-    } else if (primary.opacity !== undefined) {
-      base.albedoColor = [1, 1, 1, primary.opacity]
-    }
-    if (primary.roughness !== undefined) base.roughness = primary.roughness
-    if (primary.metallic !== undefined) base.metallic = primary.metallic
-    if (primary.emissiveColor && (primary.emissiveColor[0] > 0 || primary.emissiveColor[1] > 0 || primary.emissiveColor[2] > 0)) {
-      base.emissionEnabled = true
-      base.emissionColor = primary.emissiveColor
-    }
-    if (primary.opacity !== undefined && primary.opacity < 0.99) {
-      base.transparency = 'alpha'
-      base.cullMode = 'disabled'
-    }
-    if (primary.clearcoat !== undefined && primary.clearcoat > 0) {
-      base.clearcoatEnabled = true
-      base.clearcoat = primary.clearcoat
-      base.clearcoatRoughness = primary.clearcoatRoughness ?? 0.1
-    }
-    if (primary.sheen !== undefined && primary.sheen > 0) {
-      base.sheenEnabled = true
-      base.sheen = primary.sheen
-      base.sheenRoughness = 0.5
-    }
-    if (primary.anisotropy !== undefined && primary.anisotropy > 0) {
-      base.anisotropyEnabled = true
-      base.anisotropy = primary.anisotropy
-      base.anisotropyRotation = primary.anisotropyRotation ?? 0
-    }
-    if (primary.transmission !== undefined && primary.transmission > 0) {
-      base.transmissionEnabled = true
-      base.transmission = primary.transmission
-      base.ior = primary.ior ?? 1.5
-      base.thickness = 0.5
-    } else if (primary.ior !== undefined && primary.ior > 1.05 && primary.opacity !== undefined && primary.opacity < 0.99) {
-      base.transmissionEnabled = true
-      base.transmission = Math.max(0.2, 1 - primary.opacity)
-      base.ior = primary.ior
-      base.thickness = 0.5
-    }
-  }
+  if (primary) applyScalarPbrProps(base, primary)
 
   return finalizePbrMaterialSource('mtl', file.id, base, textures, missingSlots, normalName)
 }
@@ -282,37 +303,7 @@ export async function usdMaterialSource(
     materialType: textures.orm ? 'ORMMaterial3D' : 'StandardMaterial3D',
     aoEnabled: Boolean(textures.orm),
   })
-  if (primary) {
-    if (primary.diffuseColor) {
-      base.albedoColor = [primary.diffuseColor[0], primary.diffuseColor[1], primary.diffuseColor[2], primary.opacity ?? 1]
-    } else if (primary.opacity !== undefined) {
-      base.albedoColor = [1, 1, 1, primary.opacity]
-    }
-    if (primary.emissiveColor && (primary.emissiveColor[0] > 0 || primary.emissiveColor[1] > 0 || primary.emissiveColor[2] > 0)) {
-      base.emissionEnabled = true
-      base.emissionColor = primary.emissiveColor
-    }
-    if (primary.metallic !== undefined) base.metallic = primary.metallic
-    if (primary.roughness !== undefined) base.roughness = primary.roughness
-    if (primary.clearcoat !== undefined && primary.clearcoat > 0) {
-      base.clearcoatEnabled = true
-      base.clearcoat = primary.clearcoat
-      base.clearcoatRoughness = primary.clearcoatRoughness ?? 0.1
-    }
-    if (primary.opacityThreshold !== undefined && primary.opacityThreshold > 0) {
-      base.transparency = 'alpha-scissor'
-      base.alphaScissorThreshold = primary.opacityThreshold
-    } else if (primary.opacity !== undefined && primary.opacity < 0.99) {
-      base.transparency = 'alpha'
-      base.cullMode = 'disabled'
-    }
-    if (primary.ior !== undefined && primary.ior > 1.05 && primary.opacity !== undefined && primary.opacity < 0.99) {
-      base.transmissionEnabled = true
-      base.transmission = Math.max(0.2, 1 - primary.opacity)
-      base.ior = primary.ior
-      base.thickness = 0.5
-    }
-  }
+  if (primary) applyScalarPbrProps(base, primary)
 
   return finalizePbrMaterialSource('usd', file.id, base, textures, missingSlots, normalName)
 }

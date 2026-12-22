@@ -14,23 +14,21 @@ import { PinWorkButton } from '@/components/app/PinWorkButton'
 import { PublishBadge, ReviewBadge } from '@/components/app/ReviewBadge'
 import { NoteThread } from '@/components/app/NoteThread'
 import { TaskList } from '@/components/app/TaskList'
-import { fieldDefsFor, loadNotes, loadTaskData } from '@/components/app/serverHelpers'
+import { getAppPayload } from '@/lib/getAppPayload'
+import { getVaultStatusForPublishes } from '@/model/publishVault'
+import { requiredIdOf as idOf } from '@/model/relationIds'
+import { loadVersionPageData } from '@/model/versionPage'
+import { SplitPane } from '@/components/app/SplitPane'
+
 import { PublishPanel, ReviewPanel } from '@/components/app/VersionPanels'
 import { VersionLinkedTasks } from '@/components/app/VersionLinkedTasks'
 import { AddFilesBox, RemoveFileButton } from '@/components/app/VersionFiles'
 import { VersionPreview } from '@/components/app/VersionPreview'
-import { getAppPayload } from '@/lib/getAppPayload'
-import { getPublishState, publishHistory, reviewHistory } from '@/model'
-import { getVaultStatusForPublishes } from '@/model/publishVault'
-import { loadVersionPreview, type VersionPreviewFileDoc } from '@/model/versionPreview'
-import { SplitPane } from '@/components/app/SplitPane'
-import { taskSettings } from '@/tasks/actions'
 
 export const dynamic = 'force-dynamic'
 
 export const metadata = { title: 'Version' }
 
-const idOf = (v: unknown): number => Number(v && typeof v === 'object' ? (v as { id: number }).id : v)
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : '')
 
 export default async function VersionPage({ params }: { params: Promise<{ id: string }> }) {
@@ -38,36 +36,32 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
   if (!/^\d{1,15}$/.test(raw)) notFound()
   const id = Number(raw)
   const payload = await getAppPayload()
-  const version = await payload.findByID({ collection: 'versions', id, depth: 1 }).catch(() => null)
-  if (!version) notFound()
+  const pageData = await loadVersionPageData(payload, id)
+  if (!pageData) notFound()
 
-  const fileIds = (version.files ?? []).map(idOf)
-  const notes = await loadNotes(payload, 'versions', id)
-  const [defs, tasks] = await Promise.all([fieldDefsFor(payload, 'versions'), loadTaskData(payload, { versionId: id })])
-  const cf = version.customFields && typeof version.customFields === 'object' && !Array.isArray(version.customFields) ? (version.customFields as Record<string, unknown>) : {}
-  const [files, reviews, pubs, states] = await Promise.all([
-    fileIds.length ? payload.find({ collection: 'files', where: { id: { in: fileIds } }, limit: 0, pagination: false, depth: 0 }) : { docs: [] },
-    reviewHistory(payload, id),
-    publishHistory(payload, id),
-    getPublishState(payload, fileIds),
-  ])
   const {
-    versionNumber,
-    previewItems,
-    truncatedCount: truncatedPreviewCount,
-    siblingVersions,
-  } = await loadVersionPreview(payload, version, {
-    files: files.docs as VersionPreviewFileDoc[],
-    projectId: tasks.projectId,
-  })
-
+    version,
+    cf,
+    asset,
+    status,
+    notes,
+    defs,
+    tasks,
+    files: fileDocs,
+    reviews,
+    pubs,
+    states,
+    preview: {
+      versionNumber,
+      previewItems,
+      truncatedCount: truncatedPreviewCount,
+      siblingVersions,
+    },
+    createTaskDefault,
+    onGithub,
+  } = pageData
+  const files = { docs: fileDocs }
   const nameOf = new Map(files.docs.map((f) => [f.id, f.name]))
-  const asset = typeof version.asset === 'object' && version.asset ? version.asset.name : `Asset ${idOf(version.asset)}`
-  const status = version.reviewStatus ?? 'pending'
-  const projectOfTasks = await payload.findByID({ collection: 'projects', id: tasks.projectId, depth: 0 }).catch(() => null)
-  const createTaskDefault = taskSettings(projectOfTasks).reviewToTask
-  // A project connected to GitHub: the review's new task offers Create on GitHub (on the task, with its confirmation).
-  const onGithub = (await payload.count({ collection: 'task-connections' as never, where: { project: { equals: tasks.projectId } } as never })).totalDocs > 0
 
   return (
     <SplitPane

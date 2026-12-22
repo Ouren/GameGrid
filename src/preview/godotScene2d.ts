@@ -15,7 +15,7 @@ import {
   type GodotScene2dTexRef,
   type GodotTileSetData,
 } from '@/engine/godot/scene2d'
-import { createGodotRefResolver } from './godotRefs'
+import { createGodotRefResolver, resolveGodotSubScene, type GodotRefResolver } from './godotRefs'
 import {
   createMissingTracker,
   expandSceneGraph,
@@ -33,11 +33,13 @@ export async function godotScene2dSource(
   payload: Payload,
   rootFile: FileRow,
   rootMeta: Record<string, unknown>,
+  sharedResolver?: GodotRefResolver,
 ): Promise<PreviewSource | null> {
   const root2d = rootMeta.scene2d as GodotScene2dData | undefined
   if (!isObj(root2d) || !Array.isArray(root2d.nodes) || root2d.nodes.length === 0) return null
 
-  const { getMeta, resolveRefFile, resolveSpriteFramesFrame, resolveTextureRef } = createGodotRefResolver(payload)
+  const resolver = sharedResolver ?? createGodotRefResolver(payload)
+  const { getMeta, resolveRefFile, resolveSpriteFramesFrame, resolveTextureRef } = resolver
 
   const { missingAssets, noteMissing } = createMissingTracker()
   let truncated = false
@@ -192,23 +194,19 @@ export async function godotScene2dSource(
 
       let subScene: { id: Id; ref: string; payload: Record<string, unknown> } | undefined
       if (n.instance && /\.(tscn|escn)$/i.test(n.instance.path)) {
-        const target = await resolveRefFile(sceneFileId, extResources, n.instance.path, n.instance.uid)
-        if (!target || target.status !== 'present' || target.class === 'code') {
-          noteMissing(n.instance.path, !target || target.status !== 'present' ? 'scene file not found' : 'excluded (code)')
-        } else if (ancestors.has(String(target.id))) {
-          noteSubSceneSkip(n.instance.path, 'cycle')
-        } else if (!canNestMore) {
-          noteSubSceneSkip(n.instance.path, 'depth')
-        } else if (!canAddSubScene) {
-          noteSubSceneSkip(n.instance.path, 'cap')
-        } else {
-          const subMeta = await getMeta(target.id, 'godot')
-          if (subMeta && isObj(subMeta.scene2d)) {
-            subScene = { id: target.id, ref: n.instance.path, payload: subMeta }
-          } else {
-            noteMissing(n.instance.path, subMeta ? 'no 2D nodes in instanced scene' : 'instanced scene not analyzed yet')
-          }
-        }
+        subScene = await resolveGodotSubScene({
+          resolver,
+          ownerFileId: sceneFileId,
+          extResources,
+          ref: n.instance,
+          ancestors,
+          canNestMore,
+          canAddSubScene,
+          metaKey: 'scene2d',
+          emptyReason: 'no 2D nodes in instanced scene',
+          noteMissing,
+          noteSubSceneSkip,
+        })
       }
 
       return { node: resolved, ...(subScene ? { subScene } : {}) }

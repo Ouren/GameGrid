@@ -8,7 +8,7 @@ import type { Payload } from 'payload'
 import { z } from 'zod'
 
 import { MAX_NOTE_LENGTH, REVIEW_STATUSES, type ReviewStatus } from '../collections/Review'
-import { thumbnailKeyFor } from '../runtime/fileResponse'
+import { thumbnailKeyFor } from '../lib/thumbnailKeys'
 import { sharedCache } from '../runtime/shared'
 import { extractFileSpecs, formatBytesCompact, formatCountCompact } from './fileSpecs'
 import { annotationStrokeSchema, type AnnotationStroke } from './noteAnnotation'
@@ -75,7 +75,17 @@ export interface ReviewPackDocument {
 export async function buildPortableReviewPack(
   payload: Payload,
   playlistId: number,
-  opts: { includeNotes?: boolean } = {},
+  opts: {
+    includeNotes?: boolean
+    resolveThumbnail?: (file: {
+      id: string | number
+      ext?: string | null
+      name?: string
+      relPath?: string
+      checksum?: string | null
+      sourceId?: string | number | null
+    }) => Promise<Uint8Array | null>
+  } = {},
 ): Promise<{ html: string; filename: string; itemCount: number; embeddedThumbCount: number }> {
   const pl = await getPlaylist(payload, playlistId)
   if (!pl) throw new Error('Review queue not found.')
@@ -133,7 +143,7 @@ export async function buildPortableReviewPack(
     const res = await payload.find({
       collection: 'files',
       where: { id: { in: fileIdArr.slice(i, i + CHUNK) } },
-      select: { name: true, ext: true, assetType: true, size: true, status: true, class: true, checksum: true },
+      select: { name: true, relPath: true, ext: true, assetType: true, size: true, status: true, class: true, checksum: true, sourceId: true },
       depth: 0,
       limit: CHUNK,
       pagination: false,
@@ -226,19 +236,33 @@ export async function buildPortableReviewPack(
 
   // Prefetch thumbnails in parallel with bounded concurrency (keeping deterministic order & byte cap).
   const prefetchedThumbs = new Map<number, Uint8Array>()
-  if (cache) {
-    const thumbJobs: { vid: number; key: string }[] = []
+  if (opts.resolveThumbnail || cache) {
+    const thumbJobs: { vid: number; primary: Record<string, unknown> }[] = []
     for (const vid of versionIds) {
       const primary = primaryByVersionId.get(vid)
-      if (!primary || typeof primary.checksum !== 'string') continue
-      const key = thumbnailKeyFor(primary.checksum)
-      if (key) thumbJobs.push({ vid, key })
+      if (!primary) continue
+      thumbJobs.push({ vid, primary })
     }
     for (let i = 0; i < thumbJobs.length; i += 8) {
       const batch = thumbJobs.slice(i, i + 8)
       await Promise.all(
-        batch.map(async ({ vid, key }) => {
-          const bytes = await cache.get(key).catch(() => null)
+        batch.map(async ({ vid, primary }) => {
+          let bytes: Uint8Array | null = null
+          if (opts.resolveThumbnail) {
+            bytes = await opts
+              .resolveThumbnail({
+                id: primary.id as string | number,
+                ext: typeof primary.ext === 'string' ? primary.ext : null,
+                name: typeof primary.name === 'string' ? primary.name : undefined,
+                relPath: typeof primary.relPath === 'string' ? primary.relPath : undefined,
+                checksum: typeof primary.checksum === 'string' ? primary.checksum : null,
+                sourceId: primary.sourceId !== undefined && primary.sourceId !== null ? (primary.sourceId as string | number) : null,
+              })
+              .catch(() => null)
+          } else if (cache && typeof primary.checksum === 'string') {
+            const key = thumbnailKeyFor(primary.checksum)
+            if (key) bytes = await cache.get(key).catch(() => null)
+          }
           if (bytes && bytes.byteLength > 0 && bytes.byteLength <= MAX_THUMB_BYTES) {
             prefetchedThumbs.set(vid, bytes)
           }

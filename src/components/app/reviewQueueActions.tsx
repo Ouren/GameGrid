@@ -15,7 +15,7 @@ import { taskSettings } from '@/tasks/actions'
 import { getRequestProfileId, getRequestProjectId } from '@/runtime/workspaceContext'
 
 import type { NoteView } from './NoteThread'
-import { loadNotes } from './serverHelpers'
+import { loadNotes } from '@/model/pageHelpers'
 import type { VersionPreviewItem } from './VersionPreview'
 
 const idOf = (v: unknown): number => Number(v && typeof v === 'object' ? (v as { id: number }).id : v)

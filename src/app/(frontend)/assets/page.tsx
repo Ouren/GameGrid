@@ -9,12 +9,11 @@ import { PageHeader } from '@/components/app/PageHeader'
 import { getRequestProject } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { getProjectPipeline } from '@/model/pipeline'
+import { requiredIdOf as idOf } from '@/model/relationIds'
 
 export const dynamic = 'force-dynamic'
 
 export const metadata = { title: 'Assets' }
-
-const idOf = (v: unknown): number => Number(v && typeof v === 'object' ? (v as { id: number }).id : v)
 
 export default async function AssetsPage({
   searchParams,

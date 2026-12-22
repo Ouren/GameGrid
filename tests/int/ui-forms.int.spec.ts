@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { customFieldsToSend } from '@/components/app/CustomFieldsForm'
 import type { FieldDef } from '@/components/app/CustomFieldsForm'
-import { explain } from '@/components/app/serverHelpers'
+import { explain } from '@/lib/formErrors'
 import { getSchema } from '@tiptap/core'
 
 import { cleanNoteDoc, noteExtensions } from '@/components/app/noteEditor'

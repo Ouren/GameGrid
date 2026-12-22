@@ -4,7 +4,7 @@
 import type { Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { loadMilestones } from '@/components/app/loadMilestones'
+import { loadMilestones } from '@/model/milestones'
 import { computeTimelineLayout } from '@/components/app/timelineUtils'
 
 import { boot, countFinds, tempDb } from '../helpers/reviewFixtures'

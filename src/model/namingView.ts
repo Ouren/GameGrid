@@ -1,10 +1,9 @@
 /** Server only: what the file page's Naming section shows. null when the file's project has no naming rules. */
 import type { Payload } from 'payload'
 
+import { namingResultOf } from '@/components/app/namingView'
+import type { NamingView } from '@/components/app/namingView'
 import { getActiveSchema } from '@/naming/active'
-
-import { namingResultOf } from './namingView'
-import type { NamingView } from './namingView'
 
 export async function loadNamingView(payload: Payload, sourceId: unknown, data: unknown): Promise<NamingView | null> {
   const result = namingResultOf(data)

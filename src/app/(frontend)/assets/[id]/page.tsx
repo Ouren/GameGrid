@@ -14,7 +14,8 @@ import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { TaskList } from '@/components/app/TaskList'
 import { VcsLockBadge } from '@/components/app/VcsLockBadge'
 import { VersionProgressionCard } from '@/components/app/VersionProgressionCard'
-import { fieldDefsFor, loadNotes, loadTaskData } from '@/components/app/serverHelpers'
+import { fieldDefsFor, loadNotes, loadTaskData } from '@/model/pageHelpers'
+import { requiredIdOf as idOf } from '@/model/relationIds'
 import { SplitPane } from '@/components/app/SplitPane'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { loadAssetActivity } from '@/model/assetActivity'
@@ -25,8 +26,6 @@ import React from 'react'
 export const dynamic = 'force-dynamic'
 
 export const metadata = { title: 'Asset' }
-
-const idOf = (v: unknown): number => Number(v && typeof v === 'object' ? (v as { id: number }).id : v)
 
 export default async function AssetPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: raw } = await params

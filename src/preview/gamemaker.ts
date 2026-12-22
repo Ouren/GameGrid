@@ -8,22 +8,14 @@ import type { Payload } from 'payload'
 import { outgoingForMany } from '@/model/references'
 
 import { audioSource } from './audio'
-import { deadline, within } from './quakeDeadline'
+import { createPreviewLoader, deadline, PREVIEW_AUDIO_EXTS, PREVIEW_IMAGE_EXTS, within, type PreviewFileRow } from './loader'
 import type { PreviewSource } from './types'
 
 type Id = string | number
-export interface GmFileRow {
-  id: Id
-  name: string
-  relPath?: string
-  ext?: string | null
-  class: string
-  status: string
-  size?: number
-}
+export type GmFileRow = PreviewFileRow
 
-const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
-const AUDIO_EXTS = new Set(['wav', 'wave', 'ogg', 'opus', 'mp3', 'flac', 'aif', 'aiff', 'aifc', 'm4a'])
+const IMAGE_EXTS = PREVIEW_IMAGE_EXTS
+const AUDIO_EXTS = PREVIEW_AUDIO_EXTS
 const DEFAULT_GM_FPS = 15
 const MAX_FRAMES = 1024
 const MAX_PARENT_HOPS = 8
@@ -39,60 +31,23 @@ const clampFps = (n: number) => Math.min(60, Math.max(1, n))
 const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
 
 async function getFile(payload: Payload, id: Id): Promise<GmFileRow | null> {
-  const res = await payload.find({ collection: 'files', where: { id: { equals: id } }, depth: 0, limit: 1, overrideAccess: true })
-  return (res.docs[0] as unknown as GmFileRow | undefined) ?? null
+  return createPreviewLoader(payload).getFile(id)
 }
 
 async function getMetadata(payload: Payload, id: Id, analyzer: string): Promise<Record<string, unknown> | null> {
-  const res = await payload.find({
-    collection: 'file-metadata',
-    where: { and: [{ fileRecordId: { equals: String(id) } }, { analyzer: { equals: analyzer } }] },
-    depth: 0,
-    limit: 1,
-    pagination: false,
-    overrideAccess: true,
-  })
-  const row = res.docs[0] as unknown as { data?: unknown; error?: string | null } | undefined
-  if (!row || row.error || !isObj(row.data)) return null
-  return row.data
+  return createPreviewLoader(payload).getMeta(id, analyzer)
 }
 
 async function getMetadataMany(payload: Payload, ids: readonly string[], analyzer: string): Promise<Map<string, Record<string, unknown>>> {
-  const out = new Map<string, Record<string, unknown>>()
-  const unique = [...new Set(ids)]
-  for (let i = 0; i < unique.length; i += 400) {
-    const batch = unique.slice(i, i + 400)
-    const res = await payload.find({
-      collection: 'file-metadata',
-      where: { and: [{ fileRecordId: { in: batch } }, { analyzer: { equals: analyzer } }] },
-      depth: 0,
-      limit: batch.length,
-      pagination: false,
-      overrideAccess: true,
-    })
-    for (const row of res.docs as unknown as { fileRecordId: string; data?: unknown; error?: string | null }[]) {
-      if (!row.error && isObj(row.data)) out.set(String(row.fileRecordId), row.data)
-    }
-  }
-  return out
+  return createPreviewLoader(payload).getMetaMany(ids, analyzer)
 }
 
-async function usableRefsById(payload: Payload, rawIds: readonly unknown[], exts: Set<string>): Promise<Map<string, GmFileRow>> {
-  const unique = [...new Set(rawIds.filter((id): id is string | number => typeof id === 'string' || typeof id === 'number'))]
+async function usableRefsById(payload: Payload, rawIds: readonly unknown[], exts: ReadonlySet<string>): Promise<Map<string, GmFileRow>> {
+  const validIds = rawIds.filter((id): id is string | number => typeof id === 'string' || typeof id === 'number')
+  const loaded = await createPreviewLoader(payload).getFilesMany(validIds)
   const out = new Map<string, GmFileRow>()
-  for (let i = 0; i < unique.length; i += 400) {
-    const batch = unique.slice(i, i + 400)
-    const res = await payload.find({
-      collection: 'files',
-      where: { id: { in: batch } },
-      depth: 0,
-      limit: batch.length,
-      pagination: false,
-      overrideAccess: true,
-    })
-    for (const doc of res.docs as unknown as GmFileRow[]) {
-      if (usable(doc) && exts.has(extOf(doc))) out.set(String(doc.id), doc)
-    }
+  for (const [id, doc] of loaded) {
+    if (usable(doc) && exts.has(extOf(doc))) out.set(id, doc)
   }
   return out
 }

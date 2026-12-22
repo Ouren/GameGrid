@@ -9,8 +9,8 @@ import { CompareWithPrefs } from '@/components/app/CompareWithPrefs'
 import { EmptyState } from '@/components/app/EmptyState'
 import { formatSize } from '@/components/app/format'
 import { PageHeader } from '@/components/app/PageHeader'
-import { diffMetadata } from '@/components/app/metadataDiff'
-import type { MetaBlock } from '@/components/app/metadataDiff'
+import { diffMetadata, type MetaBlock } from '@/model/metadataDiff'
+import { requiredIdOf as idOf } from '@/model/relationIds'
 import { ReviewBadge } from '@/components/app/ReviewBadge'
 import { getRequestPrefs } from '@/runtime/workspaceContext'
 import { EXPORT_LINKS_ANALYZER } from '@/indexer/exportLinks'
@@ -22,8 +22,6 @@ import { getPreviewSource } from '@/preview'
 export const dynamic = 'force-dynamic'
 
 export const metadata = { title: 'Compare' }
-
-const idOf = (v: unknown): number => Number(v && typeof v === 'object' ? (v as { id: number }).id : v)
 
 /** Everything one side shows; null when there is no such file. */
 async function loadSide(payload: Payload, raw: unknown, wanted: unknown) {

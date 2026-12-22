@@ -1,12 +1,10 @@
 /** Server only: one task with everything its page shows, and the choices its form offers. */
 import type { Payload } from 'payload'
 
-import type { FieldDef } from './CustomFieldsForm'
-import { fieldDefsFor } from './serverHelpers'
-import type { ChangeEntry, TaskDetailData, TaskOptions } from './taskDetailView'
-
-const idOf = (v: unknown): number | null => (v === null || v === undefined ? null : Number(typeof v === 'object' ? (v as { id: number }).id : v))
-const idsOf = (v: unknown): number[] => (Array.isArray(v) ? v.flatMap((x) => idOf(x) ?? []) : [])
+import type { FieldDef } from '@/components/app/CustomFieldsForm'
+import type { ChangeEntry, TaskDetailData, TaskOptions } from '@/components/app/taskDetailView'
+import { fieldDefsFor } from '@/model/pageHelpers'
+import { idOf, idsOf } from '@/model/relationIds'
 
 const all = { limit: 0, pagination: false as const, depth: 0 }
 const versionName = (v: { asset?: unknown; number?: unknown }) => `${v.asset && typeof v.asset === 'object' ? (v.asset as { name?: string }).name : 'Asset'} v${v.number}`

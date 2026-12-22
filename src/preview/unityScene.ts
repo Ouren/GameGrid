@@ -16,7 +16,7 @@ import {
 import type { UnityPbrMaterialData, UnityPrimitiveKind, UnityScene3dData } from '@/engine/unity/scene3d'
 import { usesOf } from '@/model/references'
 
-import { detectNormalFormat } from './pbrMaterial'
+import { detectNormalFormat, finalizePbrMaterialSource } from './pbrMaterial'
 
 import {
   createMissingTracker,
@@ -150,14 +150,7 @@ export async function unityMaterialSource(
 
   const normalName = uMat.normalGuid ? byGuid.get(uMat.normalGuid.toLowerCase())?.name : undefined
 
-  return {
-    kind: 'material',
-    engine: 'unity',
-    fileRecordId: rootFile.id,
-    material: toNeutralPbr(uMat, normalName),
-    textures,
-    missingSlots,
-  }
+  return finalizePbrMaterialSource('unity', rootFile.id, toNeutralPbr(uMat, normalName), textures, missingSlots, normalName)
 }
 
 /** Resolves a Unity `.unity` scene or `.prefab` file into an engine-neutral `scene-3d` PreviewSource. */

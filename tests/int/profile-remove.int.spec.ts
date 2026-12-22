@@ -107,7 +107,7 @@ describe('tasks and reviews', () => {
     const events = await find('task-events', { and: [{ task: { equals: Number(task.ref) } }, { field: { equals: 'assignees' } }] })
     expect(events.at(-1)).toMatchObject({ profile: by.id })
     await expect(update('tasks', task.id, { assignees: [other.id, gone.id] })).rejects.toBeTruthy()
-    const options = (await import('@/components/app/loadTaskDetail')).loadTaskOptions
+    const options = (await import('@/model/taskDetail')).loadTaskOptions
     const o = await options(payload, project.id)
     expect(o.profiles.map((p) => p.id)).not.toContain(gone.id)
     expect(o.formerProfiles!.map((p) => p.id)).toContain(gone.id)

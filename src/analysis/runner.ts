@@ -1,15 +1,13 @@
 import { applyDerivedTags } from '@/model/tags'
 import { deleteForAnalyzer, deleteForFile, REFERENCE_LIMITS, replaceKeys, replaceReferences, resolveKeysOf, resolveReferencesOf, resolveWaitingOn, validateKeys } from '@/model/references'
 import { isCodeFile } from '@/lib/codeFiles'
+import { thumbnailKeyOrId } from '@/lib/thumbnailKeys'
 
 import type { Where } from 'payload'
 
 import { UnjudgedFileError, type AnalysisDeps, type Analyzer, type FileDoc, type RunReport } from './types'
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 2000)
-
-/** Cache keys are paths; keep only hex so a odd checksum format can never form a bad key. */
-const checksumHex = (checksum: string): string => checksum.replace(/^[a-z0-9]+:/i, '').replace(/[^0-9a-f]/gi, '').toLowerCase()
 
 const asId = (id: string | number): string | number => (typeof id === 'string' && /^\d+$/.test(id) ? Number(id) : id)
 
@@ -275,7 +273,7 @@ async function runOne(
       return
     }
     const thumbnail = result.thumbnail && result.thumbnail.byteLength > 0 ? result.thumbnail : undefined
-    const thumbnailKey = thumbnail ? `thumbnails/${checksumHex(checksum) || String(file.id)}-256.webp` : undefined
+    const thumbnailKey = thumbnail ? thumbnailKeyOrId(checksum, file.id) : undefined
     // After a failure to make the picture the row goes on referring to the one it had (unless it was already missing in cache).
     const keptKey = !thumbnail && result.thumbnailFailed && !thumbMissing ? (existing?.thumbnailKey ?? undefined) : undefined
     const data = {

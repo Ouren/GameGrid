@@ -1,11 +1,10 @@
 /** Server only: the "Made from" and "Exports" lists of one file, from File IO's export links. */
 import type { Payload } from 'payload'
 
+import type { LinkedFile } from '@/components/app/LinkedFiles'
 import { AUTHORING_EXTS, STALE_TAG, exportsMadeFrom } from '@/indexer/exportLinks'
 import type { ExportLinksData } from '@/indexer/exportLinks'
 import { effectiveTagsMany } from '@/model'
-
-import type { LinkedFile } from './LinkedFiles'
 
 const MAX_SHOWN = 100
 

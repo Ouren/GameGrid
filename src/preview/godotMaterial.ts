@@ -90,6 +90,7 @@ export async function godotMaterialSource(
   payload: Payload,
   file: FileRow,
   meta: Record<string, unknown>,
+  resolver?: GodotRefResolver,
 ): Promise<PreviewSource | null> {
   const mat = meta.material as GodotMaterialData | undefined
   if (!isObj(mat) || typeof mat.materialType !== 'string') return null
@@ -114,7 +115,7 @@ export async function godotMaterialSource(
     slots.push({ slot: 'panorama', ref: (mat as GodotSkyMaterialData).panoramaTexture })
   }
 
-  const { textures, missingSlots } = await resolveGodotTextureMap(payload, file.id, ext, slots)
+  const { textures, missingSlots } = await resolveGodotTextureMap(payload, file.id, ext, slots, resolver)
   return {
     kind: 'material',
     engine: 'godot',

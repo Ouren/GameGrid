@@ -21,7 +21,7 @@ import { effectiveTagsWithHidden } from '@/model/tags'
 import { getLocksForFiles, type VcsLockEntry } from '@/model/vcsLocks'
 import { sharedCache } from '@/runtime/shared'
 
-const THUMB_KEY_RE = /^sha256:([0-9a-f]{64})$/
+import { isVisualGmResourceType, thumbnailKeyFor } from '@/lib/thumbnailKeys'
 
 const REFERENCE_EMITTING_ANALYZERS = new Set([
   'godot',
@@ -321,12 +321,14 @@ export async function loadFileInspectorPayload(
   if (!isCode) {
     const cache = sharedCache()
     if (cache) {
-      const m = typeof file.checksum === 'string' ? THUMB_KEY_RE.exec(file.checksum) : null
+      const key = typeof file.checksum === 'string' ? thumbnailKeyFor(file.checksum) : null
       const extClean = String(file.ext ?? '').replace(/^\./, '').toLowerCase()
+      const gmResourceType = inspection.metaMap.get('gamemaker')?.resourceType
+      const isSpriteFrames = inspection.subtype === 'SpriteFrames' || Array.isArray(inspection.metaMap.get('godot')?.spriteFrames)
       hasThumb = Boolean(
-        (m && (await cache.has(`thumbnails/${m[1]}-256.webp`).catch(() => false))) ||
-          extClean === 'yy' ||
-          (extClean === 'tres' && inspection.subtype === 'SpriteFrames'),
+        (key && (await cache.has(key).catch(() => false))) ||
+          (extClean === 'yy' && isVisualGmResourceType(gmResourceType)) ||
+          (extClean === 'tres' && isSpriteFrames),
       )
     }
   }

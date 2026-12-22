@@ -3,8 +3,8 @@ import React from 'react'
 
 import { PageHeader } from '@/components/app/PageHeader'
 import { TasksWorkspace } from '@/components/app/TaskBrowser'
-import { loadTaskOptions } from '@/components/app/loadTaskDetail'
-import { fieldDefsFor, loadProjectTrackerInfo } from '@/components/app/serverHelpers'
+import { loadTaskOptions } from '@/model/taskDetail'
+import { fieldDefsFor, loadProjectTrackerInfo } from '@/model/pageHelpers'
 import { getRequestProfile, getRequestProject } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 

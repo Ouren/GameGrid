@@ -4,24 +4,14 @@
  * and shared model validation (`glb`/`gltf`/`fbx`/`obj`/`stl`/`ply`/`dae` + FBX metadata).
  * Never touches `fs` or imports Three.js.
  */
-import type { Payload } from 'payload'
-
 import { BROWSER_IMAGE_EXTS, DECODED_IMAGE_EXTS, HDR_IMAGE_EXTS } from '@/engine/image/exts'
 import { SCENE_MODEL_MAX_BYTES } from '@/engine/scene3d'
 
+import { createPreviewLoader, type PreviewFileRow, type PreviewId } from './loader'
 import type { SceneModelAsset } from './types'
 
-export type PreviewId = string | number
-
-export interface SceneFileRow {
-  id: PreviewId
-  name: string
-  relPath?: string
-  ext?: string | null
-  class: string
-  status: string
-  size?: number
-}
+export { createPreviewLoader, type PreviewId }
+export type SceneFileRow = PreviewFileRow
 
 export const MAX_MISSING_ASSETS = 32
 export const MAX_MATERIALS_TOTAL = 64
@@ -168,67 +158,6 @@ export function modelKindOf(ext: string): SceneModelAsset['kind'] | null {
   if (ext === 'fbx' || ext === 'obj' || ext === 'stl' || ext === 'ply' || ext === 'dae') return ext
   return null
 }
-
-/** Per-request cached loader for `files` and `file-metadata` docs during 3D scene resolution. */
-export function createPreviewLoader(payload: Payload) {
-  const fileCache = new Map<string, SceneFileRow | null>()
-  const metaCache = new Map<string, Record<string, unknown> | null>()
-
-  const getFile = async (id: PreviewId): Promise<SceneFileRow | null> => {
-    const key = String(id)
-    if (fileCache.has(key)) return fileCache.get(key) ?? null
-    const res = await payload
-      .find({ collection: 'files', where: { id: { equals: id } }, depth: 0, limit: 1, overrideAccess: true })
-      .catch(() => null)
-    const doc = (res?.docs[0] as unknown as SceneFileRow | undefined) ?? null
-    fileCache.set(key, doc)
-    return doc
-  }
-
-  const getMeta = async (id: PreviewId, analyzer: string): Promise<Record<string, unknown> | null> => {
-    const key = `${analyzer}:${String(id)}`
-    if (metaCache.has(key)) return metaCache.get(key) ?? null
-    const res = await payload
-      .find({
-        collection: 'file-metadata',
-        where: { and: [{ fileRecordId: { equals: keyId(id) } }, { analyzer: { equals: analyzer } }] },
-        depth: 0,
-        limit: 1,
-        pagination: false,
-        overrideAccess: true,
-      })
-      .catch(() => null)
-    const row = res?.docs[0] as unknown as { error?: string | null; data?: unknown } | undefined
-    const data = row && !row.error && isSceneObj(row.data) ? row.data : null
-    metaCache.set(key, data)
-    return data
-  }
-
-  const preloadFiles = async (ids: readonly PreviewId[]): Promise<void> => {
-    const missing = [...new Set(ids.map(String))].filter((k) => !fileCache.has(k))
-    for (let i = 0; i < missing.length; i += 400) {
-      const chunk = missing.slice(i, i + 400)
-      const res = await payload
-        .find({
-          collection: 'files',
-          where: { id: { in: chunk } },
-          depth: 0,
-          limit: chunk.length,
-          pagination: false,
-          overrideAccess: true,
-        })
-        .catch(() => null)
-      for (const k of chunk) fileCache.set(k, null)
-      for (const d of res?.docs ?? []) {
-        fileCache.set(String(d.id), d as unknown as SceneFileRow)
-      }
-    }
-  }
-
-  return { getFile, getMeta, preloadFiles }
-}
-
-const keyId = (id: PreviewId) => (typeof id === 'string' || typeof id === 'number' ? String(id) : id)
 
 /** Deduplicated bounded collector for unresolved scene assets. */
 export function createMissingTracker(max: number = MAX_MISSING_ASSETS) {

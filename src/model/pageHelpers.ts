@@ -5,57 +5,25 @@
  */
 import type { Payload } from 'payload'
 
+import type { FieldDef } from '@/components/app/CustomFieldsForm'
+import type { NoteView } from '@/components/app/NoteThread'
+import type { LinkOption, TaskRow } from '@/components/app/TaskList'
+import type { CreateTargetOption, ProjectTrackerInfo } from '@/components/app/tasksView'
+import { explain, type Explained, type FieldErrors } from '@/lib/formErrors'
 import { loadDefinitions, type CustomFieldEntity } from '@/model'
 import { parseNoteAnnotation } from '@/model/noteAnnotation'
+import { idOf } from '@/model/relationIds'
 import { getRequestProfileId, getRequestProjectId } from '@/runtime/workspaceContext'
 import { COLLECTIONS, reposOf } from '@/tasks/sync/engine'
 import { resolveDefaultCreateTarget } from '@/tasks/sync/writes'
-import type { FieldDef } from './CustomFieldsForm'
-import type { NoteView } from './NoteThread'
-import type { LinkOption, TaskRow } from './TaskList'
-import type { CreateTargetOption, ProjectTrackerInfo } from './tasksView'
 
-/** The first project, or a new "My project" so tasks and assets always have somewhere to live. */
-export async function ensureProject(payload: Payload): Promise<number> {
-  const first = (await payload.find({ collection: 'projects', limit: 1, sort: 'id', depth: 0 })).docs[0]
-  if (first) return Number(first.id)
-  return Number((await payload.create({ collection: 'projects', data: { name: 'My project' }, depth: 0 })).id)
-}
-
-export type FieldErrors = Record<string, string>
-export interface Explained {
-  error: string
-  /** Messages by custom field key (or by form field name for other fields). */
-  fieldErrors: FieldErrors
-}
-
-/**
- * Turns whatever a failed save threw into text for the form: custom field problems by key
- * (CustomFieldsError `.issues`, or Payload's ValidationError `.data.errors` with paths like
- * `customFields.<key>`), other field problems by field name, else one general sentence.
- */
-export function explain(e: unknown, fallback: string): Explained {
-  const fieldErrors: FieldErrors = {}
-  const add = (path: unknown, message: unknown) => {
-    const key = String(path ?? '').replace(/^customFields\.?/, '') || 'customFields'
-    if (message) fieldErrors[key] = fieldErrors[key] ?? String(message)
-  }
-  const err = e as { issues?: { path?: string; message?: string }[]; data?: { errors?: { path?: string; message?: string }[] } } | null
-  if (Array.isArray(err?.issues)) for (const i of err.issues) add(i.path, i.message)
-  else if (Array.isArray(err?.data?.errors)) for (const i of err.data.errors) add(i.path, i.message)
-  const first = Object.values(fieldErrors)[0]
-  // A problem that has no input to sit under (several unknown keys, or custom fields that are not an object) is shown as the main message.
-  const orphan = Object.entries(fieldErrors).find(([k]) => !/^[a-z][a-z0-9_]{0,39}$/.test(k) || k === 'customFields')
-  return { error: orphan ? orphan[1] : first ? 'Please fix the highlighted fields.' : fallback, fieldErrors }
-}
+export { explain, type Explained, type FieldErrors }
 
 /** The custom field definitions of one entity, in display order, as plain data for a form. */
 export async function fieldDefsFor(payload: Payload, entity: CustomFieldEntity): Promise<FieldDef[]> {
   const defs = await loadDefinitions(payload, entity)
   return defs.map((d) => ({ key: d.key, label: d.label, type: d.type, options: d.options ?? null, required: d.required ?? false }))
 }
-
-const idOf = (v: unknown): number | null => (v === null || v === undefined ? null : Number(typeof v === 'object' ? (v as { id: number }).id : v))
 
 async function linkedProject(payload: Payload, assetId?: number, versionId?: number, fileId?: number): Promise<number | null> {
   if (fileId) {

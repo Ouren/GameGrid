@@ -9,8 +9,7 @@ import { revalidatePath } from 'next/cache'
 
 import { getAppPayload } from '@/lib/getAppPayload'
 
-import { explain } from './serverHelpers'
-import type { FieldErrors } from './serverHelpers'
+import { explain, type FieldErrors } from '@/lib/formErrors'
 
 const ENTITIES = ['assets', 'versions', 'tasks'] as const
 const TYPES = ['text', 'number', 'boolean', 'select', 'date', 'url'] as const

@@ -19,7 +19,7 @@ import {
 import type { SceneEnvironment, ScenePrimitiveMesh, SceneSprite3d } from '@/engine/scene3d'
 
 import { godotPbrTextureSlots, resolveGodotTextureMap, withNeutralPbrFlags } from './godotMaterial'
-import { createGodotRefResolver } from './godotRefs'
+import { createGodotRefResolver, resolveGodotSubScene, type GodotRefResolver } from './godotRefs'
 import {
   createMissingTracker,
   expandSceneGraph,
@@ -48,10 +48,11 @@ export async function godotSceneSource(
   payload: Payload,
   rootFile: FileRow,
   rootMeta: Record<string, unknown>,
+  sharedResolver?: GodotRefResolver,
 ): Promise<PreviewSource | null> {
   if (!isObj(rootMeta.scene3d) || !Array.isArray(rootMeta.scene3d.nodes)) return null
 
-  const resolver = createGodotRefResolver(payload)
+  const resolver = sharedResolver ?? createGodotRefResolver(payload)
   const { getMeta, resolveRefFile, resolveSpriteFramesFrame, resolveTextureRef } = resolver
 
   const materials: Record<string, SceneResolvedMaterial> = {}
@@ -243,23 +244,19 @@ export async function godotSceneSource(
 
       if (n.instance) {
         if (/\.(tscn|escn)$/i.test(n.instance.path)) {
-          const target = await resolveRefFile(sceneFileId, extResources, n.instance.path, n.instance.uid)
-          if (!target || target.status !== 'present' || target.class === 'code') {
-            noteMissing(n.instance.path, !target || target.status !== 'present' ? 'scene file not found' : 'excluded (code)')
-          } else if (ancestors.has(String(target.id))) {
-            noteSubSceneSkip(n.instance.path, 'cycle')
-          } else if (!canNestMore) {
-            noteSubSceneSkip(n.instance.path, 'depth')
-          } else if (!canAddSubScene) {
-            noteSubSceneSkip(n.instance.path, 'cap')
-          } else {
-            const subMeta = await getMeta(target.id, 'godot')
-            if (subMeta && isObj(subMeta.scene3d)) {
-              subScene = { id: target.id, ref: n.instance.path, payload: subMeta }
-            } else {
-              noteMissing(n.instance.path, subMeta ? 'no 3D geometry in instanced scene' : 'instanced scene not analyzed yet')
-            }
-          }
+          subScene = await resolveGodotSubScene({
+            resolver,
+            ownerFileId: sceneFileId,
+            extResources,
+            ref: n.instance,
+            ancestors,
+            canNestMore,
+            canAddSubScene,
+            metaKey: 'scene3d',
+            emptyReason: 'no 3D geometry in instanced scene',
+            noteMissing,
+            noteSubSceneSkip,
+          })
         } else {
           const model = await resolveModelFile(sceneFileId, extResources, n.instance.path, n.instance.uid)
           if (model) resolved.model = model

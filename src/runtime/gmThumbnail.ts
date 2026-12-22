@@ -17,6 +17,7 @@ import { getJobQueue, type JobHandle, type JobQueue } from '../jobs'
 import { chunked } from '../model/tx'
 import { outgoingForMany } from '../model/references'
 import type { CacheStore, FileAccess, FileDoc } from '../storage'
+import { sha256HexOf, THUMBNAIL_SIZE, thumbnailKeyFor } from '../lib/thumbnailKeys'
 import type { RuntimeEvent } from './events'
 
 type RoomThumbResult = { bytes: Uint8Array; etag: string; fromCache?: boolean } | null
@@ -25,7 +26,7 @@ const roomThumbInflight = (): Map<string, Promise<RoomThumbResult>> => (GM_G.__g
 
 const MAX_PARENT_HOPS = 8
 const ROOM_THUMB_VERSION = 'v1'
-const ROOM_THUMB_SIZE = 256
+const ROOM_THUMB_SIZE = THUMBNAIL_SIZE
 const MAX_ROOM_YY_BYTES = 4 * 1024 * 1024
 const MAX_ROOM_SPRITE_BYTES = 8 * 1024 * 1024
 const MAX_ROOM_LAYERS_RENDER = 64
@@ -44,12 +45,6 @@ const finiteNum = (v: unknown): number | undefined => (typeof v === 'number' && 
 const extOf = (doc: { ext?: string | null; name?: string }): string =>
   (doc.ext ?? doc.name?.split('.').pop() ?? '').replace(/^\./, '').toLowerCase()
 
-function sha256HexOf(checksum: string | null | undefined): string | null {
-  if (!checksum) return null
-  const m = /^sha256:([0-9a-f]{64})$/.exec(checksum)
-  return m ? m[1]! : null
-}
-
 /** Versioned CacheStore key for a GameMaker room's composited 256px WebP overview thumbnail. */
 export function roomThumbnailHashFor(checksum: string | null | undefined, depChecksums?: readonly string[]): string | null {
   const hex = sha256HexOf(checksum)
@@ -62,11 +57,6 @@ export function roomThumbnailHashFor(checksum: string | null | undefined, depChe
 export function roomThumbnailKeyFor(checksum: string | null | undefined, depChecksums?: readonly string[]): string | null {
   const hash = roomThumbnailHashFor(checksum, depChecksums)
   return hash ? `thumbnails/gm-room-${ROOM_THUMB_VERSION}-${hash}-${ROOM_THUMB_SIZE}.webp` : null
-}
-
-function delegatedThumbnailKeyFor(checksum: string | null | undefined): string | null {
-  const hex = sha256HexOf(checksum)
-  return hex ? `thumbnails/${hex}-${ROOM_THUMB_SIZE}.webp` : null
 }
 
 /**
@@ -878,7 +868,7 @@ export async function resolveGameMakerThumbnail(
   if (targetId === null) return null
   const target = await access.get(targetId).catch(() => null)
   if (!target || !target.checksum) return null
-  const tKey = delegatedThumbnailKeyFor(target.checksum)
+  const tKey = thumbnailKeyFor(target.checksum)
   if (!tKey) return null
   const bytes = await cache.get(tKey)
   if (!bytes) return null

@@ -42,7 +42,7 @@ vi.mock('@/runtime/workspaceContext', () => ({
   getRequestProjectId: (...a: unknown[]) => mocks.currentProjectId(...a),
   projectHasFolders: (...a: unknown[]) => mocks.projectHasFolders(...a),
 }))
-vi.mock('@/components/app/serverHelpers', () => ({
+vi.mock('@/model/pageHelpers', () => ({
   fieldDefsFor: (...a: unknown[]) => mocks.fieldDefsFor(...a),
   loadNotes: (...a: unknown[]) => mocks.loadNotes(...a),
   loadTaskData: (...a: unknown[]) => mocks.loadTaskData(...a),

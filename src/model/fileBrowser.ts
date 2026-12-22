@@ -140,7 +140,7 @@ const MAX_VIEW_CACHE = 4
 const MAX_TREE_CACHE = 4
 /** Pre-built natural collator: avoids rebuilding ICU options on every comparator call during 50k-row sorts. */
 const NATURAL_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
-const THUMB_KEY_RE = /^sha256:([0-9a-f]{64})$/
+import { isVisualGmResourceType, thumbnailKeyFor } from '@/lib/thumbnailKeys'
 const STRUCTURAL_EVENTS = new Set(['fileAdded', 'fileChanged', 'fileRemoved', 'fileMoved'])
 
 type ViewRow = BrowserRow & { spriteSet?: SpriteSetSummary; spriteSetChildOf?: string }
@@ -403,11 +403,16 @@ async function groupLabeler(
 async function loadEngineSubtypes(
   payload: Payload,
   slice: BrowserRow[],
-): Promise<{ subtypes: Map<number, { typeLabel?: string; kindHint?: FileKind }>; spriteFrameIds: Set<number> }> {
+): Promise<{
+  subtypes: Map<number, { typeLabel?: string; kindHint?: FileKind }>
+  spriteFrameIds: Set<number>
+  visualGmIds: Set<number>
+}> {
   const ids = slice.filter((r) => isEngineSubtypeCandidate(r.ext, r.name)).map((r) => String(r.id))
   const subtypes = new Map<number, { typeLabel?: string; kindHint?: FileKind }>()
   const spriteFrameIds = new Set<number>()
-  if (!ids.length) return { subtypes, spriteFrameIds }
+  const visualGmIds = new Set<number>()
+  if (!ids.length) return { subtypes, spriteFrameIds, visualGmIds }
   const res = await payload.find({
     collection: 'file-metadata',
     where: {
@@ -429,6 +434,9 @@ async function loadEngineSubtypes(
     if (m.analyzer === 'godot' && Array.isArray(data.spriteFrames) && data.spriteFrames.length > 0) {
       spriteFrameIds.add(id)
     }
+    if (m.analyzer === 'gamemaker' && isVisualGmResourceType(data.resourceType)) {
+      visualGmIds.add(id)
+    }
     let map = byFile.get(id)
     if (!map) {
       map = new Map()
@@ -445,27 +453,27 @@ async function loadEngineSubtypes(
       })
     }
   }
-  return { subtypes, spriteFrameIds }
+  return { subtypes, spriteFrameIds, visualGmIds }
 }
 
 async function resolveHasThumbnails(
   slice: readonly BrowserRow[],
   checksums: ReadonlyMap<number, string>,
   spriteFrameIds: ReadonlySet<number>,
+  visualGmIds: ReadonlySet<number>,
 ): Promise<Map<number, boolean> | null> {
   const cache = sharedCache()
   if (!cache) return null
   const out = new Map<number, boolean>()
   await Promise.all(
     slice.map(async (r) => {
-      const checksum = checksums.get(r.id)
-      const m = checksum ? THUMB_KEY_RE.exec(checksum) : null
-      if (m && (await cache.has(`thumbnails/${m[1]}-256.webp`).catch(() => false))) {
+      const key = thumbnailKeyFor(checksums.get(r.id))
+      if (key && (await cache.has(key).catch(() => false))) {
         out.set(r.id, true)
         return
       }
       const ext = r.ext.replace(/^\./, '').toLowerCase()
-      if (ext === 'yy') {
+      if (ext === 'yy' && visualGmIds.has(r.id)) {
         out.set(r.id, true)
         return
       }
@@ -615,7 +623,7 @@ export async function queryBrowserFiles(payload: Payload, query: BrowserQuery = 
     loadEngineSubtypes(payload, slice),
     getLocksForFiles(payload, slice).catch(() => new Map<number, VcsLockEntry>()),
   ])
-  const hasThumbs = await resolveHasThumbnails(slice, checksums, engineMeta.spriteFrameIds)
+  const hasThumbs = await resolveHasThumbnails(slice, checksums, engineMeta.spriteFrameIds, engineMeta.visualGmIds)
 
   return {
     groups: cachedView.groups,

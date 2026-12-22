@@ -157,11 +157,12 @@ describe('Action-First Overview', () => {
     expect(src).toContain('overview-engine-hidden')
     expect(src).not.toContain('The numbers count files present on disk.')
 
-    // Lazy server imports preserved.
-    expect(src).toContain("import('@/model/engineFiles')")
-    expect(src).toContain("import('@/tasks/query')")
-    expect(src).toContain("import('@/audits/list')")
-    expect(src).toContain("import('@/model/overviewSummary')")
+    // Lazy server imports preserved in the Overview read-model.
+    const modelSrc = read('src/model/overviewPage.ts')
+    expect(modelSrc).toContain("import('@/model/engineFiles')")
+    expect(modelSrc).toContain("import('@/tasks/query')")
+    expect(modelSrc).toContain("import('@/audits/list')")
+    expect(modelSrc).toContain("import('@/model/overviewSummary')")
   })
 
   it('renders OverviewActionPanels and HealthSummary on unified Paper surfaces without maxWidth 820 mismatch or redundant hint', async () => {
@@ -325,7 +326,7 @@ describe('CSS upgrades & Milestones quiet copy', () => {
     expect(setupCss).toContain('.gg-wiz-window')
     expect(read('src/app/(frontend)/setup/page.tsx')).toContain("import './setup.css'")
 
-    const overviewSrc = read('src/app/(frontend)/page.tsx')
+    const overviewSrc = read('src/model/overviewPage.ts')
     expect(overviewSrc).toContain('EXISTS(SELECT 1 FROM tasks)')
     expect(overviewSrc).toContain('EXISTS(SELECT 1 FROM versions)')
     expect(overviewSrc).toContain('EXISTS(SELECT 1 FROM playlists)')

@@ -19,8 +19,7 @@ import {
 } from '@/model/entityLifecycle'
 import { fieldDefsOf } from '@/tasks/sync/hybrid'
 
-import { explain } from './serverHelpers'
-import type { FieldErrors } from './serverHelpers'
+import { explain, type FieldErrors } from '@/lib/formErrors'
 
 export type SaveResult = { ok: true; id: number } | { ok: false; error: string; fieldErrors: FieldErrors }
 

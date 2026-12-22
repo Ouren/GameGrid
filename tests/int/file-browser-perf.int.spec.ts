@@ -108,10 +108,13 @@ describe('fileBrowser caching and hasThumbnail', () => {
       { id: 3, sourceId: '1', name: 'plain.tres', relPath: 'plain.tres', ext: 'tres', assetType: 'godot-resource', class: 'asset', status: 'present', size: 10, mtimeMs: 1, checksum: `sha256:${missingHex}` },
       { id: 4, sourceId: '1', name: 'anim.tres', relPath: 'anim.tres', ext: 'tres', assetType: 'godot-resource', class: 'asset', status: 'present', size: 10, mtimeMs: 1, checksum: `sha256:${missingHex}` },
       { id: 5, sourceId: '1', name: 'spr_hero.yy', relPath: 'sprites/spr_hero/spr_hero.yy', ext: 'yy', assetType: 'gamemaker', class: 'asset', status: 'present', size: 10, mtimeMs: 1 },
-      { id: 6, sourceId: '1', name: 'bank.bnk', relPath: 'audio/bank.bnk', ext: 'bnk', assetType: 'wwise-bank', class: 'asset', status: 'present', size: 10, mtimeMs: 1 },
+      { id: 6, sourceId: '1', name: 'scr_init.yy', relPath: 'scripts/scr_init/scr_init.yy', ext: 'yy', assetType: 'gamemaker', class: 'asset', status: 'present', size: 10, mtimeMs: 1 },
+      { id: 7, sourceId: '1', name: 'bank.bnk', relPath: 'audio/bank.bnk', ext: 'bnk', assetType: 'wwise-bank', class: 'asset', status: 'present', size: 10, mtimeMs: 1 },
     ]
     const metadata = [
       { fileRecordId: '4', analyzer: 'godot', data: { kind: 'resource', resourceType: 'SpriteFrames', spriteFrames: [{ name: 'idle', frames: [] }] }, error: null },
+      { fileRecordId: '5', analyzer: 'gamemaker', data: { resourceType: 'sprite' }, error: null },
+      { fileRecordId: '6', analyzer: 'gamemaker', data: { resourceType: 'script' }, error: null },
     ]
     const { payload } = makeMockPayload(files, metadata)
     invalidateBrowserCache()
@@ -121,6 +124,7 @@ describe('fileBrowser caching and hasThumbnail', () => {
     expect(byName.get('cached.png')).toBe(true)
     expect(byName.get('anim.tres')).toBe(true)
     expect(byName.get('spr_hero.yy')).toBe(true)
+    expect(byName.get('scr_init.yy')).toBe(false)
     expect(byName.get('missing.json')).toBe(false)
     expect(byName.get('plain.tres')).toBe(false)
     expect(byName.get('bank.bnk')).toBe(false)
