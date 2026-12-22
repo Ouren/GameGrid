@@ -9,8 +9,7 @@ import { resolveAgentEndpoint } from '@/agent/client'
 import { checkFolder } from '@/cli/checkFolder'
 import { runCli as runCliInProcess } from '@/cli/cliMain'
 import { formatJson, formatMarkdown, formatText } from '@/cli/formatters'
-
-const CLI_BUNDLE = path.resolve(process.cwd(), 'dist-cli', 'gamegrid-cli.cjs')
+import { buildCliBundles } from '../../scripts/build-cli.mjs'
 
 /** Builds a minimal valid PNG header buffer (enough for dimension parsing without pixel decoding). */
 function fakePng(width: number, height: number, colorType = 6): Buffer {
@@ -76,16 +75,16 @@ function writeFile(root: string, rel: string, content: string | Buffer) {
   fs.writeFileSync(full, content)
 }
 
-function runCli(args: string[], env: Partial<NodeJS.ProcessEnv> = {}) {
-  return spawnSync(process.execPath, [CLI_BUNDLE, ...args], {
+function runCli(cliBundle: string, args: string[], env: Partial<NodeJS.ProcessEnv> = {}) {
+  return spawnSync(process.execPath, [cliBundle, ...args], {
     env: { ...process.env, ...env },
     encoding: 'utf8',
   })
 }
 
-function runCliAsync(args: string[], env: Partial<NodeJS.ProcessEnv> = {}): Promise<{ status: number | null; stdout: string; stderr: string }> {
+function runCliAsync(cliBundle: string, args: string[], env: Partial<NodeJS.ProcessEnv> = {}): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [CLI_BUNDLE, ...args], {
+    const child = spawn(process.execPath, [cliBundle, ...args], {
       env: { ...process.env, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -103,6 +102,7 @@ function runCliAsync(args: string[], env: Partial<NodeJS.ProcessEnv> = {}): Prom
 
 describe('gamegrid-cli headless checks & live commands', () => {
   let tmpRoot: string
+  let cliBundle = ''
   let cleanDir: string
   let dirtyDir: string
   let warnOnlyDir: string
@@ -113,6 +113,12 @@ describe('gamegrid-cli headless checks & live commands', () => {
 
   beforeAll(async () => {
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-cli-test-'))
+    const built = await buildCliBundles({
+      outdir: path.join(tmpRoot, 'dist-cli'),
+      writeMetafile: false,
+      logLevel: 'silent',
+    })
+    cliBundle = built.cliPath
     cleanDir = path.join(tmpRoot, 'clean')
     dirtyDir = path.join(tmpRoot, 'dirty')
     warnOnlyDir = path.join(tmpRoot, 'warn-only')
@@ -220,55 +226,55 @@ describe('gamegrid-cli headless checks & live commands', () => {
   })
 
   it('respects --budgets, --max-file-mb, --fail-on, exit codes, and runs bundled gamegrid-cli.cjs', () => {
-    expect(fs.existsSync(CLI_BUNDLE)).toBe(true)
+    expect(fs.existsSync(cliBundle)).toBe(true)
 
     // Help & version
-    expect(runCli(['--help']).status).toBe(0)
-    expect(runCli(['--version']).stdout).toContain('gamegrid-cli')
+    expect(runCli(cliBundle, ['--help']).status).toBe(0)
+    expect(runCli(cliBundle, ['--version']).stdout).toContain('gamegrid-cli')
 
     // Clean -> exit 0
-    const cleanRes = runCli(['check', cleanDir, '--format', 'json'])
+    const cleanRes = runCli(cliBundle, ['check', cleanDir, '--format', 'json'])
     expect(cleanRes.status).toBe(0)
     expect(JSON.parse(cleanRes.stdout).failed).toBe(false)
 
     // Clean with tiny max-file-mb and fail-on warn -> exit 1
-    const largeRes = runCli(['check', cleanDir, '--max-file-mb', '0.0001', '--fail-on', 'warn', '--format', 'json'])
+    const largeRes = runCli(cliBundle, ['check', cleanDir, '--max-file-mb', '0.0001', '--fail-on', 'warn', '--format', 'json'])
     expect(largeRes.status).toBe(1)
     expect(JSON.parse(largeRes.stdout).findings.some((f: { code: string }) => f.code === 'large-file')).toBe(true)
 
     // Custom budgets triggering failure on clean dir -> exit 1 under fail-on warn
-    const budgetRes = runCli(['check', warnOnlyDir, '--budgets', budgetsFile, '--fail-on', 'warn', '--format', 'markdown'])
+    const budgetRes = runCli(cliBundle, ['check', warnOnlyDir, '--budgets', budgetsFile, '--fail-on', 'warn', '--format', 'markdown'])
     expect(budgetRes.status).toBe(1)
     expect(budgetRes.stdout).toContain('budget-texture-dimensions')
 
     // Dirty -> exit 1 with default fail-on error
-    const dirtyRes = runCli(['check', dirtyDir])
+    const dirtyRes = runCli(cliBundle, ['check', dirtyDir])
     expect(dirtyRes.status).toBe(1)
     expect(dirtyRes.stdout).toContain('missing-godot-ref')
 
     // Dirty with fail-on none -> exit 0
-    expect(runCli(['check', dirtyDir, '--fail-on', 'none']).status).toBe(0)
+    expect(runCli(cliBundle, ['check', dirtyDir, '--fail-on', 'none']).status).toBe(0)
 
     // Warn-only with default fail-on error -> exit 0; with fail-on warn -> exit 1
-    expect(runCli(['check', warnOnlyDir]).status).toBe(0)
-    expect(runCli(['check', warnOnlyDir, '--fail-on', 'warn']).status).toBe(1)
+    expect(runCli(cliBundle, ['check', warnOnlyDir]).status).toBe(0)
+    expect(runCli(cliBundle, ['check', warnOnlyDir, '--fail-on', 'warn']).status).toBe(1)
 
     // Bad args / nonexistent folder -> exit 2
-    expect(runCli(['check']).status).toBe(2)
-    expect(runCli(['check', path.join(tmpRoot, 'does-not-exist')]).status).toBe(2)
-    expect(runCli(['unknown-cmd']).status).toBe(2)
+    expect(runCli(cliBundle, ['check']).status).toBe(2)
+    expect(runCli(cliBundle, ['check', path.join(tmpRoot, 'does-not-exist')]).status).toBe(2)
+    expect(runCli(cliBundle, ['unknown-cmd']).status).toBe(2)
   })
 
   it('queries live status over loopback and refuses non-loopback URLs', async () => {
-    const okJson = await runCliAsync(['status', '--url', `http://127.0.0.1:${port}`, '--token', liveToken, '--format', 'json'])
+    const okJson = await runCliAsync(cliBundle, ['status', '--url', `http://127.0.0.1:${port}`, '--token', liveToken, '--format', 'json'])
     expect(okJson.status).toBe(0)
     expect(JSON.parse(okJson.stdout)).toMatchObject({ ok: true, projectsCount: 2, sourcesCount: 4, activeIndexing: 1 })
 
-    const okText = await runCliAsync(['status', '--url', `http://127.0.0.1:${port}`, '--token', liveToken])
+    const okText = await runCliAsync(cliBundle, ['status', '--url', `http://127.0.0.1:${port}`, '--token', liveToken])
     expect(okText.status).toBe(0)
     expect(okText.stdout).toContain('Projects: 2')
 
-    const nonLoopback = await runCliAsync(['status', '--url', 'http://example.com:4321', '--token', liveToken])
+    const nonLoopback = await runCliAsync(cliBundle, ['status', '--url', 'http://example.com:4321', '--token', liveToken])
     expect(nonLoopback.status).toBe(2)
     expect(nonLoopback.stderr).toContain('loopback')
 

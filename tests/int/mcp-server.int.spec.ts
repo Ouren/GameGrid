@@ -7,8 +7,7 @@ import readline from 'node:readline'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { createMcpHandler, MCP_TOOLS, type AgentClient, type JsonRpcResponse } from '@/agent/mcpProtocol'
-
-const MCP_BUNDLE = path.resolve(process.cwd(), 'dist-cli', 'gamegrid-mcp.cjs')
+import { buildCliBundles } from '../../scripts/build-cli.mjs'
 
 describe('MCP protocol handler (unit)', () => {
   it('handles initialize, notifications, ping, tools/list, tools/call, resources/list, resources/read, and errors', async () => {
@@ -118,11 +117,18 @@ describe('MCP stdio bundle smoke test', () => {
   let server: http.Server
   let port = 0
   let tmpDir: string
+  let mcpBundle = ''
   let endpointFile: string
   const seenAuth: string[] = []
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-mcp-smoke-'))
+    const built = await buildCliBundles({
+      outdir: path.join(tmpDir, 'dist-cli'),
+      writeMetafile: false,
+      logLevel: 'silent',
+    })
+    mcpBundle = built.mcpPath
     endpointFile = path.join(tmpDir, 'agent-endpoint.json')
 
     server = http.createServer((req, res) => {
@@ -161,9 +167,9 @@ describe('MCP stdio bundle smoke test', () => {
   })
 
   it('serves JSON-RPC 2.0 over stdio and discovers agent-endpoint.json dynamically', async () => {
-    expect(fs.existsSync(MCP_BUNDLE)).toBe(true)
+    expect(fs.existsSync(mcpBundle)).toBe(true)
 
-    const child = spawn(process.execPath, [MCP_BUNDLE], {
+    const child = spawn(process.execPath, [mcpBundle], {
       env: { ...process.env, GG_AGENT_ENDPOINT_FILE: endpointFile },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
