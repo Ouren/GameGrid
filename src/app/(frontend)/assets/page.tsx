@@ -4,12 +4,11 @@ import { AssetMatrix, AssetsViewToggle, type MatrixAssetRow, type MatrixTaskCell
 import { AssetsTable, type AssetCatalogRow } from '@/components/app/AssetsTable'
 import { AutoGroupButton } from '@/components/app/AutoGroupModal'
 import { EmptyState } from '@/components/app/EmptyState'
-import { firstFileId } from '@/components/app/FileThumb'
 import { PageHeader } from '@/components/app/PageHeader'
 import { getRequestProject } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { getProjectPipeline } from '@/model/pipeline'
-import { requiredIdOf as idOf } from '@/model/relationIds'
+import { firstFileId, requiredIdOf as idOf } from '@/model/relationIds'
 
 export const dynamic = 'force-dynamic'
 

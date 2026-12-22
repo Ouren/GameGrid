@@ -391,8 +391,13 @@ test.describe('8. highlights', () => {
       await page.getByTestId('hl-filter-apply').click()
       await expect(page.getByTestId('hl-filter-chip')).toHaveCount(1, { timeout: 3000 })
     }).toPass({ timeout: 60_000 })
+    const saved = page.waitForResponse(
+      (r) => r.request().method() === 'PATCH' && r.url().includes('/api/profiles/') && (r.request().postData() ?? '').includes('"Photos"') && r.ok(),
+      { timeout: 60_000 },
+    )
     await page.getByTestId('highlight-save').click()
     await expect(page.getByTestId('highlight-rule').filter({ hasText: 'Photos' })).toHaveCount(1, { timeout: 30_000 })
+    await saved
   })
 
   test('the badge shows icon + word on the matching row only, and the rule survives a reload', async () => {

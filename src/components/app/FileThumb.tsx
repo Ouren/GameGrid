@@ -26,11 +26,3 @@ export function FileThumb({ id, size = 36 }: { id: number | null | undefined; si
     </span>
   )
 }
-
-/** The id of the first file of a relationship that may hold ids or loaded documents. */
-export function firstFileId(files: unknown): number | null {
-  if (!Array.isArray(files) || files.length === 0) return null
-  const f = files[0] as unknown
-  const id = typeof f === 'object' && f !== null ? (f as { id?: unknown }).id : f
-  return typeof id === 'number' && Number.isFinite(id) ? id : null
-}

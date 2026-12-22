@@ -8,6 +8,7 @@ import { startPosterLoop, type PosterWindowHandle } from '../../electron/posterL
 import { createShellLauncher } from '../../electron/shellLauncher'
 import { isVisualGmResourceType, thumbnailKeyFor, thumbnailKeyOrId } from '@/lib/thumbnailKeys'
 import { loadOverviewPageData } from '@/model/overviewPage'
+import { firstFileId } from '@/model/relationIds'
 import { loadVersionPageData } from '@/model/versionPage'
 import { mtlMaterialSource, usdMaterialSource } from '@/preview/extraMaterials'
 import { godotMaterialSource } from '@/preview/godotMaterial'
@@ -355,5 +356,63 @@ describe('Strong #8: preview loader, Godot resolver reuse, and PBR parity', () =
       expect(usd.material).toMatchObject({ roughness: 0.4, metallic: 0.8 })
       expect(unity.material).toMatchObject({ roughness: 0.4, metallic: 0.8 })
     }
+  })
+})
+
+describe('RSC client boundary regression', () => {
+  it('firstFileId extracts numeric IDs from ids, objects, and returns null otherwise', () => {
+    expect(firstFileId([42, 99])).toBe(42)
+    expect(firstFileId([{ id: 7 }, { id: 8 }])).toBe(7)
+    expect(firstFileId([])).toBeNull()
+    expect(firstFileId(null)).toBeNull()
+    expect(firstFileId(undefined)).toBeNull()
+    expect(firstFileId(['42'])).toBeNull()
+    expect(firstFileId([{ id: Number.NaN }])).toBeNull()
+  })
+
+  it('prevents server pages from importing lowercase helpers from client components in src/components/app/', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..', '..')
+    const appDir = path.join(repoRoot, 'src', 'app', '(frontend)')
+    const componentsDir = path.join(repoRoot, 'src', 'components', 'app')
+
+    const walk = (dir: string, predicate: (filePath: string) => boolean): string[] => {
+      const out: string[] = []
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) out.push(...walk(full, predicate))
+        else if (predicate(full)) out.push(full)
+      }
+      return out
+    }
+
+    const clientModules = new Set<string>()
+    for (const file of walk(componentsDir, (f) => f.endsWith('.ts') || f.endsWith('.tsx'))) {
+      const src = fs.readFileSync(file, 'utf8')
+      if (/^['"]use client['"]\s*;?/.test(src.trimStart())) {
+        const rel = path.relative(componentsDir, file).replaceAll('\\', '/').replace(/\.tsx?$/, '')
+        clientModules.add(`@/components/app/${rel}`)
+      }
+    }
+
+    const violations: string[] = []
+    const importRe = /import\s+(?!type\s*\{)\{([^}]+)\}\s+from\s+['"](@\/components\/app\/[^'"]+)['"]/g
+    for (const pageFile of walk(appDir, (f) => f.endsWith(`${path.sep}page.tsx`))) {
+      const src = fs.readFileSync(pageFile, 'utf8')
+      if (/^['"]use client['"]\s*;?/.test(src.trimStart())) continue
+      for (const match of src.matchAll(importRe)) {
+        const mod = match[2]!
+        if (!clientModules.has(mod)) continue
+        const specs = match[1]!.split(',').map((s) => s.trim()).filter(Boolean)
+        for (const spec of specs) {
+          if (spec.startsWith('type ')) continue
+          const imported = spec.split(/\s+as\s+/)[0]!.trim()
+          if (/^[a-z]/.test(imported)) {
+            violations.push(`${path.relative(repoRoot, pageFile).replaceAll('\\', '/')} imports ${imported} from client module ${mod}`)
+          }
+        }
+      }
+    }
+
+    expect(violations).toEqual([])
   })
 })

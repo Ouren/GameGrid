@@ -91,7 +91,6 @@ vi.mock('@/components/app/ExportSummary', () => ({
 }))
 vi.mock('@/components/app/FileThumb', () => ({
   FileThumb: () => null,
-  firstFileId: () => null,
 }))
 vi.mock('@/components/app/SplitPane', () => ({
   SplitPane: ({ children, sideChildren }: { children: React.ReactNode; sideChildren: React.ReactNode }) =>

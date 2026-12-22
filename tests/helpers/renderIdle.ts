@@ -61,7 +61,7 @@ export function idleApp() {
             () => Boolean(document.querySelector<HTMLElement>('[data-testid="preview"] canvas')?.dataset.envPending),
           )
           if (envPending) return -1
-          return (await drawnDuring(500)).draws
+          return (await drawnDuring(500 * TIMEOUT_SCALE)).draws
         },
         { timeout: 20_000 * TIMEOUT_SCALE, message: `${label}: drawing stops` },
       )

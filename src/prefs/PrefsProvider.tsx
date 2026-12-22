@@ -147,8 +147,7 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
         }
         const replaceSeq = replaceSeqRef.current
         const optimistic = setPrefFast(latest.current, section, value)
-        latest.current = optimistic
-        setPrefs(optimistic)
+        commit(optimistic)
         if (!needsZod && hasPendingZod) {
           // Preserve the in-flight Zod validation for this section (e.g. savedViews) without cancelling it.
           return
@@ -161,7 +160,8 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
             schemaRef.current = m
             if (replaceSeqRef.current !== replaceSeq || sectionSeqRef.current[section] !== nextSectionSeq) return
             pendingZodRef.current.delete(section)
-            commit(m.parsePrefs(latest.current))
+            const parsed = m.parsePrefs(latest.current)
+            if (JSON.stringify(parsed) !== JSON.stringify(latest.current)) commit(parsed)
           }),
         )
       },
@@ -180,13 +180,13 @@ export function PrefsProvider({ initialPrefs, profileId, children }: { initialPr
           return
         }
         const optimistic = mergeInitialPrefs(raw)
-        latest.current = optimistic
-        setPrefs(optimistic)
+        commit(optimistic)
         pendingSchemaRef.current = pendingSchemaRef.current.then(() =>
           loadSchema().then((m) => {
             schemaRef.current = m
             if (replaceSeqRef.current !== nextReplaceSeq) return
-            commit(m.parsePrefs(latest.current))
+            const parsed = m.parsePrefs(latest.current)
+            if (JSON.stringify(parsed) !== JSON.stringify(latest.current)) commit(parsed)
           }),
         )
       },

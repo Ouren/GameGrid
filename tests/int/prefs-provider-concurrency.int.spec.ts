@@ -91,4 +91,38 @@ describe('PrefsProvider concurrency & Zod validation guards', () => {
     expect(api.prefs.fileBrowser.layout).toBe('grid')
     expect(api.prefs.fileBrowser.savedViews).toEqual([])
   })
+
+  it('persists valid highlights immediately before lazy schema.ts finishes loading without a duplicate save', async () => {
+    const validRule = {
+      id: 'rule-photos',
+      name: 'Photos',
+      when: { mode: 'all' as const, clauses: [{ field: 'name' as const, op: 'contains' as const, value: 'photo' }] },
+      style: { icon: 'star' as const, word: 'Hero art', color: 'blue' as const },
+    }
+
+    await act(async () => {
+      root.render(
+        React.createElement(
+          PrefsProvider as React.ComponentType<{ initialPrefs: unknown; profileId: string; children?: React.ReactNode }>,
+          { initialPrefs: DEFAULT_PREFS, profileId: '1' },
+          React.createElement(Probe),
+        ),
+      )
+    })
+
+    await act(async () => {
+      api.set('highlights', [validRule])
+    })
+
+    expect(savePrefsMock).toHaveBeenCalledTimes(1)
+    expect((savePrefsMock.mock.calls[0] as unknown[])[0]).toBe('1')
+    expect(((savePrefsMock.mock.calls[0] as unknown[])[1] as typeof DEFAULT_PREFS).highlights).toEqual([validRule])
+
+    await act(async () => {
+      await (window as Window & { ggFlushPrefs?: () => Promise<void> }).ggFlushPrefs?.()
+    })
+
+    expect(savePrefsMock).toHaveBeenCalledTimes(1)
+    expect(api.prefs.highlights).toEqual([validRule])
+  })
 })
