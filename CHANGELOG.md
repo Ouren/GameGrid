@@ -2,8 +2,9 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
-## 1.5.2 (2026-12-21)
+## 1.5.3 (2026-12-21)
 
+- **SSR & preference persistence fixes (`952e443`):** Moved `firstFileId` out of `'use client'` `FileThumb.tsx` into `src/model/relationIds.ts` so `/assets` and `/versions` Server Components render reliably in production Next.js builds (with a regression test preventing lowercase helper imports from client components); flushed optimistic `PrefsProvider` writes immediately for lazy Zod-backed sections (Highlights, Naming presets, Saved Views) so edits persist before navigation; and stabilized CI E2E timing (`render-idle` settle window and awaiting the profile PATCH in `browse-extras`).
 - **Godot middleware filtering (`05f08e1`):** Generated `{GUID}.tres` middleware resources (such as WwiseEvent wrappers) are now hidden by default under **Show engine files** while remaining indexed.
 - **High-scale Files, Tasks, Tables & SQLite performance (`00c9b69`, `4b81d3d`, `344b210`, `3e7ddf1`):** Eliminated SSR prefetch storms, thumbnail 404 storms, and scroll stalls in `/files`; trimmed `/tasks` DOM/long-tasks, batched `scene-breakdown`, parallelized `peopleForRows`, and switched ledger counts to a single query; added additive SQLite performance index migration (`20261221_210000_v1_5_perf_indexes.ts`) and 100-row pagination for `AssetMatrix` and `ReadinessView`.
 - **Reliable background thumbnails & faster multi-tracker auto-sync (`6bf2a36`, `d54eefa`):** Improved background thumbnail/poster generation and live refresh; eliminated steady-state 304 HTTP storms and added bounded concurrency and fast catch-up for GitHub and multi-tracker auto-sync.
