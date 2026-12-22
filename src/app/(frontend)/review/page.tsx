@@ -21,9 +21,33 @@ export default async function ReviewQueuesPage() {
       where: { 'asset.project': { equals: project.id } },
       sort: '-id',
       limit: 60,
-      depth: 1,
+      pagination: false,
+      depth: 0,
+      select: { asset: true, number: true, reviewStatus: true },
     }),
   ])
+
+  const assetIds = [
+    ...new Set(
+      recentRes.docs
+        .map((v) => (typeof v.asset === 'object' && v.asset !== null ? v.asset.id : v.asset))
+        .filter((id) => id !== null && id !== undefined)
+        .map(Number)
+        .filter(Number.isSafeInteger),
+    ),
+  ]
+  const assetNames = new Map<number, string>()
+  if (assetIds.length > 0) {
+    const assetsRes = await payload.find({
+      collection: 'assets',
+      where: { id: { in: assetIds } },
+      limit: assetIds.length,
+      pagination: false,
+      depth: 0,
+      select: { name: true },
+    })
+    for (const a of assetsRes.docs) assetNames.set(Number(a.id), String(a.name ?? 'Asset'))
+  }
 
   const counts = await Promise.all(playlists.map((pl) => resolvePlaylistVersions(payload, pl)))
   const queues: PlaylistSummaryRow[] = playlists.map((playlist, i) => ({
@@ -33,7 +57,7 @@ export default async function ReviewQueuesPage() {
 
   const recentVersions: VersionPickOption[] = recentRes.docs.map((v) => ({
     id: Number(v.id),
-    label: `${typeof v.asset === 'object' && v.asset ? v.asset.name : 'Asset'} v${v.number ?? '?'}`,
+    label: `${assetNames.get(Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)) ?? 'Asset'} v${v.number ?? '?'}`,
     reviewStatus: String(v.reviewStatus ?? 'pending'),
   }))
 

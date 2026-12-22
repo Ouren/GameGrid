@@ -171,7 +171,7 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
                 return (
                   <TableTr key={f.id} data-testid="version-file">
                     <TableTd>
-                      <Link className="gg-link" href={`/files/${f.id}`}>
+                      <Link prefetch={false} className="gg-link" href={`/files/${f.id}`}>
                         {f.name}
                       </Link>
                     </TableTd>

@@ -30,7 +30,7 @@ export function CompareAction({ versionId: here, number, files, others, total = 
       {files.length > 1 ? <NativeSelect label="This version's file" data-testid="compare-file" value={String(mine.id)} onChange={(e) => setFileId(e.currentTarget.value)} data={files.map((f) => ({ value: String(f.id), label: f.name }))} /> : null}
       <NativeSelect label="Compare with" data-testid="compare-version" value={versionId} onChange={(e) => setVersionId(e.currentTarget.value)} data={[...usable].sort((a, b) => b.number - a.number).map((v) => ({ value: String(v.versionId), label: `v${v.number}` }))} />
       {theirs ? (
-        <Button component={Link} href={compareHref(theirs.id, mine.id, { va: other!.versionId, vb: here })} variant="default" data-testid="compare-open">
+        <Button component={Link} prefetch={false} href={compareHref(theirs.id, mine.id, { va: other!.versionId, vb: here })} variant="default" data-testid="compare-open">
           Compare
         </Button>
       ) : (

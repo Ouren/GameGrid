@@ -213,7 +213,7 @@ export function FileTaskLink({ fileId, projectId, linkedTaskIds }: { fileId: num
         <Text size="sm" c={msg.bad ? 'red' : 'dimmed'} role={msg.bad ? 'alert' : 'status'} data-testid="file-link-task-message">
           {msg.text}{' '}
           {msg.taskId ? (
-            <Link className="gg-link" href={`/tasks/${msg.taskId}`}>
+            <Link prefetch={false} className="gg-link" href={`/tasks/${msg.taskId}`}>
               Open task
             </Link>
           ) : null}

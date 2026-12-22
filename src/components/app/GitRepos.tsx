@@ -227,7 +227,7 @@ function RepoCard({ repo, scanning, onChanged }: { repo: Repo; scanning: boolean
             {showCommits ? 'Hide commits' : 'Show commits'}
           </Button>
           {repo.githubRepo ? (
-            <Link className="gg-link" href="/tasks" style={{ fontSize: 13 }}>
+            <Link prefetch={false} className="gg-link" href="/tasks" style={{ fontSize: 13 }}>
               Sync issues
             </Link>
           ) : null}
@@ -264,12 +264,14 @@ export function GitRepos() {
       setFailed(true)
     }
   }, [])
+  const eventTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
     const t = setTimeout(() => void load(), 0)
     const onSourcesChanged = () => void load()
     window.addEventListener(SOURCES_CHANGED, onSourcesChanged)
     return () => {
       clearTimeout(t)
+      if (eventTimer.current) clearTimeout(eventTimer.current)
       window.removeEventListener(SOURCES_CHANGED, onSourcesChanged)
     }
   }, [load])
@@ -278,9 +280,14 @@ export function GitRepos() {
     const t = setInterval(() => void load(), SCANNING_POLL_MS)
     return () => clearInterval(t)
   }, [scanning, load])
-  // A source that was just added or rescanned starts a new round.
+  // A source that was just added or rescanned starts a new round; coalesce SSE bursts.
   useRuntimeEvents((e) => {
-    if (e.name === 'sourceStatus' || e.name === 'reconnected') void load()
+    if (e.name !== 'sourceStatus' && e.name !== 'reconnected') return
+    if (eventTimer.current) clearTimeout(eventTimer.current)
+    eventTimer.current = setTimeout(() => {
+      eventTimer.current = null
+      void load()
+    }, 300)
   })
 
   if (failed) return <Text size="sm">Git repositories are not available.</Text>

@@ -2,7 +2,7 @@
 
 import { Button, Menu, Text } from '@mantine/core'
 import Link from 'next/link'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 
 import { AssigneePeople } from './AssigneePeople'
 import { moveTask } from './taskApi'
@@ -59,7 +59,10 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
     onMoved(applyMove(by as 'status' | 'assignee' | 'milestone', row, from, to, updatedAt), from, to)
   }
 
-  const columns = groupRows(by, rows, counts, options, boardKeys(by, options))
+  const columns = useMemo(
+    () => groupRows(by, rows, counts, options, boardKeys(by, options)),
+    [by, rows, counts, options],
+  )
 
   return (
     <div ref={root}>
@@ -119,7 +122,7 @@ export function TaskBoard({ by, rows, counts, capped = false, options, onMoved, 
                   }}
                   style={{ border: '1px solid var(--mantine-color-default-border)', borderRadius: 8, padding: 10, background: 'var(--gg-card)', boxShadow: 'var(--mantine-shadow-xs)', cursor: readOnly ? 'default' : 'grab', opacity: busy === row.id ? 0.6 : 1 }}
                 >
-                  <Link className="gg-link" href={`/tasks/${row.id}`} draggable={false} style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
+                  <Link className="gg-link" prefetch={false} href={`/tasks/${row.id}`} draggable={false} style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
                     {row.title}
                   </Link>
                   <Text size="xs">

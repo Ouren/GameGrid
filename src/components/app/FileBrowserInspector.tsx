@@ -130,6 +130,7 @@ function InspectorPoster({
       <img
         src={thumbnailUrl}
         alt={`Preview thumbnail of ${name}`}
+        decoding="async"
         width={256}
         height={256}
         style={{ maxWidth: '100%', maxHeight: '100%', width: 'auto', height: 'auto', objectFit: 'contain' }}
@@ -384,7 +385,7 @@ export function FileBrowserInspector({
         ) : (
           <>
             <Group justify="space-between" align="center" gap="xs">
-              <Link
+              <Link prefetch={false}
                 className="gg-link"
                 href={`/files/${fileId}`}
                 data-testid="inspector-open-full"
@@ -486,7 +487,7 @@ export function FileBrowserInspector({
                           </Title>
                           <ReviewBadge status={effectiveReviewStatus} testId="inspector-review-badge" />
                         </Group>
-                        <Link className="gg-link" href={`/versions/${version.id}`} data-testid="inspector-version-link" style={{ fontSize: 13 }}>
+                        <Link prefetch={false} className="gg-link" href={`/versions/${version.id}`} data-testid="inspector-version-link" style={{ fontSize: 13 }}>
                           {version.label}
                         </Link>
                         <Group gap={6} wrap="wrap">

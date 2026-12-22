@@ -40,10 +40,10 @@ export interface MatrixVersionCell {
 export function AssetsViewToggle({ view }: { view: 'list' | 'matrix' }) {
   return (
     <Group gap="xs" mb="sm">
-      <Button component={Link} href="/assets" size="compact-sm" variant={view === 'list' ? 'filled' : 'default'} data-testid="assets-view-list">
+      <Button component={Link} prefetch={false} href="/assets" size="compact-sm" variant={view === 'list' ? 'filled' : 'default'} data-testid="assets-view-list">
         List
       </Button>
-      <Button component={Link} href="/assets?view=matrix" size="compact-sm" variant={view === 'matrix' ? 'filled' : 'default'} data-testid="assets-view-matrix">
+      <Button component={Link} prefetch={false} href="/assets?view=matrix" size="compact-sm" variant={view === 'matrix' ? 'filled' : 'default'} data-testid="assets-view-matrix">
         Pipeline matrix
       </Button>
     </Group>
@@ -287,7 +287,7 @@ export function AssetMatrix({
                     >
                       <Stack gap={4}>
                         <Group gap={6} wrap="nowrap" justify="space-between">
-                          <Link className="gg-link" href={`/assets/${asset.id}`} style={{ fontSize: 13 }}>
+                          <Link prefetch={false} className="gg-link" href={`/assets/${asset.id}`} style={{ fontSize: 13 }}>
                             {asset.name}
                           </Link>
                           <Badge size="xs" variant="outline" color="gray">
@@ -342,7 +342,7 @@ export function AssetMatrix({
                             <Stack gap={4}>
                               {task ? (
                                 <Group gap={4} wrap="wrap">
-                                  <Link href={`/tasks/${task.id}`} style={{ textDecoration: 'none' }}>
+                                  <Link prefetch={false} href={`/tasks/${task.id}`} style={{ textDecoration: 'none' }}>
                                     <Badge
                                       size="xs"
                                       variant="light"
@@ -368,7 +368,7 @@ export function AssetMatrix({
                                 </Text>
                               )}
                               {ver ? (
-                                <Link href={`/versions/${ver.id}`} style={{ textDecoration: 'none' }}>
+                                <Link prefetch={false} href={`/versions/${ver.id}`} style={{ textDecoration: 'none' }}>
                                   <Group gap={4} wrap="nowrap">
                                     <Text size="xs" c="dimmed" className="gg-num">
                                       v{ver.number}

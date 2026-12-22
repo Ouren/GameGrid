@@ -73,7 +73,7 @@ export function AssetActivityFeed({ events }: { events: AssetActivityEvent[] }) 
                     {KIND_LABELS[ev.kind]}
                   </Badge>
                   {ev.href ? (
-                    <Link className="gg-link" href={ev.href} style={{ fontSize: 13, fontWeight: 600 }}>
+                    <Link prefetch={false} className="gg-link" href={ev.href} style={{ fontSize: 13, fontWeight: 600 }}>
                       {ev.title}
                     </Link>
                   ) : (

@@ -197,7 +197,7 @@ export function ReadinessView({
                         Send unapproved to Review Queue ({report.unapprovedVersionIds.length})
                       </Button>
                       <Button
-                        component={Link}
+                        component={Link} prefetch={false}
                         href={`/versions/${report.unapprovedVersionIds[0]}`}
                         size="xs"
                         variant="light"
@@ -206,7 +206,7 @@ export function ReadinessView({
                         Review first
                       </Button>
                       {report.unapprovedVersionIds.length > 1 ? (
-                        <Button component={Link} href="/versions?review=pending" size="xs" variant="subtle">
+                        <Button component={Link} prefetch={false} href="/versions?review=pending" size="xs" variant="subtle">
                           All pending versions
                         </Button>
                       ) : null}
@@ -228,7 +228,7 @@ export function ReadinessView({
                     Transitive Perf Rollup
                   </Title>
                   {report.perfRollup.budgetWarningFiles > 0 ? (
-                    <Badge variant="light" color="orange" size="sm" component={Link} href="/audits" style={{ cursor: 'pointer' }}>
+                    <Badge variant="light" color="orange" size="sm" component={Link} prefetch={false} href="/audits" style={{ cursor: 'pointer' }}>
                       ▲ {report.perfRollup.budgetWarningFiles} budget warning
                       {report.perfRollup.budgetWarningFiles === 1 ? '' : 's'}
                     </Badge>
@@ -348,7 +348,7 @@ export function ReadinessView({
                       <TableTr key={dep.fileId} data-testid={`readiness-row-${dep.fileId}`}>
                         <TableTd>
                           <Stack gap={2}>
-                            <Link className="gg-link" href={`/files/${dep.fileId}`}>
+                            <Link prefetch={false} className="gg-link" href={`/files/${dep.fileId}`}>
                               {dep.name}
                             </Link>
                             <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
@@ -368,7 +368,7 @@ export function ReadinessView({
                         </TableTd>
                         <TableTd>
                           {dep.versionId ? (
-                            <Link href={`/versions/${dep.versionId}`} style={{ textDecoration: 'none' }}>
+                            <Link prefetch={false} href={`/versions/${dep.versionId}`} style={{ textDecoration: 'none' }}>
                               <DependencyReviewBadge status={dep.reviewStatus} testId={`readiness-review-${dep.fileId}`} />
                             </Link>
                           ) : (

@@ -47,7 +47,7 @@ export function WorkingOnCard() {
               <Badge size="xs" variant="default">
                 {KIND_LABELS[item.kind]}
               </Badge>
-              <Link className="gg-link" href={item.href} style={{ fontSize: 13, fontWeight: 600 }}>
+              <Link prefetch={false} className="gg-link" href={item.href} style={{ fontSize: 13, fontWeight: 600 }}>
                 {item.label}
               </Link>
               <Button

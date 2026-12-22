@@ -9,12 +9,16 @@ import type { Payload } from 'payload'
 
 import { AUDIT_META } from '../audits/meta'
 import type { AuditGateAlert, LevelShipSummary, ProjectBuildGate, ShipVerdict } from './buildGateView'
-import { createLevelReadinessContext, evaluateLevelReadiness, listProjectLevels } from './readiness'
+import { createLevelReadinessContext, evaluateLevelReadiness, listProjectLevels, type LevelReadinessReport } from './readiness'
+
+type LevelOption = Awaited<ReturnType<typeof listProjectLevels>>[number]
+type LevelReadinessContext = Awaited<ReturnType<typeof createLevelReadinessContext>>
 
 export { formatBuildGateMarkdown } from './buildGateView'
 export type { AuditGateAlert, LevelShipSummary, ProjectBuildGate, ShipVerdict } from './buildGateView'
 
 const DEFAULT_MAX_LEVELS = 25
+const LEVEL_EVAL_BATCH_SIZE = 4
 const VERDICT_RANK: Record<ShipVerdict, number> = { blocked: 0, warn: 1, ready: 2 }
 
 function levelVerdict(summary: {
@@ -34,13 +38,19 @@ function levelVerdict(summary: {
 export async function evaluateProjectBuildGate(
   payload: Payload,
   projectId: number,
-  opts: { maxLevels?: number; todayIso?: string } = {},
+  opts: {
+    maxLevels?: number
+    todayIso?: string
+    levels?: LevelOption[]
+    sharedReadiness?: LevelReadinessContext
+    reportsByLevelId?: Map<number, LevelReadinessReport | null>
+  } = {},
 ): Promise<ProjectBuildGate> {
   const maxLevels = opts.maxLevels ?? DEFAULT_MAX_LEVELS
   const todayIso = opts.todayIso ?? new Date().toISOString().slice(0, 10)
 
   const [allLevels, openTaskDocs, auditRunDocs] = await Promise.all([
-    listProjectLevels(payload, projectId),
+    opts.levels ? Promise.resolve(opts.levels) : listProjectLevels(payload, projectId),
     payload.find({
       collection: 'tasks',
       where: { and: [{ project: { equals: projectId } }, { status: { not_equals: 'done' } }] },
@@ -62,8 +72,20 @@ export async function evaluateProjectBuildGate(
 
   const slice = allLevels.slice(0, maxLevels)
   const truncatedLevels = allLevels.length > slice.length
-  const sharedReadiness = slice.length > 0 ? await createLevelReadinessContext(payload, projectId) : undefined
-  const reports = await Promise.all(slice.map((lvl) => evaluateLevelReadiness(payload, projectId, lvl.id, sharedReadiness)))
+  const sharedReadiness = opts.sharedReadiness ?? (slice.length > 0 ? await createLevelReadinessContext(payload, projectId) : undefined)
+  // Evaluate levels in bounded batches so sharedReadiness caches warm up and hit across levels.
+  const reports: (LevelReadinessReport | null)[] = []
+  for (let i = 0; i < slice.length; i += LEVEL_EVAL_BATCH_SIZE) {
+    const batch = slice.slice(i, i + LEVEL_EVAL_BATCH_SIZE)
+    const batchReports = await Promise.all(
+      batch.map((lvl) => evaluateLevelReadiness(payload, projectId, lvl.id, sharedReadiness)),
+    )
+    for (let j = 0; j < batch.length; j++) {
+      const r = batchReports[j] ?? null
+      reports.push(r)
+      opts.reportsByLevelId?.set(batch[j]!.id, r)
+    }
+  }
 
   const unapprovedSet = new Set<number>()
   let totalMissing = 0

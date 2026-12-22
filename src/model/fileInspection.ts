@@ -19,6 +19,9 @@ import { usedBy } from '@/model/references'
 import { versionsForFile } from '@/model/review'
 import { effectiveTagsWithHidden } from '@/model/tags'
 import { getLocksForFiles, type VcsLockEntry } from '@/model/vcsLocks'
+import { sharedCache } from '@/runtime/shared'
+
+const THUMB_KEY_RE = /^sha256:([0-9a-f]{64})$/
 
 const REFERENCE_EMITTING_ANALYZERS = new Set([
   'godot',
@@ -314,6 +317,20 @@ export async function loadFileInspectorPayload(
     overridden: t.overridden,
   }))
 
+  let hasThumb = !isCode
+  if (!isCode) {
+    const cache = sharedCache()
+    if (cache) {
+      const m = typeof file.checksum === 'string' ? THUMB_KEY_RE.exec(file.checksum) : null
+      const extClean = String(file.ext ?? '').replace(/^\./, '').toLowerCase()
+      hasThumb = Boolean(
+        (m && (await cache.has(`thumbnails/${m[1]}-256.webp`).catch(() => false))) ||
+          extClean === 'yy' ||
+          (extClean === 'tres' && inspection.subtype === 'SpriteFrames'),
+      )
+    }
+  }
+
   return {
     id: Number(file.id),
     sourceId: String(file.sourceId),
@@ -326,7 +343,7 @@ export async function loadFileInspectorPayload(
     size: Number(file.size ?? 0),
     mtimeMs: Number(file.mtimeMs ?? 0),
     isCode,
-    thumbnailUrl: isCode ? null : `/files/${fileId}/thumbnail`,
+    thumbnailUrl: hasThumb ? `/files/${fileId}/thumbnail` : null,
     subtype: inspection.subtype,
     kindHint: inspection.kindHint,
     engineHint: inspection.engineHint,

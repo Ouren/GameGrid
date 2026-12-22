@@ -69,7 +69,7 @@ function TasksSyncBarInner({ projectId }: { projectId: number }) {
                 GitHub isn&rsquo;t signed in yet for this project.
               </Text>
             </Group>
-            <Link href="/settings#h-gh" className="gg-link" style={{ fontSize: 13 }}>
+            <Link prefetch={false} href="/settings#h-gh" className="gg-link" style={{ fontSize: 13 }}>
               Connect GitHub
             </Link>
           </Group>
@@ -190,7 +190,7 @@ function TasksSyncBarInner({ projectId }: { projectId: number }) {
                 Import {openImportable} {openImportable === 1 ? 'issue' : 'issues'}
               </Button>
             ) : null}
-            <Link href="/settings#h-gh" className="gg-link" style={{ fontSize: 12 }}>
+            <Link prefetch={false} href="/settings#h-gh" className="gg-link" style={{ fontSize: 12 }}>
               Settings
             </Link>
           </Group>

@@ -30,6 +30,139 @@ import { SyncBadge } from '@/components/tasks/sync/SyncBadge'
 import { TasksSyncBar } from '@/components/tasks/sync/TasksSyncBar'
 import { useRuntimeEvents } from './useRuntimeEvents'
 
+const DATE_FMT = new Intl.DateTimeFormat()
+const STATUS_SELECT_STYLES = { input: { paddingInline: 6, minHeight: 24, height: 24, lineHeight: '22px', fontSize: 12, fontWeight: 600 } } as const
+const ASSIGNEE_SELECT_STYLES = { input: { minHeight: 28, height: 28, lineHeight: '22px', fontSize: 12 } } as const
+
+interface TaskRowProps {
+  r: QueryRow
+  mine: boolean
+  showTracker: boolean
+  saving: boolean
+  hasProfiles: boolean
+  statusOptions: { value: string; label: string }[]
+  profileOptions: { value: string; label: string }[]
+  profileNameById: Map<number, string>
+  milestoneNameById: Map<number, string>
+  labelById: Map<number, { id: number; name: string; color?: string | null }>
+  projectNameById: Map<number, string>
+  onUpdate: (id: number, patch: { status?: string; assignees?: number[] }) => void
+}
+
+const TaskRow = React.memo(function TaskRow({
+  r,
+  mine,
+  showTracker,
+  saving,
+  hasProfiles,
+  statusOptions,
+  profileOptions,
+  profileNameById,
+  milestoneNameById,
+  labelById,
+  projectNameById,
+  onUpdate,
+}: TaskRowProps) {
+  const singleAssignee = r.assignees.length === 1 ? String(r.assignees[0]) : r.assignees.length > 1 ? 'multi' : ''
+  const hasExternalPeople = Boolean(r.people?.some((p) => p.avatar || p.login !== null))
+  const assigneeData = useMemo(
+    () =>
+      r.assignees.length > 1
+        ? [
+            { value: '', label: 'Unassigned' },
+            { value: 'multi', label: r.assignees.map((a) => profileNameById.get(a) ?? '').filter(Boolean).join(', ') },
+            ...profileOptions,
+          ]
+        : profileOptions,
+    [r.assignees, profileNameById, profileOptions],
+  )
+  return (
+    <TableTr data-testid="task-row" data-id={r.id} data-status={r.status}>
+      <TableTd style={{ overflowWrap: 'anywhere', minWidth: 220 }}>
+        <Link className="gg-link" prefetch={false} href={`/tasks/${r.id}`} data-testid="task-row-title" style={{ fontWeight: 600 }}>
+          {r.title}
+        </Link>
+      </TableTd>
+      <TableTd>
+        <span data-testid="task-status-badge" data-status={r.status} style={{ display: 'inline-block', border: `2px solid var(--mantine-color-${STATUS_COLOR[r.status] ?? 'gray'}-7)`, borderRadius: 4 }}>
+          <NativeSelect
+            size="xs"
+            variant="unstyled"
+            aria-label={`Status for ${r.title}`}
+            data-testid="task-row-status"
+            disabled={saving}
+            value={r.status}
+            onChange={(e) => onUpdate(r.id, { status: e.currentTarget.value })}
+            data={statusOptions}
+            styles={STATUS_SELECT_STYLES}
+          />
+        </span>
+      </TableTd>
+      {showTracker ? (
+        <TableTd data-testid="task-row-tracker">
+          <SyncBadge sync={r.sync ?? null} />
+        </TableTd>
+      ) : null}
+      {mine ? (
+        <TableTd data-testid="task-project" style={{ whiteSpace: 'nowrap' }}>
+          {r.projectName || (r.project ? (projectNameById.get(r.project) ?? '') : '')}
+        </TableTd>
+      ) : null}
+      <TableTd>
+        <Group gap={6} wrap="nowrap" align="center">
+          {hasExternalPeople && r.people ? <AssigneePeople people={r.people} /> : null}
+          {hasProfiles ? (
+            <NativeSelect
+              size="xs"
+              aria-label={`Assignee for ${r.title}`}
+              data-testid="task-row-assignee"
+              disabled={saving}
+              value={singleAssignee}
+              onChange={(e) => {
+                const val = e.currentTarget.value
+                if (val === 'multi') return
+                onUpdate(r.id, { assignees: val ? [Number(val)] : [] })
+              }}
+              data={assigneeData}
+              styles={ASSIGNEE_SELECT_STYLES}
+            />
+          ) : r.people ? (
+            <AssigneePeople people={r.people} />
+          ) : (
+            r.assignees.map((a) => profileNameById.get(a) ?? '').filter(Boolean).join(', ')
+          )}
+        </Group>
+      </TableTd>
+      <TableTd style={{ whiteSpace: 'nowrap' }}>
+        {r.priority === 'none' ? null : (
+          <>
+            <span aria-hidden="true">{PRIORITY_GLYPH[r.priority]} </span>
+            {PRIORITY_LABEL[r.priority] ?? r.priority}
+          </>
+        )}
+      </TableTd>
+      <TableTd style={{ whiteSpace: 'nowrap' }}>
+        <span className={`gg-due-${dueState(r.dueDate, r.status)}`}>{dueText(r.dueDate, r.status)}</span>
+      </TableTd>
+      {mine ? null : <TableTd>{r.milestone === null ? '' : (milestoneNameById.get(r.milestone) ?? '')}</TableTd>}
+      {mine ? null : (
+        <TableTd>
+          {r.labels.map((id) => {
+            const lbl = labelById.get(id)
+            return (
+              <span key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginRight: 8, whiteSpace: 'nowrap' }}>
+                <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 2, background: safeColor(lbl?.color) ?? 'transparent', border: '1px solid var(--mantine-color-default-border)' }} />
+                {lbl?.name ?? ''}
+              </span>
+            )
+          })}
+        </TableTd>
+      )}
+      <TableTd style={{ whiteSpace: 'nowrap' }}>{DATE_FMT.format(new Date(r.updatedAt))}</TableTd>
+    </TableTr>
+  )
+})
+
 const TRACKER_QUICK_CHIPS: { key: 'unsent' | 'conflict'; label: string; clause: TaskFilterClause }[] = [
   { key: 'unsent', label: 'Not sent', clause: { field: 'sync', op: 'is', value: 'unsent' } },
   { key: 'conflict', label: 'Needs a choice', clause: { field: 'sync', op: 'is', value: 'conflict' } },
@@ -305,7 +438,15 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
     [options.projects],
   )
 
-  const updateRow = async (id: number, patch: { status?: string; assignees?: number[] }) => {
+  const baseRef = useRef(base)
+  useEffect(() => {
+    baseRef.current = base
+  }, [base])
+  const unassignedProfileOptions = useMemo(
+    () => [{ value: '', label: 'Unassigned' }, ...profileOptions],
+    [profileOptions],
+  )
+  const updateRow = useCallback(async (id: number, patch: { status?: string; assignees?: number[] }) => {
     setRowError(null)
     setSavingRow(id)
     const r = await apiSend<{ updatedAt?: string }>(`/api/tasks/${id}`, 'PATCH', patch, 'Could not update the task.')
@@ -315,7 +456,7 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
       return
     }
     setData((d) =>
-      d && d.query === base
+      d && d.query === baseRef.current
         ? {
             ...d,
             rows: d.rows.map((x) =>
@@ -331,103 +472,12 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
           }
         : d,
     )
-  }
+  }, [setData, setRowError, setSavingRow])
 
-  const row = (r: QueryRow, key: string) => {
-    const singleAssignee = r.assignees.length === 1 ? String(r.assignees[0]) : r.assignees.length > 1 ? 'multi' : ''
-    const hasExternalPeople = Boolean(r.people?.some((p) => p.avatar || p.login !== null))
-    return (
-      <TableTr key={key} data-testid="task-row" data-id={r.id} data-status={r.status}>
-        <TableTd style={{ overflowWrap: 'anywhere', minWidth: 220 }}>
-          <Link className="gg-link" href={`/tasks/${r.id}`} data-testid="task-row-title" style={{ fontWeight: 600 }}>
-            {r.title}
-          </Link>
-        </TableTd>
-        <TableTd>
-          <span data-testid="task-status-badge" data-status={r.status} style={{ display: 'inline-block', border: `2px solid var(--mantine-color-${STATUS_COLOR[r.status] ?? 'gray'}-7)`, borderRadius: 4 }}>
-            <NativeSelect
-              size="xs"
-              variant="unstyled"
-              aria-label={`Status for ${r.title}`}
-              data-testid="task-row-status"
-              disabled={savingRow === r.id}
-              value={r.status}
-              onChange={(e) => void updateRow(r.id, { status: e.currentTarget.value })}
-              data={statusOptions}
-              styles={{ input: { paddingInline: 6, minHeight: 24, height: 24, lineHeight: '22px', fontSize: 12, fontWeight: 600 } }}
-            />
-          </span>
-        </TableTd>
-        {showTracker ? (
-          <TableTd data-testid="task-row-tracker">
-            <SyncBadge sync={r.sync ?? null} />
-          </TableTd>
-        ) : null}
-        {mine ? (
-          <TableTd data-testid="task-project" style={{ whiteSpace: 'nowrap' }}>
-            {r.projectName || (r.project ? (projectNameById.get(r.project) ?? '') : '')}
-          </TableTd>
-        ) : null}
-        <TableTd>
-          <Group gap={6} wrap="nowrap" align="center">
-            {hasExternalPeople && r.people ? <AssigneePeople people={r.people} /> : null}
-            {options.profiles.length > 0 ? (
-              <NativeSelect
-                size="xs"
-                aria-label={`Assignee for ${r.title}`}
-                data-testid="task-row-assignee"
-                disabled={savingRow === r.id}
-                value={singleAssignee}
-                onChange={(e) => {
-                  const val = e.currentTarget.value
-                  if (val === 'multi') return
-                  void updateRow(r.id, { assignees: val ? [Number(val)] : [] })
-                }}
-                data={[
-                  { value: '', label: 'Unassigned' },
-                  ...(r.assignees.length > 1 ? [{ value: 'multi', label: r.assignees.map((a) => profileNameById.get(a) ?? '').filter(Boolean).join(', ') }] : []),
-                  ...profileOptions,
-                ]}
-                styles={{ input: { minHeight: 28, height: 28, lineHeight: '22px', fontSize: 12 } }}
-              />
-            ) : r.people ? (
-              <AssigneePeople people={r.people} />
-            ) : (
-              r.assignees.map((a) => profileNameById.get(a) ?? '').filter(Boolean).join(', ')
-            )}
-          </Group>
-        </TableTd>
-      <TableTd style={{ whiteSpace: 'nowrap' }}>
-        {r.priority === 'none' ? null : (
-          <>
-            <span aria-hidden="true">{PRIORITY_GLYPH[r.priority]} </span>
-            {PRIORITY_LABEL[r.priority] ?? r.priority}
-          </>
-        )}
-      </TableTd>
-      <TableTd style={{ whiteSpace: 'nowrap' }}>
-        <span className={`gg-due-${dueState(r.dueDate, r.status)}`}>{dueText(r.dueDate, r.status)}</span>
-      </TableTd>
-      {mine ? null : <TableTd>{r.milestone === null ? '' : (milestoneNameById.get(r.milestone) ?? '')}</TableTd>}
-      {mine ? null : (
-      <TableTd>
-        {r.labels.map((id) => {
-          const lbl = labelById.get(id)
-          return (
-            <span key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginRight: 8, whiteSpace: 'nowrap' }}>
-              <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 2, background: safeColor(lbl?.color) ?? 'transparent', border: '1px solid var(--mantine-color-default-border)' }} />
-              {lbl?.name ?? ''}
-            </span>
-          )
-        })}
-      </TableTd>
-      )}
-      <TableTd style={{ whiteSpace: 'nowrap' }}>{new Date(r.updatedAt).toLocaleDateString()}</TableTd>
-    </TableTr>
-    )
-  }
-
-  const groups = fresh && state.layout === 'list' && state.groupBy ? groupRows(state.groupBy, fresh.rows, fresh.groups, options) : null
+  const groups = useMemo(
+    () => (fresh && state.layout === 'list' && state.groupBy ? groupRows(state.groupBy, fresh.rows, fresh.groups, options) : null),
+    [fresh, state.layout, state.groupBy, options],
+  )
   const hasFilters = state.filter.clauses.length > 0 || Boolean(state.filter.search)
 
   return (
@@ -570,11 +620,45 @@ export function TaskBrowser({ projectId, options, mine = false, hasConnection = 
                       {groupLabel(state.groupBy!, g.key, options)} (<span className="gg-num">{loadedText(g.rows.length, g.count, fresh!.capped)}</span>)
                     </TableTh>
                   </TableTr>
-                  {g.rows.map((r) => row(r, `${g.key}:${r.id}`))}
+                  {g.rows.map((r) => (
+                    <TaskRow
+                      key={`${g.key}:${r.id}`}
+                      r={r}
+                      mine={mine}
+                      showTracker={showTracker}
+                      saving={savingRow === r.id}
+                      hasProfiles={options.profiles.length > 0}
+                      statusOptions={statusOptions}
+                      profileOptions={unassignedProfileOptions}
+                      profileNameById={profileNameById}
+                      milestoneNameById={milestoneNameById}
+                      labelById={labelById}
+                      projectNameById={projectNameById}
+                      onUpdate={updateRow}
+                    />
+                  ))}
                 </TableTbody>
               ))
             ) : (
-              <TableTbody>{fresh.rows.map((r) => row(r, String(r.id)))}</TableTbody>
+              <TableTbody>
+                {fresh.rows.map((r) => (
+                  <TaskRow
+                    key={String(r.id)}
+                    r={r}
+                    mine={mine}
+                    showTracker={showTracker}
+                    saving={savingRow === r.id}
+                    hasProfiles={options.profiles.length > 0}
+                    statusOptions={statusOptions}
+                    profileOptions={unassignedProfileOptions}
+                    profileNameById={profileNameById}
+                    milestoneNameById={milestoneNameById}
+                    labelById={labelById}
+                    projectNameById={projectNameById}
+                    onUpdate={updateRow}
+                  />
+                ))}
+              </TableTbody>
             )}
           </Table>
         </div>

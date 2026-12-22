@@ -90,32 +90,54 @@ export async function listAudits(payload: Payload, projectId: string | number): 
   const project = await payload.findByID({ collection: 'projects', id: Number(projectId), depth: 0, disableErrors: true })
   if (!project) throw new AuditProjectNotFoundError()
   const on = afterScanIdsFromMeta(project.settings)
-  const out: AuditListEntry[] = []
-  for (const audit of AUDIT_META) {
-    const doc = (
-      await payload.find({
-        collection: 'audit-runs',
-        where: { and: [{ project: { equals: String(project.id) } }, { auditId: { equals: audit.id } }] },
-        select: RUN_META,
-        sort: '-id',
-        limit: 1,
-        depth: 0,
-      })
-    ).docs[0]
-    let lastRun: RunSummary | null = null
-    if (doc) {
-      const waiverDocs = await payload.find({
-        collection: 'audit-waivers',
-        where: { auditId: { equals: audit.id } },
-        limit: 0,
-        pagination: false,
-        depth: 0,
-      })
-      const waivers = new Map(waiverDocs.docs.map((w) => [`${w.code}\0${w.fileId}`, w.checksum]))
-      const findings = waivers.size ? await readFindingsForSummary(payload, Number(doc.id)) : []
-      lastRun = summarizeRun(doc as unknown as RunDoc, findings, waivers).run
-    }
-    out.push({ id: audit.id, title: audit.title, question: audit.question, cheap: audit.cheap, afterScan: on.includes(audit.id), lastRun })
+  const auditIds = AUDIT_META.map((a) => a.id)
+
+  const [runsRes, waiversRes] = await Promise.all([
+    payload.find({
+      collection: 'audit-runs',
+      where: { and: [{ project: { equals: String(project.id) } }, { auditId: { in: auditIds } }] },
+      select: RUN_META,
+      sort: '-id',
+      limit: 0,
+      pagination: false,
+      depth: 0,
+    }),
+    payload.find({
+      collection: 'audit-waivers',
+      where: { auditId: { in: auditIds } },
+      limit: 0,
+      pagination: false,
+      depth: 0,
+    }),
+  ])
+
+  const latestByAudit = new Map<string, (typeof runsRes.docs)[number]>()
+  for (const doc of runsRes.docs) {
+    const aid = String(doc.auditId)
+    if (!latestByAudit.has(aid)) latestByAudit.set(aid, doc)
   }
-  return out
+
+  const waiversByAudit = new Map<string, Map<string, string>>()
+  for (const w of waiversRes.docs) {
+    const aid = String(w.auditId)
+    let m = waiversByAudit.get(aid)
+    if (!m) {
+      m = new Map()
+      waiversByAudit.set(aid, m)
+    }
+    m.set(`${w.code}\0${w.fileId}`, w.checksum)
+  }
+
+  return Promise.all(
+    AUDIT_META.map(async (audit) => {
+      const doc = latestByAudit.get(audit.id)
+      let lastRun: RunSummary | null = null
+      if (doc) {
+        const waivers = waiversByAudit.get(audit.id) ?? new Map<string, string>()
+        const findings = waivers.size ? await readFindingsForSummary(payload, Number(doc.id)) : []
+        lastRun = summarizeRun(doc as unknown as RunDoc, findings, waivers).run
+      }
+      return { id: audit.id, title: audit.title, question: audit.question, cheap: audit.cheap, afterScan: on.includes(audit.id), lastRun }
+    }),
+  )
 }

@@ -22,6 +22,17 @@ const idOf = (v: unknown): string | null => {
 
 /** Engine marker files that are on disk (or just off line), from the index. Small: a few rows per project. */
 export async function findEngineMarkers(payload: Payload): Promise<{ sourceId: string; relPath: string }[]> {
+  const client = (payload.db as unknown as { client?: { execute?: (q: string) => Promise<{ rows: Record<string, unknown>[] }> } })?.client
+  if (client && typeof client.execute === 'function') {
+    try {
+      const qr = await client.execute(
+        "SELECT source_id, rel_path FROM files WHERE status != 'missing' AND (LOWER(name) = 'project.godot' OR LOWER(name) = 'projectversion.txt' OR LOWER(name) LIKE '%.yyp' OR LOWER(name) LIKE '%.uproject' OR LOWER(name) LIKE '%.uplugin')",
+      )
+      return qr.rows.map((d) => ({ sourceId: String(d.source_id), relPath: String(d.rel_path) }))
+    } catch {
+      // Fall back to Payload ORM if schema/client shape differs.
+    }
+  }
   const res = await payload.find({
     collection: 'files',
     where: { and: [{ status: { not_equals: 'missing' } }, { or: MARKER_NAMES.map((n) => ({ name: { like: n } })) }] },
@@ -39,6 +50,25 @@ export async function loadEngineClassifier(payload: Payload): Promise<EngineClas
 
 /** Ids of files that carry user work: held by a task, asset or version, or given a manual tag. */
 export async function loadProtectedFileIds(payload: Payload): Promise<Set<string>> {
+  const client = (payload.db as unknown as { client?: { execute?: (q: string) => Promise<{ rows: Record<string, unknown>[] }> } })?.client
+  if (client && typeof client.execute === 'function') {
+    try {
+      const qr = await client.execute(
+        "SELECT files_id AS fid FROM tasks_rels WHERE path = 'files' AND files_id IS NOT NULL " +
+          "UNION SELECT files_id AS fid FROM assets_rels WHERE path = 'files' AND files_id IS NOT NULL " +
+          "UNION SELECT files_id AS fid FROM versions_rels WHERE path = 'files' AND files_id IS NOT NULL " +
+          'UNION SELECT thumbnail_id AS fid FROM versions WHERE thumbnail_id IS NOT NULL ' +
+          "UNION SELECT r.files_id AS fid FROM tag_overrides_rels r INNER JOIN tag_overrides o ON o.id = r.parent_id WHERE o.action = 'add' AND r.path = 'target' AND r.files_id IS NOT NULL",
+      )
+      const out = new Set<string>()
+      for (const row of qr.rows) {
+        if (row.fid !== null && row.fid !== undefined) out.add(String(row.fid))
+      }
+      return out
+    } catch {
+      // Fall back to Payload ORM if schema/client shape differs.
+    }
+  }
   const out = new Set<string>()
   const read = (v: unknown) => {
     const list = Array.isArray(v) ? v : v === undefined || v === null ? [] : [v]
@@ -69,6 +99,8 @@ export async function loadProtectedFileIds(payload: Payload): Promise<Set<string
 export interface EngineHiddenOptions {
   /** Reuse a classifier (and its marker query) across several calls. */
   classifier?: EngineClassifier
+  /** Reuse preloaded protected file ids across several sources or pagination rounds. */
+  protectedIds?: ReadonlySet<string>
 }
 
 /** Ids (as strings) of the given files that are engine files and are not protected by user work. */
@@ -78,7 +110,8 @@ export async function engineHiddenIds(payload: Payload, files: readonly FileKey[
   if (!classifier.any) return hidden
   for (const f of files) if (classifier.reasonFor(f.sourceId, f.relPath)) hidden.add(String(f.id))
   if (hidden.size === 0) return hidden
-  for (const id of await loadProtectedFileIds(payload)) hidden.delete(id)
+  const protectedIds = opts.protectedIds ?? (await loadProtectedFileIds(payload))
+  for (const id of protectedIds) hidden.delete(id)
   return hidden
 }
 
@@ -87,16 +120,43 @@ export async function engineHiddenCounts(payload: Payload, sourceId: string, opt
   const classifier = opts.classifier ?? (await loadEngineClassifier(payload))
   const counts: Record<string, number> = {}
   if (!classifier.any) return counts
-  const res = await payload.find({
-    collection: 'files',
-    where: { and: [{ sourceId: { equals: sourceId } }, { status: { equals: 'present' } }] },
-    select: { sourceId: true, relPath: true, class: true },
-    limit: 0,
-    pagination: false,
-    depth: 0,
-  })
-  const rows = res.docs.map((d) => ({ id: d.id, sourceId: String(d.sourceId), relPath: String(d.relPath), class: String(d.class ?? '') }))
-  const hidden = await engineHiddenIds(payload, rows, { classifier })
+  const client = (payload.db as unknown as { client?: { execute?: (q: string | { sql: string; args: unknown[] }) => Promise<{ rows: Record<string, unknown>[] }> } })?.client
+  let rows: { id: number | string; sourceId: string; relPath: string; class: string }[]
+  if (client && typeof client.execute === 'function') {
+    try {
+      const qr = await client.execute({
+        sql: "SELECT id, source_id, rel_path, class FROM files WHERE source_id = ? AND status = 'present'",
+        args: [sourceId],
+      })
+      rows = qr.rows.map((d) => ({
+        id: d.id as number | string,
+        sourceId: String(d.source_id),
+        relPath: String(d.rel_path),
+        class: String(d.class ?? ''),
+      }))
+    } catch {
+      const res = await payload.find({
+        collection: 'files',
+        where: { and: [{ sourceId: { equals: sourceId } }, { status: { equals: 'present' } }] },
+        select: { sourceId: true, relPath: true, class: true },
+        limit: 0,
+        pagination: false,
+        depth: 0,
+      })
+      rows = res.docs.map((d) => ({ id: d.id, sourceId: String(d.sourceId), relPath: String(d.relPath), class: String(d.class ?? '') }))
+    }
+  } else {
+    const res = await payload.find({
+      collection: 'files',
+      where: { and: [{ sourceId: { equals: sourceId } }, { status: { equals: 'present' } }] },
+      select: { sourceId: true, relPath: true, class: true },
+      limit: 0,
+      pagination: false,
+      depth: 0,
+    })
+    rows = res.docs.map((d) => ({ id: d.id, sourceId: String(d.sourceId), relPath: String(d.relPath), class: String(d.class ?? '') }))
+  }
+  const hidden = await engineHiddenIds(payload, rows, { classifier, protectedIds: opts.protectedIds })
   for (const r of rows) if (hidden.has(String(r.id))) counts[r.class] = (counts[r.class] ?? 0) + 1
   return counts
 }

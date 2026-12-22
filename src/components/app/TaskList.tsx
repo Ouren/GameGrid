@@ -352,21 +352,21 @@ export function TaskList({ projectId, tasks, assets, versions, defs, fixed }: { 
                 <Badge variant="light" color={STATUS_COLOR[t.status]} data-testid="task-status-badge" data-status={t.status} aria-label={`Status: ${statusWord(t.status)}`}>
                   <span aria-hidden="true">{STATUS_GLYPH[t.status]}</span> {statusWord(t.status)}
                 </Badge>
-                <Link className="gg-link" href={`/tasks/${t.id}`} data-testid="task-row-title" style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
+                <Link prefetch={false} className="gg-link" href={`/tasks/${t.id}`} data-testid="task-row-title" style={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
                   {t.title}
                 </Link>
                 {t.sync ? <SyncBadge sync={t.sync} showLocal={false} /> : null}
                 {t.assetId && assetName.get(t.assetId) ? (
-                  <Link className="gg-link" href={`/assets/${t.assetId}`} data-testid="task-link">
+                  <Link prefetch={false} className="gg-link" href={`/assets/${t.assetId}`} data-testid="task-link">
                     Asset: {assetName.get(t.assetId)}
                   </Link>
                 ) : null}
                 {t.versionId && versionName.get(t.versionId) ? (
-                  <Link className="gg-link" href={`/versions/${t.versionId}`} data-testid="task-link">
+                  <Link prefetch={false} className="gg-link" href={`/versions/${t.versionId}`} data-testid="task-link">
                     Version: {versionName.get(t.versionId)}
                   </Link>
                 ) : null}
-                <Button component={Link} href={`/tasks/${t.id}`} size="compact-sm" variant="default" data-testid="task-edit" aria-label={`Edit task ${t.title}`}>
+                <Button component={Link} prefetch={false} href={`/tasks/${t.id}`} size="compact-sm" variant="default" data-testid="task-edit" aria-label={`Edit task ${t.title}`}>
                   Edit
                 </Button>
                 <ConfirmAction

@@ -2,7 +2,7 @@
 
 import { Button, Checkbox, Group, NativeSelect, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text, TextInput, Title } from '@mantine/core'
 import Link from 'next/link'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { RunFinding, RunPage } from '@/audits/types'
 import { MAX_HIGHLIGHT_RULES } from '@/model/highlightSchema'
@@ -120,7 +120,7 @@ export function AuditResults({ auditId, title, runId, version = 0, stale = false
 
   const current = loaded?.url === url ? loaded : null
   const page = current?.page ?? null
-  const findings = page?.findings ?? []
+  const findings = useMemo(() => page?.findings ?? [], [page?.findings])
   // Either answer may be the newer one: the card list or this run's own page.
   const outOfDate = stale || Boolean(page?.run.stale)
 
@@ -160,7 +160,8 @@ export function AuditResults({ auditId, title, runId, version = 0, stale = false
     }
   }
 
-  const view = findingsFilter(auditId, findings, severity, state)
+  const view = useMemo(() => findingsFilter(auditId, findings, severity, state), [auditId, findings, severity, state])
+  const groupedFindings = useMemo(() => groupFindings(findings, group), [findings, group])
   // Outside naming, only files in the loaded findings can be named.
   const partial = auditId !== 'naming' && Boolean(page?.nextCursor)
   const cut = view.ok && auditId !== 'naming' && (view.total !== undefined || partial)
@@ -218,7 +219,7 @@ export function AuditResults({ auditId, title, runId, version = 0, stale = false
         </Group>
         <Group gap="xs" align="center">
           {view.ok ? (
-            <Button component={Link} href={browserHref(view.filter)} variant="default" size="compact-md" data-testid="audit-show-files">
+            <Button component={Link} prefetch={false} href={browserHref(view.filter)} variant="default" size="compact-md" data-testid="audit-show-files">
               {auditId === 'naming' ? 'Show failing files in browser' : cut ? `Show first ${view.filter.clauses.length} in browser` : 'Show in browser'}
             </Button>
           ) : (
@@ -282,7 +283,7 @@ export function AuditResults({ auditId, title, runId, version = 0, stale = false
               </TableTr>
             </TableThead>
             <TableTbody>
-              {groupFindings(findings, group).map((g) => (
+              {groupedFindings.map((g) => (
                 <React.Fragment key={g.label ?? 'all'}>
                   {g.label !== null ? (
                     <TableTr data-testid="audit-group-row">
@@ -299,7 +300,7 @@ export function AuditResults({ auditId, title, runId, version = 0, stale = false
                       </TableTd>
                       <TableTd style={{ overflowWrap: 'anywhere' }}>
                         {f.fileId !== undefined && f.state !== 'fixed' ? (
-                          <Link className="gg-link" href={`/files/${f.fileId}`}>
+                          <Link className="gg-link" prefetch={false} href={`/files/${f.fileId}`}>
                             {f.path}
                           </Link>
                         ) : (

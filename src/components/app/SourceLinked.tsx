@@ -58,18 +58,25 @@ export function SourceLinked({ sourceId }: { sourceId: string }) {
     }
   }, [sourceId])
 
+  const eventTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
     const first = setTimeout(() => void load(), 0)
     const onChanged = () => void load()
     window.addEventListener(LINKS_CHANGED, onChanged)
     return () => {
       clearTimeout(first)
+      if (eventTimer.current) clearTimeout(eventTimer.current)
       window.removeEventListener(LINKS_CHANGED, onChanged)
     }
   }, [load])
 
   useRuntimeEvents((e) => {
-    if (e.name === 'reconnected' || (e.name === 'sourceStatus' && String(e.data?.sourceId) === sourceId)) void load()
+    if (e.name !== 'reconnected' && !(e.name === 'sourceStatus' && String(e.data?.sourceId) === sourceId)) return
+    if (eventTimer.current) clearTimeout(eventTimer.current)
+    eventTimer.current = setTimeout(() => {
+      eventTimer.current = null
+      void load()
+    }, 300)
   })
 
   return <LinkedBadge summary={summary} />

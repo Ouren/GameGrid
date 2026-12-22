@@ -30,7 +30,7 @@ export function ProjectFootprintCard({ footprint }: { footprint: ProjectFootprin
             {footprint.duplicateReclaimableBytes > 0 ? (
               <>
                 {' · '}
-                <Link className="gg-link" href="/audits?audit=duplicates">
+                <Link prefetch={false} className="gg-link" href="/audits?audit=duplicates">
                   {formatBytes(footprint.duplicateReclaimableBytes)} reclaimable across {footprint.duplicateGroups} duplicate{' '}
                   {footprint.duplicateGroups === 1 ? 'group' : 'groups'}
                 </Link>
@@ -101,7 +101,7 @@ export function ProjectFootprintCard({ footprint }: { footprint: ProjectFootprin
                 {footprint.largestFiles.map((f) => (
                   <TableTr key={f.id}>
                     <TableTd>
-                      <Link className="gg-link" href={`/files/${f.id}`}>
+                      <Link prefetch={false} className="gg-link" href={`/files/${f.id}`}>
                         {f.name}
                       </Link>
                     </TableTd>

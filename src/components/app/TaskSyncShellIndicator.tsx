@@ -122,7 +122,7 @@ export function TaskSyncShellIndicator() {
         <li key={l.key} data-testid={`shell-sync-${l.key}`} className="gg-sync-line">
           <GameIcon name="warning" size={16} />
           {l.href ? (
-            <Link className="gg-link" href={l.href} style={{ fontSize: 'var(--mantine-font-size-xs)' }}>
+            <Link prefetch={false} className="gg-link" href={l.href} style={{ fontSize: 'var(--mantine-font-size-xs)' }}>
               {l.text}
             </Link>
           ) : (

@@ -840,7 +840,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
           )}
           <Text size="sm" c="dimmed" mt="sm" maw={560} data-testid="tgh-labels-link">
             Labels are added on a task’s page, in its Labels box: open a task from the{' '}
-            <Link className="gg-link" href="/tasks">
+            <Link prefetch={false} className="gg-link" href="/tasks">
               Tasks page
             </Link>
             . A label the repository doesn’t have yet is created on GitHub when you press Send.
@@ -946,7 +946,7 @@ export function SettingsForm({ debugForced = false, project }: { debugForced?: b
         <Text size="sm" c="dimmed" mb="xs" maw={560}>
           Run the guided Setup Wizard again to update your profile, create or configure a project, attach local folders, or connect GitHub.
         </Text>
-        <Button component={Link} href="/setup?rerun=1" variant="default" data-testid="settings-rerun-setup">
+        <Button component={Link} prefetch={false} href="/setup?rerun=1" variant="default" data-testid="settings-rerun-setup">
           Run Setup Wizard…
         </Button>
       </section>

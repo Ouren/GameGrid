@@ -58,7 +58,7 @@ export function VersionProgressionCard({ points }: { points: readonly VersionSpe
           return (
             <TableTr key={p.versionId} data-testid={`version-prog-row-${p.number}`}>
               <TableTd>
-                <Link className="gg-link" href={`/versions/${p.versionId}`}>
+                <Link prefetch={false} className="gg-link" href={`/versions/${p.versionId}`}>
                   v{p.number}
                 </Link>
               </TableTd>

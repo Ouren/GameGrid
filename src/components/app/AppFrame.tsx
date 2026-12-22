@@ -190,7 +190,7 @@ export function AppFrame({ children, debugForced = false }: { children: React.Re
         Skip to main content
       </a>
       {debugOn ? (
-        <Link href="/settings#h-diag" className="gg-debug" data-testid="debug-indicator" data-forced={debugForced ? 'true' : undefined}>
+        <Link prefetch={false} href="/settings#h-diag" className="gg-debug" data-testid="debug-indicator" data-forced={debugForced ? 'true' : undefined}>
           <span aria-hidden="true">{'●'}</span> Debug logging on{debugForced ? ' (forced)' : ''}
         </Link>
       ) : null}

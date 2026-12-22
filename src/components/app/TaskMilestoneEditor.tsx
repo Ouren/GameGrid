@@ -55,7 +55,7 @@ function deleteNote(row: MilestoneRow, trackerName: string): React.ReactNode {
   return (
     <span data-testid="milestone-delete-linked-note">
       Delete &ldquo;{row.title}&rdquo; from GameGrid? Only GameGrid&rsquo;s copy and its link go; the milestone stays on {trackerName}. To remove it there too, use{' '}
-      <Link className="gg-link" href={`/milestones/${row.id}`}>
+      <Link prefetch={false} className="gg-link" href={`/milestones/${row.id}`}>
         its page
       </Link>
       . Its tasks stay, without a milestone.

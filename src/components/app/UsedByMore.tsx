@@ -90,7 +90,7 @@ export function UsedByMore({ fileId, after, labels }: { fileId: number; after: s
                 {list.map((r) => (
                   <TableTr key={r.id} data-testid="used-by-item">
                     <TableTd style={{ overflowWrap: 'anywhere' }}>
-                      <Link className="gg-link" href={`/files/${r.source.id}`}>
+                      <Link prefetch={false} className="gg-link" href={`/files/${r.source.id}`}>
                         {r.source.name}
                       </Link>
                       <Text size="xs" c="dimmed">

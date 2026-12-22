@@ -287,7 +287,7 @@ export function ReviewQueueList({
               <Stack gap="xs" justify="space-between" h="100%">
                 <Stack gap={4}>
                   <Group justify="space-between" align="flex-start" gap="xs">
-                    <Link className="gg-link" href={`/review/${playlist.id}`} style={{ fontWeight: 600 }}>
+                    <Link prefetch={false} className="gg-link" href={`/review/${playlist.id}`} style={{ fontWeight: 600 }}>
                       {playlist.name}
                     </Link>
                     <Badge variant="light" color={playlist.kind === 'dynamic' ? 'blue' : 'gray'} size="xs">
@@ -300,7 +300,7 @@ export function ReviewQueueList({
                 </Stack>
                 <Group gap="xs" justify="space-between" wrap="wrap">
                   <Button
-                    component={Link}
+                    component={Link} prefetch={false}
                     href={`/review/${playlist.id}`}
                     size="xs"
                     variant="light"

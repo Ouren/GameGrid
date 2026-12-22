@@ -123,8 +123,32 @@ export async function searchProjectPalette(
           sort: '-id',
           limit: q ? 8 : 4,
           pagination: false,
-          depth: 1,
+          depth: 0,
+          select: { asset: true, number: true, step: true, reviewStatus: true },
         })
+  const verAssetIds = [
+    ...new Set(
+      (versionsRes.docs as unknown as Record<string, unknown>[])
+        .map((v) => (typeof v.asset === 'object' && v.asset !== null ? (v.asset as { id?: unknown }).id : v.asset))
+        .filter((id) => id !== null && id !== undefined)
+        .map(Number)
+        .filter(Number.isSafeInteger),
+    ),
+  ]
+  const verAssetNames = new Map<number, string>()
+  if (verAssetIds.length > 0) {
+    const vaRes = await payload.find({
+      collection: 'assets',
+      where: { id: { in: verAssetIds } },
+      limit: verAssetIds.length,
+      pagination: false,
+      depth: 0,
+      select: { name: true },
+    })
+    for (const a of vaRes.docs as unknown as Record<string, unknown>[]) {
+      verAssetNames.set(Number(a.id), String(a.name ?? 'Asset'))
+    }
+  }
 
   const hits: PaletteHit[] = []
 
@@ -140,8 +164,8 @@ export async function searchProjectPalette(
   }
 
   for (const doc of versionsRes.docs as unknown as Record<string, unknown>[]) {
-    const asset = doc.asset && typeof doc.asset === 'object' ? (doc.asset as Record<string, unknown>) : null
-    const assetName = String(asset?.name ?? 'Asset')
+    const aid = Number(typeof doc.asset === 'object' && doc.asset !== null ? (doc.asset as { id?: unknown }).id : doc.asset)
+    const assetName = verAssetNames.get(aid) ?? 'Asset'
     const num = Number(doc.number ?? 1)
     hits.push({
       id: `version-${doc.id}`,

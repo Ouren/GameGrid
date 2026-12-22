@@ -264,7 +264,7 @@ export function SelectionBar({
             Review…
           </Button>
           {selected.length === 2 ? (
-            <Button size="compact-sm" variant="default" component={Link} href={compareHref(selected[0]!, selected[1]!)} data-testid="compare-selected">
+            <Button size="compact-sm" variant="default" component={Link} prefetch={false} href={compareHref(selected[0]!, selected[1]!)} data-testid="compare-selected">
               Compare
             </Button>
           ) : null}
@@ -330,7 +330,7 @@ export function SelectionBar({
             {sameAsset ? (
               <Alert color="yellow" role="status" data-testid="asset-name-exists">
                 An asset named “{sameAsset.name}” already exists in this project.{' '}
-                <Link className="gg-link" href={`/assets/${sameAsset.id}`} data-testid="asset-name-exists-link">
+                <Link prefetch={false} className="gg-link" href={`/assets/${sameAsset.id}`} data-testid="asset-name-exists-link">
                   Open it
                 </Link>
                 . Did you mean to add these files to it?{' '}
@@ -467,7 +467,7 @@ export function SelectionBar({
         <Alert color={msg.bad ? 'red' : 'green'} role={msg.bad ? 'alert' : 'status'} data-testid="selection-message">
           {msg.text}{' '}
           {msg.href ? (
-            <Link className="gg-link" href={msg.href} data-testid="created-link">
+            <Link prefetch={false} className="gg-link" href={msg.href} data-testid="created-link">
               {msg.linkLabel ?? 'Open the version'}
             </Link>
           ) : null}

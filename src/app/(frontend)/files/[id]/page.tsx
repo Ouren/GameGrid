@@ -269,7 +269,7 @@ export default async function FileDetailPage({ params }: { params: Promise<{ id:
               {versions.slice(0, 50).map((v) => (
                 <TableTr key={v.id}>
                   <TableTd>
-                    <Link className="gg-link" href={`/versions/${v.id}`} data-testid="version-link">
+                    <Link prefetch={false} className="gg-link" href={`/versions/${v.id}`} data-testid="version-link">
                       {assetNames.get(Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)) ?? 'Asset'} v{v.number}
                     </Link>
                   </TableTd>

@@ -182,7 +182,7 @@ export function HistoryList({ url, withFiles = false, emptyText, refresh = 0 }: 
                   <TableTd>
                     {e.file ? (
                       <>
-                        <Link className="gg-link" href={`/files/${e.fileId}`} data-testid="history-file">
+                        <Link prefetch={false} className="gg-link" href={`/files/${e.fileId}`} data-testid="history-file">
                           {e.file.name}
                         </Link>
                         <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>

@@ -558,7 +558,7 @@ export function TrackerCard({ taskId, profiles }: { taskId: number; profiles: Na
         </Group>
         <Hint>
           Connections are in{' '}
-          <Link className="gg-link" href="/settings#h-gh">
+          <Link prefetch={false} className="gg-link" href="/settings#h-gh">
             Settings, Connections, GitHub
           </Link>
           .

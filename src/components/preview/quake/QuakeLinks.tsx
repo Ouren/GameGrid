@@ -15,7 +15,7 @@ export function QuakeLinks({ view }: { view: QuakeLinksView }) {
         <ul style={{ margin: '4px 0', paddingLeft: 18, maxHeight: 160, overflow: 'auto', overflowWrap: 'anywhere' }}>
           {view.links.map((link) => (
             <li key={link.id}>
-              <Link className="gg-link" href={`/files/${link.id}`} data-testid="quake-link">
+              <Link prefetch={false} className="gg-link" href={`/files/${link.id}`} data-testid="quake-link">
                 {link.relPath}
               </Link>
             </li>

@@ -135,25 +135,63 @@ export async function computeLiveTelemetry(
       if (tags?.includes(STALE_TAG)) staleExportCount++
     }
 
-    const fileIds = [...fileMap.keys()]
     const metaByFile = new Map<string, { analyzer: string; data: unknown; error?: string | null }[]>()
-    for (const part of chunked(fileIds, 400)) {
-      const metaRes = await payload.find({
-        collection: 'file-metadata',
-        where: { and: [{ fileRecordId: { in: part } }, { analyzer: { in: METADATA_ANALYZERS } }] },
-        select: { fileRecordId: true, analyzer: true, data: true, error: true },
-        limit: 0,
-        pagination: false,
-        depth: 0,
-      })
-      for (const m of metaRes.docs) {
-        const fid = String(m.fileRecordId)
-        let list = metaByFile.get(fid)
-        if (!list) {
-          list = []
-          metaByFile.set(fid, list)
+    const client = (payload.db as unknown as { client?: { execute?: (q: { sql: string; args: unknown[] }) => Promise<{ rows: Record<string, unknown>[] }> } })?.client
+    let usedSql = false
+    if (client && typeof client.execute === 'function' && sourceIds.length > 0) {
+      try {
+        const srcPlaceholders = sourceIds.map(() => '?').join(',')
+        const anPlaceholders = METADATA_ANALYZERS.map(() => '?').join(',')
+        const qr = await client.execute({
+          sql:
+            `SELECT m.file_record_id AS fid, m.analyzer, m.data, m.error ` +
+            `FROM file_metadata m INNER JOIN files f ON CAST(f.id AS TEXT) = m.file_record_id ` +
+            `WHERE f.source_id IN (${srcPlaceholders}) AND f.status = 'present' AND f.class != 'code' ` +
+            `AND m.analyzer IN (${anPlaceholders})`,
+          args: [...sourceIds, ...METADATA_ANALYZERS],
+        })
+        for (const row of qr.rows) {
+          const fid = String(row.fid)
+          let list = metaByFile.get(fid)
+          if (!list) {
+            list = []
+            metaByFile.set(fid, list)
+          }
+          let parsed: unknown = row.data
+          if (typeof parsed === 'string') {
+            try { parsed = JSON.parse(parsed) } catch { parsed = null }
+          }
+          list.push({
+            analyzer: String(row.analyzer),
+            data: parsed,
+            error: typeof row.error === 'string' ? row.error : null,
+          })
         }
-        list.push({ analyzer: m.analyzer, data: m.data, error: m.error })
+        usedSql = true
+      } catch {
+        metaByFile.clear()
+      }
+    }
+    if (!usedSql) {
+      const fileIds = [...fileMap.keys()]
+      for (const part of chunked(fileIds, 400)) {
+        const metaRes = await payload.find({
+          collection: 'file-metadata',
+          where: { and: [{ fileRecordId: { in: part } }, { analyzer: { in: METADATA_ANALYZERS } }] },
+          select: { fileRecordId: true, analyzer: true, data: true, error: true },
+          limit: 0,
+          pagination: false,
+          depth: 0,
+        })
+        for (const m of metaRes.docs) {
+          const fid = String(m.fileRecordId)
+          let list = metaByFile.get(fid)
+          if (!list) {
+            list = []
+            metaByFile.set(fid, list)
+          }
+          list.push({ analyzer: m.analyzer, data: m.data, error: m.error })
+        }
       }
     }
 

@@ -98,6 +98,7 @@ export default async function OverviewPage() {
       countMap.set(`${String(row.source_id)}:${String(row.class)}`, Number(row.n ?? 0))
     }
   }
+  const protectedIds = classifier?.any && engineFilesMod ? await engineFilesMod.loadProtectedFileIds(payload) : undefined
   const [rows, audits, overviewActions] = await Promise.all([
     Promise.all(
       sources.docs.map(async (s) => {
@@ -113,7 +114,7 @@ export default async function OverviewPage() {
                 return r.totalDocs
               }),
             )
-        const hiddenByClass = classifier?.any && engineFilesMod ? await engineFilesMod.engineHiddenCounts(payload, sid, { classifier }) : {}
+        const hiddenByClass = classifier?.any && engineFilesMod ? await engineFilesMod.engineHiddenCounts(payload, sid, { classifier, protectedIds }) : {}
         return { id: sid, name: s.name, counts: counts.map((n, i) => n - (hiddenByClass[CLASSES[i].value] ?? 0)), hidden: Object.values(hiddenByClass).reduce((a, b) => a + b, 0) }
       }),
     ),
@@ -147,7 +148,7 @@ export default async function OverviewPage() {
           <Group gap="sm" align="center" wrap="wrap">
             <Hint>
               No folders yet.{' '}
-              <Link className="gg-link" href="/sources">
+              <Link prefetch={false} className="gg-link" href="/sources">
                 Add a folder
               </Link>{' '}
               to start.
@@ -172,7 +173,7 @@ export default async function OverviewPage() {
                 {rows.map((r) => (
                   <TableTr key={r.id}>
                     <TableTd>
-                      <Link className="gg-link" href={`/files?c=${encodeURIComponent(`source:is:${r.id}`)}`}>
+                      <Link prefetch={false} className="gg-link" href={`/files?c=${encodeURIComponent(`source:is:${r.id}`)}`}>
                         {r.name}
                       </Link>
                     </TableTd>

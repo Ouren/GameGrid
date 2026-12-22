@@ -121,7 +121,7 @@ export function WaiversPanel({ projectId, titles, version, onChanged }: { projec
                     </Text>
                   </TableTd>
                   <TableTd style={{ overflowWrap: 'anywhere' }}>
-                    <Link className="gg-link" href={`/files/${w.fileId}`}>
+                    <Link prefetch={false} className="gg-link" href={`/files/${w.fileId}`}>
                       {w.path}
                     </Link>
                     {w.active ? null : (

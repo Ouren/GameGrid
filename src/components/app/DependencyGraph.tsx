@@ -516,7 +516,7 @@ export const DependencyGraph = React.memo(function DependencyGraph({
 
             {!fullScreen && (
               <Button
-                component={Link}
+                component={Link} prefetch={false}
                 href={`/graph?fileId=${encodeURIComponent(currentFileId)}`}
                 size="xs"
                 variant="default"
@@ -906,7 +906,7 @@ export const DependencyGraph = React.memo(function DependencyGraph({
                   )}
                   {!selectedNode.missing && selectedNode.fileId !== null && (
                     <Button
-                      component={Link}
+                      component={Link} prefetch={false}
                       href={`/files/${selectedNode.fileId}`}
                       size="xs"
                       variant="default"

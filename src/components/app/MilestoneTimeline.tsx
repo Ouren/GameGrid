@@ -81,7 +81,7 @@ export function MilestoneTimeline({
                       overflow: 'hidden',
                     }}
                   >
-                    <Link
+                    <Link prefetch={false}
                       className="gg-link"
                       href={`/tasks/${t.id}`}
                       style={{
@@ -185,7 +185,7 @@ export function MilestoneTimeline({
                         borderBottom: '1px solid var(--mantine-color-default-border)',
                       }}
                     >
-                      <Link
+                      <Link prefetch={false}
                         href={`/tasks/${t.id}`}
                         title={`${t.title} · ${statusWord(t.status)}${t.startDate ? ` · Start ${t.startDate}` : ''}${t.dueDate ? ` · Due ${t.dueDate}` : ''}`}
                         style={{
@@ -228,7 +228,7 @@ export function MilestoneTimeline({
           </Text>
           <Group gap="xs" wrap="wrap">
             {layout.unscheduled.map((t) => (
-              <Link
+              <Link prefetch={false}
                 key={t.id}
                 href={`/tasks/${t.id}`}
                 style={{ textDecoration: 'none' }}

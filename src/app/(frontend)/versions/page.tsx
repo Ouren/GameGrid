@@ -30,7 +30,35 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
   const res =
     built.empty || !built.where
       ? { docs: [], totalDocs: 0 }
-      : await payload.find({ collection: 'versions', where: built.where, sort: '-id', limit: 200, depth: 1 })
+      : await payload.find({
+          collection: 'versions',
+          where: built.where,
+          sort: '-id',
+          limit: 200,
+          depth: 0,
+          select: { asset: true, number: true, description: true, reviewStatus: true, files: true },
+        })
+  const assetIds = [
+    ...new Set(
+      res.docs
+        .map((v) => (typeof v.asset === 'object' && v.asset !== null ? v.asset.id : v.asset))
+        .filter((id) => id !== null && id !== undefined)
+        .map(Number)
+        .filter(Number.isSafeInteger),
+    ),
+  ]
+  const assetNames = new Map<number, string>()
+  if (assetIds.length > 0) {
+    const assetsRes = await payload.find({
+      collection: 'assets',
+      where: { id: { in: assetIds } },
+      limit: assetIds.length,
+      pagination: false,
+      depth: 0,
+      select: { name: true },
+    })
+    for (const a of assetsRes.docs) assetNames.set(Number(a.id), String(a.name ?? `Asset ${a.id}`))
+  }
 
   return (
     <>
@@ -55,7 +83,7 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
             icon="version"
             testId="versions-filtered-empty"
             action={
-              <Link className="gg-link" href="/versions" data-testid="versions-clear-filters">
+              <Link className="gg-link" prefetch={false} href="/versions" data-testid="versions-clear-filters">
                 Clear filters
               </Link>
             }
@@ -89,9 +117,9 @@ export default async function VersionsPage({ searchParams }: { searchParams: Pro
                 <TableTd>
                   <FileThumb id={firstFileId(v.files)} />
                 </TableTd>
-                <TableTd>{typeof v.asset === 'object' && v.asset ? v.asset.name : `Asset ${v.asset}`}</TableTd>
+                <TableTd>{assetNames.get(Number(typeof v.asset === 'object' && v.asset ? v.asset.id : v.asset)) ?? `Asset ${v.asset}`}</TableTd>
                 <TableTd>
-                  <Link className="gg-link" href={`/versions/${v.id}`} data-testid="version-link">
+                  <Link className="gg-link" prefetch={false} href={`/versions/${v.id}`} data-testid="version-link">
                     v{v.number}
                     {v.description ? ` – ${v.description}` : ''}
                   </Link>

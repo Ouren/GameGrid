@@ -137,7 +137,7 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
               {versions.docs.map((v) => (
                 <TableTr key={v.id} data-testid="asset-version-row">
                   <TableTd>
-                    <Link className="gg-link" href={`/versions/${v.id}`} data-testid="version-link">
+                    <Link prefetch={false} className="gg-link" href={`/versions/${v.id}`} data-testid="version-link">
                       v{v.number}
                       {v.description ? ` – ${v.description}` : ''}
                     </Link>
@@ -190,7 +190,7 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
               const lock = vcsLocks.get(Number(f.id))
               return (
                 <li key={f.id}>
-                  <Link className="gg-link" href={`/files/${f.id}`}>
+                  <Link prefetch={false} className="gg-link" href={`/files/${f.id}`}>
                     {f.name}
                   </Link>{' '}
                   {lock ? (

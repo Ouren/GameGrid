@@ -36,6 +36,6 @@ export function TypeIcon({ type, name, hint, size = 16 }: { type: string; name?:
   const group = typeGroup(type, name, hint)
   return (
     // eslint-disable-next-line @next/next/no-img-element -- a small bundled static icon; next/image adds nothing here
-    <img src={ICONS[group].src} alt="" aria-hidden="true" width={size} height={size} data-testid="type-icon" data-group={group} className="gg-icon" style={{ width: size, height: size, flex: `0 0 ${size}px`, display: 'inline-block', verticalAlign: 'middle' }} />
+    <img src={ICONS[group].src} alt="" aria-hidden="true" decoding="async" width={size} height={size} data-testid="type-icon" data-group={group} className="gg-icon" style={{ width: size, height: size, flex: `0 0 ${size}px`, display: 'inline-block', verticalAlign: 'middle' }} />
   )
 }

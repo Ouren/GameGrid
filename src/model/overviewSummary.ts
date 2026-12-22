@@ -49,7 +49,8 @@ export async function loadOverviewActions(
           sort: '-id',
           limit: 6,
           pagination: false,
-          depth: 1,
+          depth: 0,
+          select: { asset: true, number: true, reviewStatus: true, step: true },
         }),
     opts?.hasPlaylists === false
       ? Promise.resolve({ docs: [] })
@@ -63,8 +64,33 @@ export async function loadOverviewActions(
         }),
   ])
 
+  const assetIds = [
+    ...new Set(
+      (versionsRes.docs as unknown as Record<string, unknown>[])
+        .map((v) => (typeof v.asset === 'object' && v.asset !== null ? (v.asset as { id?: unknown }).id : v.asset))
+        .filter((id) => id !== null && id !== undefined)
+        .map(Number)
+        .filter(Number.isSafeInteger),
+    ),
+  ]
+  const assetById = new Map<number, { name?: unknown; assetType?: unknown }>()
+  if (assetIds.length > 0) {
+    const aRes = await payload.find({
+      collection: 'assets',
+      where: { id: { in: assetIds } },
+      limit: assetIds.length,
+      pagination: false,
+      depth: 0,
+      select: { name: true, assetType: true },
+    })
+    for (const a of aRes.docs as unknown as Record<string, unknown>[]) {
+      assetById.set(Number(a.id), { name: a.name, assetType: a.assetType })
+    }
+  }
+
   const needsReview: OverviewReviewItem[] = (versionsRes.docs as unknown as Record<string, unknown>[]).map((v) => {
-    const asset = v.asset && typeof v.asset === 'object' ? (v.asset as Record<string, unknown>) : null
+    const aid = Number(typeof v.asset === 'object' && v.asset !== null ? (v.asset as { id?: unknown }).id : v.asset)
+    const asset = assetById.get(aid) ?? null
     const rawReview = String(v.reviewStatus ?? 'pending')
     const reviewStatus =
       rawReview === 'needs-changes' || rawReview === 'approved' ? rawReview : 'pending'

@@ -13,7 +13,7 @@ export default function NotFound() {
         icon="audit"
         testId="not-found"
         action={
-          <Link className="gg-link" href="/">
+          <Link prefetch={false} className="gg-link" href="/">
             Back to Overview
           </Link>
         }

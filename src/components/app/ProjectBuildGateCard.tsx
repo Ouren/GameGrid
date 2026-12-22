@@ -139,7 +139,7 @@ export function ProjectBuildGateCard({ gate, projectName }: { gate: ProjectBuild
                 return (
                   <TableTr key={lvl.id} data-testid={`build-gate-level-${lvl.id}`}>
                     <TableTd>
-                      <Link className="gg-link" href={`/readiness?level=${lvl.id}`}>
+                      <Link prefetch={false} className="gg-link" href={`/readiness?level=${lvl.id}`}>
                         {lvl.relPath}
                       </Link>
                     </TableTd>
@@ -173,7 +173,7 @@ export function ProjectBuildGateCard({ gate, projectName }: { gate: ProjectBuild
               {gate.latestAuditAlerts.map((a) => (
                 <Badge
                   key={a.auditId}
-                  component={Link}
+                  component={Link} prefetch={false}
                   href={`/audits?audit=${encodeURIComponent(a.auditId)}`}
                   variant="light"
                   color={a.errors > 0 ? 'red' : 'yellow'}

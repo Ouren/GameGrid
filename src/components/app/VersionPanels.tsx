@@ -93,14 +93,14 @@ export function ReviewPanel({ versionId, status, createTaskDefault = true, onGit
             {made !== null && !msg.bad ? (
               <>
                 {' '}
-                <Link className="gg-link" href={`/tasks/${made}`} data-testid="review-task-link">
+                <Link prefetch={false} className="gg-link" href={`/tasks/${made}`} data-testid="review-task-link">
                   Open the new task
                 </Link>
                 {onGithub ? (
                   <>
                     {' '}
                     {/* Nothing is created here: the task's own Create on GitHub shows what goes, and asks to confirm. */}
-                    <Link className="gg-link" href={`/tasks/${made}`} aria-label="Create on GitHub: open the new task to create its issue" data-testid="review-task-create">
+                    <Link prefetch={false} className="gg-link" href={`/tasks/${made}`} aria-label="Create on GitHub: open the new task to create its issue" data-testid="review-task-create">
                       Create on GitHub…
                     </Link>
                   </>

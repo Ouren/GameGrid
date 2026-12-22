@@ -132,7 +132,7 @@ export function ProfileFoot() {
   if (!name) return null
   return (
     <Tip label="Profiles are in Settings">
-      <Link href="/settings#h-prof" className="gg-profilefoot" data-testid="profile-foot">
+      <Link prefetch={false} href="/settings#h-prof" className="gg-profilefoot" data-testid="profile-foot">
         <GameIcon name="person" size={16} />
         <span>
           Profile: <b data-testid="profile-foot-name">{name}</b>

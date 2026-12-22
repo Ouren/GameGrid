@@ -308,7 +308,7 @@ export function NewVersionForm({ assetId, nextVersionNumber, latestVersion, asse
         <Alert color={msg.bad ? 'red' : 'green'} role={msg.bad ? 'alert' : 'status'} data-testid={msg.bad ? 'new-version-error' : 'new-version-status'}>
           {msg.text}{' '}
           {msg.versionId ? (
-            <Link className="gg-link" href={`/versions/${msg.versionId}`} data-testid="new-version-created-link">
+            <Link prefetch={false} className="gg-link" href={`/versions/${msg.versionId}`} data-testid="new-version-created-link">
               Open v{msg.createdNumber ?? nextVersionNumber}
             </Link>
           ) : null}

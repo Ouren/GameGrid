@@ -78,13 +78,13 @@ export function ClassicStatusBar() {
       <div className="gg-classic-status-pane gg-classic-status-links">
         {pinnedCount > 0 ? (
           <>
-            <Link href="/" className="gg-classic-status-link" data-testid="classic-status-pinned">
+            <Link prefetch={false} href="/" className="gg-classic-status-link" data-testid="classic-status-pinned">
               {pinnedCount} pinned
             </Link>
             <span aria-hidden="true">·</span>
           </>
         ) : null}
-        <Link href="/settings#h-tools" className="gg-classic-status-link">
+        <Link prefetch={false} href="/settings#h-tools" className="gg-classic-status-link">
           My tools
         </Link>
         <span aria-hidden="true">·</span>

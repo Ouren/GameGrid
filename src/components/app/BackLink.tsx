@@ -23,7 +23,7 @@ export function BackLink({ list, label }: { list: string; label: string }) {
     () => list,
   )
   return (
-    <Link
+    <Link prefetch={false}
       className="gg-back"
       href={href}
       data-testid="back-link"

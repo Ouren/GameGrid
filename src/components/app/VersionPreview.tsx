@@ -222,7 +222,7 @@ export function VersionPreview({
 
       <Group justify="space-between" align="center" gap="sm" wrap="wrap">
         <Group gap="xs" wrap="wrap" align="baseline" style={{ minWidth: 0 }}>
-          <Link className="gg-link" href={`/files/${active.id}`} data-testid="version-preview-active-link">
+          <Link prefetch={false} className="gg-link" href={`/files/${active.id}`} data-testid="version-preview-active-link">
             {active.name}
           </Link>
           <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
@@ -243,7 +243,7 @@ export function VersionPreview({
               {showCompare ? `Exit compare (v${active.previous.versionNumber})` : `Compare with v${active.previous.versionNumber}`}
             </Button>
             {showCompare ? (
-              <Link
+              <Link prefetch={false}
                 className="gg-link"
                 href={compareHref(active.previous.fileId, active.id, { va: active.previous.versionId, vb: versionId })}
                 data-testid="version-preview-compare-full"

@@ -8,7 +8,7 @@
 import type { Payload, Where } from 'payload'
 
 import { withoutFolding } from '../lib/engineFiles'
-import { engineHiddenIds, loadEngineClassifier } from '../model/engineFiles'
+import { engineHiddenIds, loadEngineClassifier, loadProtectedFileIds } from '../model/engineFiles'
 
 export const HISTORY_TYPES = ['added', 'changed', 'moved', 'removed', 'restored'] as const
 export type HistoryType = (typeof HISTORY_TYPES)[number]
@@ -70,7 +70,7 @@ function pageParams(q: URLSearchParams): { limit: number; before: number | null 
 /** Everything older than the cursor event. The first clause is the range the index can seek to. */
 async function olderThan(payload: Payload, before: number | null): Promise<Where[]> {
   if (before === null) return []
-  const found = await payload.find({ collection: 'file-events', where: { id: { equals: before } }, select: { at: true }, limit: 1, depth: 0 })
+  const found = await payload.find({ collection: 'file-events', where: { id: { equals: before } }, select: { at: true }, limit: 1, pagination: false, depth: 0 })
   const at = found.docs[0]?.at
   if (!at) throw new BadQuery('before must be an event id')
   return [{ at: { less_than_equal: at } }, { or: [{ at: { less_than: at } }, { id: { less_than: before } }] }]
@@ -82,6 +82,7 @@ async function findPage(payload: Payload, where: Where[], limit: number) {
     ...(where.length ? { where: { and: where } } : {}),
     sort: ['-at', '-id'],
     limit: limit + 1, // one extra says whether there is an older page
+    pagination: false,
     depth: 0,
   })
   const docs = found.docs.slice(0, limit)
@@ -155,6 +156,7 @@ export function handleRecentHistory(payload: Payload, req: Request): Promise<Res
     if (engine !== null && engine !== 'hide' && engine !== 'show') throw new BadQuery('engine must be hide or show')
     // A sprite's frame images are folded into the sprite in the Files list; a change to one still shows here.
     const classifier = engine === 'hide' ? withoutFolding(await loadEngineClassifier(payload)) : null
+    const protectedIds = classifier?.any ? await loadProtectedFileIds(payload) : undefined
 
     const out: RecentEvent[] = []
     let cursor = before
@@ -171,7 +173,7 @@ export function handleRecentHistory(payload: Payload, req: Request): Promise<Res
         ? await engineHiddenIds(
             payload,
             files.map((f) => ({ id: f.id, sourceId: String(f.sourceId), relPath: String(f.relPath) })),
-            { classifier },
+            { classifier, protectedIds },
           )
         : new Set<string>()
       for (const d of page.docs) {

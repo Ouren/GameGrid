@@ -30,7 +30,7 @@ export default async function WorkspaceGraphPage({
         title="Dependency graph"
         hint={`Explore upstream impact and downstream links across indexed files in ${project.name}.`}
       >
-        <Link className="gg-link" href="/files">
+        <Link prefetch={false} className="gg-link" href="/files">
           Back to files
         </Link>
       </PageHeader>

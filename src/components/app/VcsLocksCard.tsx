@@ -76,7 +76,7 @@ export function VcsLocksCard({ projectId }: { projectId: number }) {
             style={{ padding: '4px 0', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
           >
             {lock.fileId != null ? (
-              <Link className="gg-link" href={`/files/${lock.fileId}`} style={{ fontWeight: 500 }}>
+              <Link prefetch={false} className="gg-link" href={`/files/${lock.fileId}`} style={{ fontWeight: 500 }}>
                 {lock.relPath}
               </Link>
             ) : (

@@ -189,13 +189,22 @@ export async function loadDependencyGraph(
     let frontier = [rootId]
     for (let hop = 1; hop <= maxDepth && frontier.length > 0 && !truncated; hop++) {
       const incoming = await incomingForMany(payload, frontier, { excludeKinds: SIDECAR_KINDS })
+      const candidateCap = Math.max(0, maxNodes - totalNodes()) + 25
       const candidateIds = new Set<string>()
+      let candidateOverflow = false
       for (const targetId of frontier) {
         for (const edge of incoming.get(targetId) ?? []) {
           const srcId = String(edge.sourceFileId)
-          if (!knownRecords.has(srcId)) candidateIds.add(srcId)
+          if (knownRecords.has(srcId)) continue
+          if (candidateIds.size >= candidateCap) {
+            candidateOverflow = true
+            break
+          }
+          candidateIds.add(srcId)
         }
+        if (candidateOverflow) break
       }
+      if (candidateOverflow) truncated = true
       if (candidateIds.size > 0) {
         const fetched = await loadFileRecords(payload, [...candidateIds])
         for (const id of candidateIds) {

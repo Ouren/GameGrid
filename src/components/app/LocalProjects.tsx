@@ -328,7 +328,7 @@ export function LocalProjects() {
           <Button type="submit" size="compact-md" variant="default" loading={pending} data-testid="project-create">
             Create and switch
           </Button>
-          <Button component={Link} href="/setup?mode=new-project" size="compact-md" variant="subtle" data-testid="project-new-wizard">
+          <Button component={Link} prefetch={false} href="/setup?mode=new-project" size="compact-md" variant="subtle" data-testid="project-new-wizard">
             New project wizard…
           </Button>
           <LoadDemoButton size="compact-md" variant="subtle" testId="project-load-demo" onLoaded={load} />
@@ -339,7 +339,7 @@ export function LocalProjects() {
           {msg?.text ?? ''}
         </Text>
         {justCreated ? (
-          <Link href="/setup?mode=project-setup" className="gg-link" style={{ fontSize: 13 }} data-testid="project-post-create-setup">
+          <Link prefetch={false} href="/setup?mode=project-setup" className="gg-link" style={{ fontSize: 13 }} data-testid="project-post-create-setup">
             Set up folders &amp; GitHub issues
           </Link>
         ) : null}

@@ -69,7 +69,7 @@ export function SceneBreakdownCard({ breakdown }: { breakdown: SceneBreakdownRes
                 <TableTr key={`${item.targetPath}:${idx}`} data-testid="scene-breakdown-row" data-status={item.status}>
                   <TableTd>
                     {item.fileId ? (
-                      <Link className="gg-link" href={`/files/${item.fileId}`}>
+                      <Link prefetch={false} className="gg-link" href={`/files/${item.fileId}`}>
                         {item.name}
                       </Link>
                     ) : (
@@ -88,7 +88,7 @@ export function SceneBreakdownCard({ breakdown }: { breakdown: SceneBreakdownRes
                     <Stack gap={2}>
                       <Text size="xs">{item.reason}</Text>
                       {item.latestVersionId && item.latestVersionNumber ? (
-                        <Link className="gg-link" href={`/versions/${item.latestVersionId}`} style={{ fontSize: 12 }}>
+                        <Link prefetch={false} className="gg-link" href={`/versions/${item.latestVersionId}`} style={{ fontSize: 12 }}>
                           Open v{item.latestVersionNumber}
                         </Link>
                       ) : null}

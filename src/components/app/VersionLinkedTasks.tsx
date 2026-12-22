@@ -85,7 +85,7 @@ export function VersionLinkedTasks({ versionId, reviewStatus }: { versionId: num
             return (
               <li key={t.id} data-testid="version-task-row">
                 <Group gap={6} wrap="wrap">
-                  <Link className="gg-link" href={`/tasks/${t.id}`} style={{ overflowWrap: 'anywhere' }}>
+                  <Link prefetch={false} className="gg-link" href={`/tasks/${t.id}`} style={{ overflowWrap: 'anywhere' }}>
                     {t.title}
                   </Link>
                   <Text size="xs">{statusWord(t.status)}</Text>
@@ -100,7 +100,7 @@ export function VersionLinkedTasks({ versionId, reviewStatus }: { versionId: num
                     </Text>
                   ) : null}
                   {t.canCreate ? (
-                    <Link className="gg-link" href={`/tasks/${t.id}`} aria-label={`Create on GitHub: open ${t.title} to create its issue`} data-testid="version-task-create">
+                    <Link prefetch={false} className="gg-link" href={`/tasks/${t.id}`} aria-label={`Create on GitHub: open ${t.title} to create its issue`} data-testid="version-task-create">
                       Create on GitHub…
                     </Link>
                   ) : null}

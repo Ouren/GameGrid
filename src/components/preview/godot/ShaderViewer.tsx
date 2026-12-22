@@ -545,7 +545,7 @@ export function ShaderViewer({
           {source.linkedMaterials.map((m, idx) => (
             <span key={String(m.id)}>
               {idx > 0 ? ', ' : ''}
-              <Link className="gg-link" href={`/files/${m.id}`}>
+              <Link prefetch={false} className="gg-link" href={`/files/${m.id}`}>
                 {m.name}
               </Link>
             </span>

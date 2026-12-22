@@ -911,7 +911,7 @@ export function FileBrowser() {
                   Clear search and filters
                 </Button>
               ) : (
-                <Button component={Link} href="/sources" variant="default" size="compact-md" data-testid="files-empty-sources">
+                <Button component={Link} prefetch={false} href="/sources" variant="default" size="compact-md" data-testid="files-empty-sources">
                   Add a folder in Sources
                 </Button>
               )
@@ -952,6 +952,22 @@ export function FileBrowser() {
     </div>
   )
 
+  const inspectorHint = useMemo(
+    () =>
+      activeRow
+        ? {
+            id: activeRow.id,
+            name: activeRow.name,
+            relPath: activeRow.relPath,
+            assetType: activeRow.assetType,
+            ext: activeRow.ext,
+            kindHint: activeRow.kindHint,
+          }
+        : null,
+    [activeRow],
+  )
+  const closeInspector = useCallback(() => setInspectorOpen(false), [])
+
   const mainContent = (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'row', minWidth: 0, minHeight: 0, position: 'relative' }}>
       <div style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -960,20 +976,9 @@ export function FileBrowser() {
       {inspectorOpen ? (
         <FileBrowserInspector
           fileId={activeRow?.id ?? null}
-          hint={
-            activeRow
-              ? {
-                  id: activeRow.id,
-                  name: activeRow.name,
-                  relPath: activeRow.relPath,
-                  assetType: activeRow.assetType,
-                  ext: activeRow.ext,
-                  kindHint: activeRow.kindHint,
-                }
-              : null
-          }
+          hint={inspectorHint}
           sizeMode={sizeMode}
-          onClose={() => setInspectorOpen(false)}
+          onClose={closeInspector}
           onOpenFull={opened}
           onMutated={refreshQuiet}
         />

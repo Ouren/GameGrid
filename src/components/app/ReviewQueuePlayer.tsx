@@ -499,7 +499,7 @@ export function ReviewQueuePlayer({
           icon="version"
           testId="review-queue-empty"
           action={
-            <Button component={Link} href="/review" variant="default" size="sm">
+            <Button component={Link} prefetch={false} href="/review" variant="default" size="sm">
               Back to queues
             </Button>
           }
@@ -515,7 +515,7 @@ export function ReviewQueuePlayer({
       {/* Top screening-room transport header */}
       <Group justify="space-between" align="center" wrap="wrap" gap="xs">
         <Group gap="xs" wrap="wrap" align="center">
-          <Button component={Link} href="/review" size="compact-sm" variant="subtle">
+          <Button component={Link} prefetch={false} href="/review" size="compact-sm" variant="subtle">
             ← Queues
           </Button>
           <Title order={1} size="h4">
@@ -637,7 +637,7 @@ export function ReviewQueuePlayer({
                     {item.assetName} v{item.versionNumber}
                   </Text>
                   <ReviewBadge status={item.reviewStatus} testId="review-item-badge" />
-                  <Link className="gg-link" href={`/versions/${item.versionId}`} style={{ fontSize: 12 }}>
+                  <Link prefetch={false} className="gg-link" href={`/versions/${item.versionId}`} style={{ fontSize: 12 }}>
                     Open version page
                   </Link>
                 </Group>

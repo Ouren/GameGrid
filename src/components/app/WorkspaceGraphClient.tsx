@@ -1,7 +1,7 @@
 'use client'
 
 import { Badge, Box, Button, Group, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
-import React, { useMemo, useState } from 'react'
+import React, { useDeferredValue, useMemo, useState } from 'react'
 
 import { DependencyGraph } from '@/components/app/DependencyGraph'
 
@@ -34,6 +34,8 @@ export function WorkspaceGraphClient({
       : (files[0]?.id ?? null),
   )
   const [query, setQuery] = useState('')
+  const deferredQuery = useDeferredValue(query)
+  const [visibleLimit, setVisibleLimit] = useState(100)
   const hasConnected = useMemo(() => files.some((f) => f.totalRefs > 0), [files])
   const hasUnconnected = useMemo(() => files.some((f) => f.totalRefs === 0), [files])
   const [scope, setScope] = useState<'all' | 'connected'>(hasConnected ? 'connected' : 'all')
@@ -46,7 +48,7 @@ export function WorkspaceGraphClient({
         : (files[0]?.id ?? null)
 
   const filteredFiles = useMemo(() => {
-    const q = query.trim().toLowerCase()
+    const q = deferredQuery.trim().toLowerCase()
     return files.filter((file) => {
       if (effectiveScope === 'connected' && file.totalRefs === 0 && file.id !== effectiveSelectedFileId) return false
       if (!q) return true
@@ -56,7 +58,17 @@ export function WorkspaceGraphClient({
         file.assetType.toLowerCase().includes(q)
       )
     })
-  }, [files, query, effectiveScope, effectiveSelectedFileId])
+  }, [files, deferredQuery, effectiveScope, effectiveSelectedFileId])
+
+  const shownFiles = useMemo(() => {
+    if (filteredFiles.length <= visibleLimit) return filteredFiles
+    const slice = filteredFiles.slice(0, visibleLimit)
+    if (effectiveSelectedFileId && !slice.some((f) => f.id === effectiveSelectedFileId)) {
+      const active = filteredFiles.find((f) => f.id === effectiveSelectedFileId)
+      if (active) return [active, ...slice]
+    }
+    return slice
+  }, [filteredFiles, visibleLimit, effectiveSelectedFileId])
 
   const activeFile = useMemo(
     () => (effectiveSelectedFileId ? files.find((f) => f.id === effectiveSelectedFileId) ?? null : null),
@@ -147,7 +159,7 @@ export function WorkspaceGraphClient({
               No files match this filter.
             </Text>
           ) : (
-            filteredFiles.map((file) => {
+            shownFiles.map((file) => {
               const isActive = file.id === effectiveSelectedFileId
               return (
                 <button
@@ -193,6 +205,18 @@ export function WorkspaceGraphClient({
               )
             })
           )}
+          {filteredFiles.length > shownFiles.length ? (
+            <Button
+              type="button"
+              variant="subtle"
+              size="compact-xs"
+              mt={4}
+              data-testid="workspace-graph-show-more"
+              onClick={() => setVisibleLimit((n) => n + 100)}
+            >
+              Show more ({filteredFiles.length - shownFiles.length} remaining)
+            </Button>
+          ) : null}
         </Stack>
       </Stack>
 

@@ -180,7 +180,7 @@ export function AssetsTable({
                   <FileThumb id={a.thumbFileId} />
                 </TableTd>
                 <TableTd>
-                  <Link className="gg-link" href={`/assets/${a.id}`} data-testid="asset-link">
+                  <Link prefetch={false} className="gg-link" href={`/assets/${a.id}`} data-testid="asset-link">
                     {a.name}
                   </Link>
                 </TableTd>

@@ -19,7 +19,7 @@ export function TaskMiniList({ tasks, total, empty, testId, today }: { tasks: Mi
       <ul data-testid={testId} style={{ margin: 0, paddingLeft: 18 }}>
         {tasks.map((t) => (
           <li key={t.id} style={{ overflowWrap: 'anywhere' }}>
-            <Link className="gg-link" href={`/tasks/${t.id}`}>
+            <Link prefetch={false} className="gg-link" href={`/tasks/${t.id}`}>
               {t.title}
             </Link>{' '}
             <Text span size="sm">

@@ -9,7 +9,7 @@ import { TelemetryCard } from '@/components/app/TelemetryCard'
 import { getRequestProject, projectHasFolders } from '@/runtime/workspaceContext'
 import { getAppPayload } from '@/lib/getAppPayload'
 import { evaluateProjectBuildGate } from '@/model/buildGate'
-import { evaluateLevelReadiness, listProjectLevels } from '@/model/readiness'
+import { createLevelReadinessContext, evaluateLevelReadiness, listProjectLevels, type LevelReadinessReport } from '@/model/readiness'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,10 +36,16 @@ export default async function ReadinessPage({
   const levels = await listProjectLevels(payload, project.id)
   const chosenId = sp.level ? Number(sp.level) : undefined
   const chosen = (chosenId && levels.find((l) => l.id === chosenId)) || levels[0] || null
-  const [report, buildGate] = await Promise.all([
-    chosen ? evaluateLevelReadiness(payload, project.id, chosen.id) : Promise.resolve(null),
-    levels.length > 0 ? evaluateProjectBuildGate(payload, project.id) : Promise.resolve(null),
-  ])
+  const sharedReadiness = levels.length > 0 ? await createLevelReadinessContext(payload, project.id) : undefined
+  const reportsByLevelId = new Map<number, LevelReadinessReport | null>()
+  const buildGate = levels.length > 0
+    ? await evaluateProjectBuildGate(payload, project.id, { levels, sharedReadiness, reportsByLevelId })
+    : null
+  const report = chosen
+    ? reportsByLevelId.has(chosen.id)
+      ? (reportsByLevelId.get(chosen.id) ?? null)
+      : await evaluateLevelReadiness(payload, project.id, chosen.id, sharedReadiness)
+    : null
 
   return (
     <>

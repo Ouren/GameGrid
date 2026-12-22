@@ -65,7 +65,7 @@ export function NamingSection({ view }: { view: NamingView }) {
           ) : null}
         </Stack>
       )}
-      <Button component={Link} href="/settings#h-naming" variant="subtle" size="compact-sm" mt={4}>
+      <Button component={Link} prefetch={false} href="/settings#h-naming" variant="subtle" size="compact-sm" mt={4}>
         Naming rules
       </Button>
     </section>

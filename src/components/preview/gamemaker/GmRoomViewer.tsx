@@ -616,7 +616,7 @@ export function GmRoomViewer({
         >
           <strong>{selected.kind === 'instance' ? selected.objectName : selected.name}</strong>
           {selected.objectFileId !== undefined && (
-            <Link className="gg-link" href={`/files/${selected.objectFileId}`}>
+            <Link prefetch={false} className="gg-link" href={`/files/${selected.objectFileId}`}>
               Open object
             </Link>
           )}

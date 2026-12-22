@@ -35,7 +35,7 @@ export function MyTasksCard({ buckets }: { buckets: MyBuckets }) {
       <div className="gg-tiles">
         {BUCKETS.map((b) => (
           // The count stays the last text in the tile: the link reads "Overdue: 3".
-          <Link key={b.key} href={b.href} className={`gg-tile${b.key === 'overdue' && buckets[b.key].count > 0 ? ' gg-tile-alert' : ''}`} style={{ color: 'inherit', textDecoration: 'none' }} data-testid={`my-tasks-count-${b.key}`}>
+          <Link prefetch={false} key={b.key} href={b.href} className={`gg-tile${b.key === 'overdue' && buckets[b.key].count > 0 ? ' gg-tile-alert' : ''}`} style={{ color: 'inherit', textDecoration: 'none' }} data-testid={`my-tasks-count-${b.key}`}>
             <span className="gg-tile-label">
               <span aria-hidden="true">{b.glyph} </span>
               {b.title}:
@@ -45,7 +45,7 @@ export function MyTasksCard({ buckets }: { buckets: MyBuckets }) {
         ))}
       </div>
       <Text size="sm" mt="xs">
-        <Link className="gg-link" href="/tasks/mine">
+        <Link prefetch={false} className="gg-link" href="/tasks/mine">
           Open My tasks
         </Link>
       </Text>

@@ -130,8 +130,8 @@ export function FilePicker({ files, onChange, error }: { files: TaskFile[]; onCh
         {files.map((f) => (
           <li key={f.id} data-testid="task-file" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0' }}>
             {/* eslint-disable-next-line @next/next/no-img-element -- local thumbnail route */}
-            <img src={`/files/${f.id}/thumbnail`} alt="" width={40} height={40} loading="lazy" style={{ objectFit: 'contain' }} onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
-            <Link className="gg-link" href={`/files/${f.id}`} style={{ overflowWrap: 'anywhere' }}>
+            <img src={`/files/${f.id}/thumbnail`} alt="" width={40} height={40} loading="lazy" decoding="async" style={{ objectFit: 'contain' }} onError={(e) => (e.currentTarget.style.visibility = 'hidden')} />
+            <Link className="gg-link" prefetch={false} href={`/files/${f.id}`} style={{ overflowWrap: 'anywhere' }}>
               {f.relPath}
             </Link>
             <Button type="button" size="compact-sm" variant="subtle" aria-label={`Unlink ${f.name}`} onClick={() => onChange(files.filter((x) => x.id !== f.id))}>
@@ -476,7 +476,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
             {note('assignees')}
             {unmatchedLine ? (
               <p className="gg-fnote" data-testid="note-assignees-unmatched">
-                {unmatchedLine} Match them in <Link className="gg-link" href="/settings#h-gh">GitHub users and profiles</Link>.
+                {unmatchedLine} Match them in <Link prefetch={false} className="gg-link" href="/settings#h-gh">GitHub users and profiles</Link>.
               </p>
             ) : null}
           </div>
@@ -503,7 +503,7 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
                       onMade={(l) => (setMadeLabels((m) => [...m, l]), tickLabel(l.id))}
                     />
                     <Text size="xs" c="dimmed">
-                      Manage labels in <Link className="gg-link" href="/settings#h-tasks">Settings</Link>.
+                      Manage labels in <Link prefetch={false} className="gg-link" href="/settings#h-tasks">Settings</Link>.
                     </Text>
                   </>
                 }
@@ -565,12 +565,12 @@ export function TaskDetail({ task, options, defs }: { task: TaskDetailData; opti
           ) : null}
           <Group gap="sm">
             {task.assetId ? (
-              <Link className="gg-link" href={`/assets/${task.assetId}`} data-testid="task-link">
+              <Link prefetch={false} className="gg-link" href={`/assets/${task.assetId}`} data-testid="task-link">
                 Open the asset
               </Link>
             ) : null}
             {task.versionId ? (
-              <Link className="gg-link" href={`/versions/${task.versionId}`} data-testid="task-link">
+              <Link prefetch={false} className="gg-link" href={`/versions/${task.versionId}`} data-testid="task-link">
                 Open the version
               </Link>
             ) : null}

@@ -31,7 +31,11 @@ export function OverviewRefresh({ seen, audits }: { seen: string; audits?: { pro
     asked.current.audits = null
   }, [audits?.seen])
 
+  const inflight = useRef(false)
+  const pendingEvent = useRef<ReturnType<typeof setTimeout> | null>(null)
   const check = useCallback(async () => {
+    if (inflight.current) return
+    inflight.current = true
     try {
       const read = async (url: string): Promise<unknown> => {
         const res = await fetch(url, { cache: 'no-store' })
@@ -51,6 +55,8 @@ export function OverviewRefresh({ seen, audits }: { seen: string; audits?: { pro
       if (list?.audits) ask('audits', auditSignature(list.audits), watched.seen)
     } catch {
       // The row's own status says that the server cannot be read; the next check tries again.
+    } finally {
+      inflight.current = false
     }
   }, [router])
 
@@ -60,11 +66,17 @@ export function OverviewRefresh({ seen, audits }: { seen: string; audits?: { pro
     return () => {
       clearTimeout(first)
       clearInterval(t)
+      if (pendingEvent.current) clearTimeout(pendingEvent.current)
     }
   }, [check])
 
   useRuntimeEvents((e) => {
-    if (e.name === 'sourceStatus' || e.name === 'reconnected') void check()
+    if (e.name !== 'sourceStatus' && e.name !== 'reconnected') return
+    if (pendingEvent.current) clearTimeout(pendingEvent.current)
+    pendingEvent.current = setTimeout(() => {
+      pendingEvent.current = null
+      void check()
+    }, 300)
   })
   return null
 }

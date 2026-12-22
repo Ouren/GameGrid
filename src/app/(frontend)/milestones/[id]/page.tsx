@@ -130,7 +130,7 @@ export default async function MilestonePage({ params }: { params: Promise<{ id: 
           </Text>
         )}
       </section>
-      <Link className="gg-link" href={`/tasks?c=${encodeURIComponent(`milestone:is:${m.id}`)}`} data-testid="milestone-all-tasks">
+      <Link prefetch={false} className="gg-link" href={`/tasks?c=${encodeURIComponent(`milestone:is:${m.id}`)}`} data-testid="milestone-all-tasks">
         Show all its tasks
       </Link>
       <section aria-labelledby="mt-h" style={{ marginTop: 16 }}>

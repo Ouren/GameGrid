@@ -88,11 +88,11 @@ export function PbrSetCard({
             <Alert color="green" variant="light" p="xs" data-testid="pbr-create-asset-result">
               <Text size="xs">
                 Created asset &ldquo;{pbrSet.stem}&rdquo; (v1).{' '}
-                <Link className="gg-link" href={`/versions/${createResult.versionId}`}>
+                <Link prefetch={false} className="gg-link" href={`/versions/${createResult.versionId}`}>
                   Open version
                 </Link>{' '}
                 ·{' '}
-                <Link className="gg-link" href={`/assets/${createResult.assetId}`}>
+                <Link prefetch={false} className="gg-link" href={`/assets/${createResult.assetId}`}>
                   Open asset
                 </Link>
               </Text>
@@ -139,7 +139,7 @@ export function PbrSetCard({
                         {m.name} (this file)
                       </Text>
                     ) : (
-                      <Link className="gg-link" href={`/files/${m.fileId}`}>
+                      <Link prefetch={false} className="gg-link" href={`/files/${m.fileId}`}>
                         {m.name}
                       </Link>
                     )}

@@ -64,10 +64,10 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
           testId="compare-missing"
           action={
             <Group gap="sm">
-              <Link className="gg-link" href="/files">
+              <Link prefetch={false} className="gg-link" href="/files">
                 Files
               </Link>
-              <Link className="gg-link" href="/versions">
+              <Link prefetch={false} className="gg-link" href="/versions">
                 Versions
               </Link>
             </Group>
@@ -95,7 +95,7 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
       'Name',
       (s) => (
         <>
-          <Link className="gg-link" href={`/files/${s.id}`}>
+          <Link prefetch={false} className="gg-link" href={`/files/${s.id}`}>
             {s.file.name}
           </Link>
           <Text size="xs" c="dimmed">
@@ -108,7 +108,7 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
       'Version',
       (s) =>
         s.version ? (
-          <Link className="gg-link" href={`/versions/${s.version.id}`}>
+          <Link prefetch={false} className="gg-link" href={`/versions/${s.version.id}`}>
             {s.versionName}
           </Link>
         ) : (
@@ -123,7 +123,7 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
   return (
     <Stack gap="lg" data-testid="compare-page">
       <PageHeader icon="compare" title="Compare" hint="Compare two files and their analysis values side by side.">
-        <Link className="gg-link" href={compareHref(b.id, a.id, { va: b.chosen, vb: a.chosen })} data-testid="compare-swap">
+        <Link prefetch={false} className="gg-link" href={compareHref(b.id, a.id, { va: b.chosen, vb: a.chosen })} data-testid="compare-swap">
           Swap A and B
         </Link>
       </PageHeader>

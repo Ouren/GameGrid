@@ -35,7 +35,7 @@ export default async function MilestonesPage() {
       {remote.connection ? null : (
         <Text size="sm" c="dimmed" mb="sm" data-testid="milestones-no-connection">
           No GitHub connection in this project — milestones stay local to GameGrid (
-          <Link className="gg-link" href="/settings#h-gh">
+          <Link prefetch={false} className="gg-link" href="/settings#h-gh">
             GitHub settings
           </Link>
           ).
@@ -59,7 +59,7 @@ export default async function MilestonesPage() {
             {rows.map((m) => (
               <TableTr key={m.id} data-testid="milestone-row">
                 <TableTd style={{ overflowWrap: 'anywhere' }}>
-                  <Link className="gg-link" href={`/milestones/${m.id}`}>
+                  <Link prefetch={false} className="gg-link" href={`/milestones/${m.id}`}>
                     {m.title}
                   </Link>
                 </TableTd>

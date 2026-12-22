@@ -20,7 +20,7 @@ function UseItem({ row }: { row: UsesRow }) {
       <TableTd style={CELL}>
         {present ? (
           <>
-            <Link className="gg-link" href={`/files/${row.target!.id}`}>
+            <Link prefetch={false} className="gg-link" href={`/files/${row.target!.id}`}>
               {row.target!.name}
             </Link>
             <Text size="xs" c="dimmed">
@@ -105,7 +105,7 @@ function UsedByItem({ row }: { row: UsedByRow }) {
   return (
     <TableTr data-testid="used-by-item">
       <TableTd style={CELL}>
-        <Link className="gg-link" href={`/files/${row.source.id}`}>
+        <Link prefetch={false} className="gg-link" href={`/files/${row.source.id}`}>
           {row.source.name}
         </Link>
         <Text size="xs" c="dimmed">

@@ -92,7 +92,7 @@ export function ProjectSelector() {
             <Text component="label" htmlFor="gg-project-select" size="xs" fw={500} style={{ color: 'inherit' }}>
               Project
             </Text>
-            <Link href="/setup?mode=new-project" className="gg-projlink" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} data-testid="sidebar-new-project">
+            <Link prefetch={false} href="/setup?mode=new-project" className="gg-projlink" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} data-testid="sidebar-new-project">
               + New
             </Link>
           </Group>
@@ -100,10 +100,10 @@ export function ProjectSelector() {
         </>
       ) : (
         <Group justify="space-between" align="center" gap={6} wrap="nowrap">
-          <Link href="/settings#h-projects" className="gg-projlink" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} data-testid="project-current">
+          <Link prefetch={false} href="/settings#h-projects" className="gg-projlink" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} data-testid="project-current">
             Project: {current?.name ?? 'My project'}
           </Link>
-          <Link href="/setup?mode=new-project" className="gg-projlink" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} data-testid="sidebar-new-project">
+          <Link prefetch={false} href="/setup?mode=new-project" className="gg-projlink" style={{ whiteSpace: 'nowrap', flexShrink: 0 }} data-testid="sidebar-new-project">
             + New
           </Link>
         </Group>

@@ -23,7 +23,7 @@ export function OverviewActionPanels({ data, hasFolders }: { data: OverviewActio
               Needs your review
             </Title>
           </Group>
-          <Link className="gg-link" href="/versions?review=pending" style={{ fontSize: 'var(--mantine-font-size-xs)' }}>
+          <Link prefetch={false} className="gg-link" href="/versions?review=pending" style={{ fontSize: 'var(--mantine-font-size-xs)' }}>
             All pending
           </Link>
         </Group>
@@ -35,7 +35,7 @@ export function OverviewActionPanels({ data, hasFolders }: { data: OverviewActio
           <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
             {data.needsReview.map((v) => (
               <li key={v.id} style={{ padding: '4px 0', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <Link className="gg-link" href={`/versions/${v.id}`} style={{ fontWeight: 500 }}>
+                <Link prefetch={false} className="gg-link" href={`/versions/${v.id}`} style={{ fontWeight: 500 }}>
                   {v.assetName} v{v.number}
                 </Link>
                 {v.step ? (
@@ -58,14 +58,14 @@ export function OverviewActionPanels({ data, hasFolders }: { data: OverviewActio
               Review queues &amp; views
             </Title>
           </Group>
-          <Link className="gg-link" href="/review" style={{ fontSize: 'var(--mantine-font-size-xs)' }}>
+          <Link prefetch={false} className="gg-link" href="/review" style={{ fontSize: 'var(--mantine-font-size-xs)' }}>
             All queues
           </Link>
         </Group>
         {data.playlists.length === 0 ? (
           <Text size="sm" c="dimmed" mb="xs">
             No review queues yet.{' '}
-            <Link className="gg-link" href="/review">
+            <Link prefetch={false} className="gg-link" href="/review">
               Create one
             </Link>
             .
@@ -74,7 +74,7 @@ export function OverviewActionPanels({ data, hasFolders }: { data: OverviewActio
           <ul style={{ listStyle: 'none', margin: '0 0 8px', padding: 0 }}>
             {data.playlists.map((p) => (
               <li key={p.id} style={{ padding: '4px 0', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Link className="gg-link" href={`/review/${p.id}`} style={{ fontWeight: 500 }}>
+                <Link prefetch={false} className="gg-link" href={`/review/${p.id}`} style={{ fontWeight: 500 }}>
                   {p.name}
                 </Link>
                 <Badge size="xs" variant="default">
@@ -85,13 +85,13 @@ export function OverviewActionPanels({ data, hasFolders }: { data: OverviewActio
           </ul>
         )}
         <Group gap="sm" pt={6} style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
-          <Link className="gg-link" href="/assets?view=matrix" style={{ fontSize: 'var(--mantine-font-size-xs)' }}>
+          <Link prefetch={false} className="gg-link" href="/assets?view=matrix" style={{ fontSize: 'var(--mantine-font-size-xs)' }}>
             Asset matrix
           </Link>
-          <Link className="gg-link" href="/readiness" style={{ fontSize: 'var(--mantine-font-size-xs)' }}>
+          <Link prefetch={false} className="gg-link" href="/readiness" style={{ fontSize: 'var(--mantine-font-size-xs)' }}>
             Readiness
           </Link>
-          <Link className="gg-link" href="/milestones" style={{ fontSize: 'var(--mantine-font-size-xs)' }}>
+          <Link prefetch={false} className="gg-link" href="/milestones" style={{ fontSize: 'var(--mantine-font-size-xs)' }}>
             Milestones
           </Link>
         </Group>

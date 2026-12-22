@@ -36,7 +36,7 @@ function List({ id, title, files, testId, total = files.length }: { id: string; 
       <ul data-testid={testId} style={{ margin: 0, paddingLeft: 18 }}>
         {files.map((f) => (
           <li key={f.id} data-testid={`${testId}-item`} data-rule={f.rule} style={{ overflowWrap: 'anywhere' }}>
-            <Link className="gg-link" href={`/files/${f.id}`}>
+            <Link prefetch={false} className="gg-link" href={`/files/${f.id}`}>
               {f.name}
             </Link>{' '}
             {f.stale ? <StaleBadge testId="linked-stale-badge" /> : null}

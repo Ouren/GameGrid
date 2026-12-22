@@ -36,7 +36,7 @@ export function HealthSummary({ projectName, audits, hasFolders }: { projectName
                 <Group gap="xs">
                   {/* A run from before the folders changed vouches for nothing, least of all "Clear". */}
                   {run?.stale ? <NamingBadge severity="warning" word="Out of date" testId="health-badge" /> : worst ? <NamingBadge severity={worst} word={worst === 'pass' ? 'Clear' : worst === 'info' ? 'Notes' : worst === 'error' ? 'Errors' : 'Warnings'} testId="health-badge" /> : null}
-                  <Link className="gg-link" href={`/audits?audit=${a.id}`}>
+                  <Link prefetch={false} className="gg-link" href={`/audits?audit=${a.id}`}>
                     {a.title}
                   </Link>
                   <Text span size="sm">
