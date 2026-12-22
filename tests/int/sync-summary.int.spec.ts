@@ -155,6 +155,47 @@ describe('sync summary', () => {
     expect(withoutQueued(third)).toEqual(await filterCounts(project.id))
   })
 
+  it('keeps cached summary across 304 lastPolledAt/cursor updates and invalidates on state or pendingSends', async () => {
+    const { project, conn, unsentA } = await fixture()
+    S.clearSyncSummaryCache()
+    const first = await S.taskSyncSummary(payload, project.id)
+    const computes = S.syncSummaryComputeCount()
+
+    // No-op 304 poll updating lastPolledAt and cursor must remain a cache hit.
+    await payload.update({
+      collection: 'task-connections' as never,
+      id: conn.id,
+      data: { lastPolledAt: '2026-12-22T01:00:00.000Z', cursor: { [REPO]: { etag: '"abc"', readAt: '2026-12-22T01:00:00.000Z' } } } as never,
+      depth: 0,
+      overrideAccess: true,
+    })
+    expect(await S.taskSyncSummary(payload, project.id)).toEqual(first)
+    expect(S.syncSummaryComputeCount()).toBe(computes)
+
+    // Connection state change must invalidate.
+    await payload.update({
+      collection: 'task-connections' as never,
+      id: conn.id,
+      data: { state: 'paused' } as never,
+      depth: 0,
+      overrideAccess: true,
+    })
+    const paused = await S.taskSyncSummary(payload, project.id)
+    expect(S.syncSummaryComputeCount()).toBe(computes + 1)
+    expect(paused.connectionAttention).toBe('paused')
+
+    // pendingSends change must invalidate.
+    await payload.update({
+      collection: 'task-connections' as never,
+      id: conn.id,
+      data: { pendingSends: [{ task: unsentA.task.id, at: '2026-12-22T01:00:00.000Z' }, { task: 99999, at: '2026-12-22T01:00:00.000Z' }] } as never,
+      depth: 0,
+      overrideAccess: true,
+    })
+    await S.taskSyncSummary(payload, project.id)
+    expect(S.syncSummaryComputeCount()).toBe(computes + 2)
+  })
+
   it('a project with no links is all zero and other projects do not leak in', async () => {
     await fixture()
     const empty = await create('projects', { name: `empty-${Date.now()}` })

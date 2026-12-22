@@ -7,6 +7,7 @@
 import {
   capBody,
   cleanRemoteString,
+  DEFAULT_MAX_PAGES,
   normalizeLabels,
   normalizeMilestone,
   numericId,
@@ -95,26 +96,40 @@ export function createLinearProvider(client: TrackerHttpClient): TaskProvider {
     describe: () => linearDescriptor,
 
     async changes(accountId: string, repo: string, cursor: RepoCursor): Promise<RepoPage> {
-      const data = await gql(
-        accountId,
-        `query($team:String!,$after:DateTimeOrDuration){issues(first:50,filter:{team:{key:{eq:$team}},updatedAt:{gte:$after}}){nodes{id number identifier title description url updatedAt state{name type} labels{nodes{name}} assignee{name displayName} cycle{name number} team{key}} pageInfo{hasNextPage}}}`,
-        { team: repo, after: cursor.since ?? '1970-01-01T00:00:00.000Z' },
-      )
-      const issuesObj = data.issues as { nodes?: LinearIssueNode[]; pageInfo?: { hasNextPage?: boolean } } | undefined
-      const nodes = Array.isArray(issuesObj?.nodes) ? issuesObj!.nodes : []
       const items: RemoteItemData[] = []
       let maxUpdated = cursor.since ?? ''
-      for (const n of nodes) {
-        const item = toRemoteItem(repo, n)
-        if (!item) continue
-        items.push(item)
-        if (item.remoteUpdatedAt > maxUpdated) maxUpdated = item.remoteUpdatedAt
+      let endCursor: string | undefined
+      let more = false
+      for (let page = 0; page < DEFAULT_MAX_PAGES; page++) {
+        const data = await gql(
+          accountId,
+          `query($team:String!,$after:DateTimeOrDuration,$afterCursor:String){issues(first:50,after:$afterCursor,filter:{team:{key:{eq:$team}},updatedAt:{gte:$after}}){nodes{id number identifier title description url updatedAt state{name type} labels{nodes{name}} assignee{name displayName} cycle{name number} team{key}} pageInfo{hasNextPage endCursor}}}`,
+          { team: repo, after: cursor.since ?? '1970-01-01T00:00:00.000Z', afterCursor: endCursor ?? null },
+        )
+        const issuesObj = data.issues as
+          | { nodes?: LinearIssueNode[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } }
+          | undefined
+        const nodes = Array.isArray(issuesObj?.nodes) ? issuesObj!.nodes : []
+        for (const n of nodes) {
+          const item = toRemoteItem(repo, n)
+          if (!item) continue
+          items.push(item)
+          if (item.remoteUpdatedAt > maxUpdated) maxUpdated = item.remoteUpdatedAt
+        }
+        const hasNext = Boolean(issuesObj?.pageInfo?.hasNextPage)
+        const nextCur = typeof issuesObj?.pageInfo?.endCursor === 'string' && issuesObj.pageInfo.endCursor ? issuesObj.pageInfo.endCursor : undefined
+        if (!hasNext || !nextCur || nodes.length === 0) {
+          more = hasNext && !nextCur
+          break
+        }
+        endCursor = nextCur
+        if (page === DEFAULT_MAX_PAGES - 1) more = true
       }
       return {
         notModified: false,
         items,
         cursor: { ...cursor, ...(maxUpdated ? { since: maxUpdated } : {}), readAt: new Date().toISOString() },
-        more: Boolean(issuesObj?.pageInfo?.hasNextPage),
+        more,
       }
     },
 

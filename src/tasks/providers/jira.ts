@@ -3,7 +3,7 @@
  * Converts Atlassian Document Format (ADF) descriptions into clean plain/Markdown text.
  * Status: UNTESTED against live Jira servers (mock-HTTP unit tests only).
  */
-import { capBody, cleanRemoteString, mapHttpError, numericId, trimTrailingSlash, type TrackerHttpClient } from './httpClient'
+import { capBody, cleanRemoteString, DEFAULT_MAX_PAGES, mapHttpError, numericId, trimTrailingSlash, type TrackerHttpClient } from './httpClient'
 import { jiraDescriptor } from './tracker'
 import {
   ProviderError,
@@ -104,32 +104,44 @@ export function createJiraProvider(client: TrackerHttpClient, baseUrl = ''): Tas
           ? ` AND updated >= "-${Math.max(1, Math.ceil((nowMs - sinceDate.getTime()) / 60_000) + 1)}m"`
           : ''
       const jql = `project = "${safeProj}"${sinceClause} ORDER BY updated ASC`
-      const params = new URLSearchParams({
-        jql,
-        maxResults: '50',
-        fields: 'summary,description,status,labels,assignee,updated',
-      })
-      const res = await client.request({
-        accountId,
-        method: 'GET',
-        path: `/rest/api/3/search/jql?${params.toString()}`,
-      })
-      if (res.status < 200 || res.status >= 300) mapHttpError(res)
-      const payload = (res.json ?? {}) as { issues?: JiraIssueRaw[]; isLast?: boolean; total?: number }
-      const rawIssues = Array.isArray(payload.issues) ? payload.issues : []
       const items: RemoteItemData[] = []
       let maxUpdated = cursor.since ?? ''
-      for (const raw of rawIssues) {
-        const item = toRemoteItem(safeProj, raw, root)
-        if (!item) continue
-        items.push(item)
-        if (item.remoteUpdatedAt > maxUpdated) maxUpdated = item.remoteUpdatedAt
+      let nextPageToken: string | undefined
+      let more = false
+      for (let page = 0; page < DEFAULT_MAX_PAGES; page++) {
+        const params = new URLSearchParams({
+          jql,
+          maxResults: '50',
+          fields: 'summary,description,status,labels,assignee,updated',
+        })
+        if (nextPageToken) params.set('nextPageToken', nextPageToken)
+        const res = await client.request({
+          accountId,
+          method: 'GET',
+          path: `/rest/api/3/search/jql?${params.toString()}`,
+        })
+        if (res.status < 200 || res.status >= 300) mapHttpError(res)
+        const payload = (res.json ?? {}) as { issues?: JiraIssueRaw[]; isLast?: boolean; nextPageToken?: string; total?: number }
+        const rawIssues = Array.isArray(payload.issues) ? payload.issues : []
+        for (const raw of rawIssues) {
+          const item = toRemoteItem(safeProj, raw, root)
+          if (!item) continue
+          items.push(item)
+          if (item.remoteUpdatedAt > maxUpdated) maxUpdated = item.remoteUpdatedAt
+        }
+        const token = typeof payload.nextPageToken === 'string' && payload.nextPageToken ? payload.nextPageToken : undefined
+        if (payload.isLast !== false || !token || rawIssues.length === 0) {
+          more = payload.isLast === false && !token
+          break
+        }
+        nextPageToken = token
+        if (page === DEFAULT_MAX_PAGES - 1) more = true
       }
       return {
         notModified: false,
         items,
         cursor: { ...cursor, ...(maxUpdated ? { since: maxUpdated } : {}), readAt: new Date().toISOString() },
-        more: payload.isLast === false,
+        more,
       }
     },
 

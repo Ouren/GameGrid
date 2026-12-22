@@ -96,6 +96,7 @@ export function useProjectTaskConnection(
   const lastLocalSyncAtRef = useRef(0)
   const prevProjectRef = useRef(projectId)
   const suppressSelfRef = useRef(false)
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const load = useCallback(async () => {
     const seq = ++seqRef.current
@@ -113,6 +114,24 @@ export function useProjectTaskConnection(
     }
   }, [projectId])
 
+  const scheduleLoad = useCallback(() => {
+    if (debounceRef.current) clearTimeout(debounceRef.current)
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null
+      void load()
+    }, 250)
+  }, [load])
+
+  useEffect(
+    () => () => {
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current)
+        debounceRef.current = null
+      }
+    },
+    [],
+  )
+
   useEffect(() => {
     if (prevProjectRef.current !== projectId) {
       prevProjectRef.current = projectId
@@ -125,26 +144,26 @@ export function useProjectTaskConnection(
     const t = setTimeout(() => void load(), 0)
     const onTasksChanged = () => {
       if (suppressSelfRef.current) return
-      void load()
+      scheduleLoad()
     }
     window.addEventListener('gg:tasks-changed', onTasksChanged)
     return () => {
       clearTimeout(t)
       window.removeEventListener('gg:tasks-changed', onTasksChanged)
     }
-  }, [projectId, load])
+  }, [projectId, load, scheduleLoad])
 
   useRuntimeEvents(
     (e) => {
       if (!subscribeEvents) return
       if (e.name === 'reconnected') {
-        void load()
+        scheduleLoad()
         return
       }
       if (e.name !== 'taskSync') return
       if (Date.now() - lastLocalSyncAtRef.current < 1500) return
       const about = e.data?.projectId
-      if (about === undefined || Number(about) === projectId) void load()
+      if (about === undefined || Number(about) === projectId) scheduleLoad()
     },
     ['taskSync'],
   )

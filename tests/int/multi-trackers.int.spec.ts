@@ -299,4 +299,74 @@ describe('multi-tracker descriptors & adapters', () => {
     expect(decoded).toMatch(/updated >= "-\d+m"/)
     await expect(jira.changes('acc1', '!!!', {})).rejects.toThrow(/corrupt/i)
   })
+
+  it('paginates Linear endCursor and Jira nextPageToken across multiple pages in one changes() call', async () => {
+    const linCursors: (string | null)[] = []
+    const linClient = mockClient(async (req) => {
+      const vars = (req.body as { variables?: { afterCursor?: string | null } })?.variables
+      const after = vars?.afterCursor ?? null
+      linCursors.push(after)
+      if (after === null) {
+        return {
+          status: 200,
+          headers: {},
+          json: {
+            data: {
+              issues: {
+                nodes: [{ id: 'l1', number: 1, identifier: 'ART-1', title: 'One', description: '', updatedAt: '2026-12-20T01:00:00Z', state: { name: 'Todo', type: 'unstarted' }, team: { key: 'ART' } }],
+                pageInfo: { hasNextPage: true, endCursor: 'cur-1' },
+              },
+            },
+          },
+        }
+      }
+      return {
+        status: 200,
+        headers: {},
+        json: {
+          data: {
+            issues: {
+              nodes: [{ id: 'l2', number: 2, identifier: 'ART-2', title: 'Two', description: '', updatedAt: '2026-12-20T02:00:00Z', state: { name: 'Todo', type: 'unstarted' }, team: { key: 'ART' } }],
+              pageInfo: { hasNextPage: false, endCursor: null },
+            },
+          },
+        },
+      }
+    })
+    const lin = createTrackerProvider('linear', linClient)!
+    const linPage = await lin.changes('acc1', 'ART', {})
+    expect(linCursors).toEqual([null, 'cur-1'])
+    expect(linPage.items.map((i) => i.number)).toEqual([1, 2])
+    expect(linPage.more).toBe(false)
+
+    const jiraPaths: string[] = []
+    const jiraClient = mockClient(async (req) => {
+      jiraPaths.push(req.path)
+      if (!req.path.includes('nextPageToken=')) {
+        return {
+          status: 200,
+          headers: {},
+          json: {
+            isLast: false,
+            nextPageToken: 'tok-1',
+            issues: [{ id: 'j1', key: 'GAME-1', fields: { summary: 'One', updated: '2026-12-20T01:00:00Z', status: { name: 'Open', statusCategory: { key: 'new' } } } }],
+          },
+        }
+      }
+      return {
+        status: 200,
+        headers: {},
+        json: {
+          isLast: true,
+          issues: [{ id: 'j2', key: 'GAME-2', fields: { summary: 'Two', updated: '2026-12-20T02:00:00Z', status: { name: 'Open', statusCategory: { key: 'new' } } } }],
+        },
+      }
+    })
+    const jira = createTrackerProvider('jira', jiraClient, { baseUrl: 'https://jira.example' })!
+    const jiraPage = await jira.changes('acc1', 'GAME', {})
+    expect(jiraPaths).toHaveLength(2)
+    expect(jiraPaths[1]).toContain('nextPageToken=tok-1')
+    expect(jiraPage.items.map((i) => i.number)).toEqual([1, 2])
+    expect(jiraPage.more).toBe(false)
+  })
 })

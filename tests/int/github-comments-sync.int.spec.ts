@@ -428,4 +428,31 @@ describe('edit-both conflict, delete choices, and issue history lifecycle', () =
     expect(freshView.sync.comments).toHaveLength(2)
     expect((await all('notes', { and: [{ 'target.relationTo': { equals: 'tasks' } }, { 'target.value': { equals: t1.id } }] }))).toHaveLength(2)
   })
+
+  it('skips provider.history on steady-state 304 passes and refreshes only changed linked issues', async () => {
+    const s = await setupLinked({
+      events: [{ id: 1, event: 'labeled', actor: 'octo', created_at: '2026-12-01T10:00:00Z', label: { name: 'bug' } }],
+    })
+    const historyCalls: number[] = []
+    const origHistory = s.provider.history!.bind(s.provider)
+    s.provider.history = async (acct, repo, num, opts) => {
+      historyCalls.push(num)
+      return origHistory(acct, repo, num, opts)
+    }
+
+    // First sync populates history for issue #1
+    await E.syncConnection({ payload, provider: s.provider, accounts: s.accounts }, s.conn.id)
+    expect(historyCalls).toEqual([1])
+
+    // Steady-state 304 pass: 0 history HTTP calls
+    historyCalls.length = 0
+    await E.syncConnection({ payload, provider: s.provider, accounts: s.accounts }, s.conn.id)
+    expect(historyCalls).toEqual([])
+
+    // Updating issue #1 triggers history refresh for #1 only
+    s.mockRepo.issues[0]!.title = 'Updated title'
+    s.mockRepo.issues[0]!.updated_at = '2026-12-02T12:00:00Z'
+    await E.syncConnection({ payload, provider: s.provider, accounts: s.accounts }, s.conn.id)
+    expect(historyCalls).toEqual([1])
+  })
 })

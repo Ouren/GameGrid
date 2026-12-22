@@ -69,6 +69,7 @@ export function TaskSyncShellIndicator() {
   const project = prefs.currentProject ?? null
   const [summary, setSummary] = useState<ShellSyncSummary | null>(null)
   const seq = useRef(0)
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const load = useCallback(async () => {
     const mine = ++seq.current
@@ -81,6 +82,24 @@ export function TaskSyncShellIndicator() {
       /* offline or reloading: the next focus or page change reads again */
     }
   }, [project])
+
+  const scheduleLoad = useCallback(() => {
+    if (debounceRef.current) clearTimeout(debounceRef.current)
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null
+      void load()
+    }, 250)
+  }, [load])
+
+  useEffect(
+    () => () => {
+      if (debounceRef.current) {
+        clearTimeout(debounceRef.current)
+        debounceRef.current = null
+      }
+    },
+    [],
+  )
 
   // On mount (deferred past first paint), on a page change and when the project changes.
   useEffect(() => {
@@ -95,21 +114,21 @@ export function TaskSyncShellIndicator() {
   }, [load, pathname])
 
   useEffect(() => {
-    const onFocus = () => void load()
+    const onFocus = () => scheduleLoad()
     window.addEventListener('focus', onFocus)
-    const off = onProjectsChange(() => void load())
+    const off = onProjectsChange(() => scheduleLoad())
     return () => {
       window.removeEventListener('focus', onFocus)
       off()
     }
-  }, [load])
+  }, [scheduleLoad])
 
   useRuntimeEvents(
     (e) => {
-      if (e.name === 'reconnected') return void load()
+      if (e.name === 'reconnected') return scheduleLoad()
       if (e.name !== 'taskSync') return
       const about = e.data?.projectId
-      if (project === null || about === undefined || Number(about) === project) void load()
+      if (project === null || about === undefined || Number(about) === project) scheduleLoad()
     },
     ['taskSync'],
   )

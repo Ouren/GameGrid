@@ -220,13 +220,16 @@ export async function prepareBodies(payload: Payload, connectionId: number, item
   for (const part of chunked(items, 100)) {
     const existing = await find(payload, COLLECTIONS.items, { and: [{ connection: { equals: connectionId } }, { remoteId: { in: part.map((i) => i.remoteId) } }] })
     const byRemote = new Map(existing.map((d) => [String(d.remoteId), d]))
+    let skipped = 0
     for (const item of part) {
       const doc = byRemote.get(item.remoteId)
       const same = doc !== undefined && doc.bodyDoc != null && String(doc.bodyMarkdown ?? '') === String(item.bodyMarkdown ?? '')
       out.push(same ? item : { ...item, bodyDoc: await bodyToDocSafe(String(item.bodyMarkdown ?? ''), { priority }) })
       // A body the pre-check refuses is made into plain text right here, on this thread: let other
-      // requests run between items, so a page of long bodies never holds them all back (lead round 2, F1).
-      await new Promise((r) => setImmediate(r))
+      // requests run between parsed items (or every 25 unchanged items), so a page never blocks them.
+      if (!same || ++skipped % 25 === 0) {
+        await new Promise((r) => setImmediate(r))
+      }
     }
   }
   return out
@@ -264,7 +267,7 @@ export async function upsertItems(payload: Payload, req: PayloadRequest, connect
  * update, and is recorded on its link as syncState 'error' (lead S1 verification, finding 5/12).
  * Returns how many tasks changed.
  */
-async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: string, opts: { settle?: SyncField[]; keepUnsent?: SyncField[] } = {}): Promise<number> {
+async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: string, opts: { settle?: SyncField[]; keepUnsent?: SyncField[]; quietAnnounce?: boolean } = {}): Promise<number> {
   if (!items.length) return 0
   const links = await find(payload, COLLECTIONS.links, { remoteItem: { in: items.map((i) => i.id) } })
   if (!links.length) return 0
@@ -308,7 +311,7 @@ async function applyToLinked(payload: Payload, conn: Doc, items: Doc[], at: stri
     }
   } finally {
     // Every link above was written (a sync time at least): the summary reads again.
-    announce(conn)
+    if (!opts.quietAnnounce) announce(conn)
   }
   return changed
 }
@@ -573,6 +576,7 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
 
   await setConn({ state: 'polling' })
   const repoErrors: Record<string, string> = {}
+  const changedItemIds = new Set<number>()
   let tried = 0
   for (const repo of reposOf(conn)) {
     tried++
@@ -606,6 +610,7 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
         const status = await storePage(payload, conn.id, repo.fullName, prepared, at)
         if (status.state === 'gone') return { ...result, state: 'gone' }
         if (status.state === 'ok') {
+          for (const d of status.docs) changedItemIds.add(d.id)
           await readFieldValues(deps, conn, status.docs)
           result.tasksChanged += await applyToLinked(payload, status.current, status.docs, at)
           await readMissingStatuses(deps, conn.id, repo.fullName, prepared, status.docs)
@@ -665,8 +670,8 @@ export async function syncConnection(deps: EngineDeps, connectionId: number, opt
   if (opts.forceFields || conn.mode === 'two-way' || (await one(payload, COLLECTIONS.links, { connection: { equals: conn.id } }))) await readFieldDefs(deps, conn, opts.forceFields)
   // The milestones, read only (at most every 15 minutes; Sync now: always).
   await syncMilestones(deps, conn.id, opts.forceFields)
-  // Read-only issue history for linked issues (capped at newest 200 per issue; ETag-cached; best-effort).
-  await syncIssueHistoryForConnection(deps, conn.id).catch(() => undefined)
+  // Read-only issue history for changed linked issues + bounded backfill (capped at newest 200 per issue; 0 calls on 304 steady state).
+  await syncIssueHistoryForConnection(deps, conn.id, 50, { changedItemIds, backfillMax: 15, concurrency: 4 }).catch(() => undefined)
   // Links whose last apply failed get another try from the mirror, so a refused update is never
   // lost behind the cursor: it lands as soon as the task can take it (lead S1 verification).
   result.tasksChanged += await retryErroredLinks(payload, conn.id, now().toISOString())
@@ -915,21 +920,69 @@ export interface ImportResult {
 }
 
 /** Mirror items an import would bring in: issues only, not missing, not linked, matching the filter, by number. */
-async function importCandidates(payload: Payload, conn: Doc, filter: ImportFilter, select?: Record<string, true>): Promise<{ items: Doc[]; skippedLinked: number }> {
+async function importCandidates(
+  payload: Payload,
+  conn: Doc,
+  filter: ImportFilter,
+  select?: Record<string, true>,
+  opts?: { excludeRemoteIds?: ReadonlySet<string> },
+): Promise<{ items: Doc[]; skippedLinked: number }> {
   const and: Record<string, unknown>[] = [{ connection: { equals: conn.id } }, { kind: { equals: 'issue' } }, { missing: { not_equals: true } }]
   if (filter.repo) and.push({ repo: { equals: filter.repo } })
   if (filter.state && filter.state !== 'all') and.push({ state: { equals: filter.state } })
   if (filter.milestone) and.push({ milestone: { equals: filter.milestone } })
-  // A count needs only a few columns: the labels come too when the filter has some.
-  const columns = select ? { ...select, number: true, ...(filter.labels?.length ? { labels: true } : {}) } : undefined
-  const all = (await payload.find({ collection: COLLECTIONS.items as never, where: { and } as never, sort: 'number', limit: 0, pagination: false, depth: 0, ...(columns ? { select: columns } : {}) } as never)).docs as unknown as Doc[]
+  const lightCols: Record<string, true> = {
+    number: true,
+    repo: true,
+    state: true,
+    remoteId: true,
+    ...(filter.labels?.length ? { labels: true } : {}),
+    ...(select ?? {}),
+  }
+  const all = (
+    await payload.find({
+      collection: COLLECTIONS.items as never,
+      where: { and } as never,
+      sort: 'number',
+      limit: 0,
+      pagination: false,
+      depth: 0,
+      select: lightCols as never,
+    } as never)
+  ).docs as unknown as Doc[]
   const wanted = (filter.labels ?? []).map(foldLabel)
-  const matching = wanted.length ? all.filter((i) => wanted.every((w) => (Array.isArray(i.labels) ? (i.labels as string[]) : []).some((l) => foldLabel(l) === w))) : all
+  const matching = wanted.length
+    ? all.filter((i) => wanted.every((w) => (Array.isArray(i.labels) ? (i.labels as string[]) : []).some((l) => foldLabel(l) === w)))
+    : all
   const linked = new Set<number>()
   for (const part of chunked(matching.map((i) => i.id), 400)) {
-    for (const l of await find(payload, COLLECTIONS.links, { remoteItem: { in: part } })) linked.add(idOf(l.remoteItem) as number)
+    const links = (
+      await payload.find({
+        collection: COLLECTIONS.links as never,
+        where: { remoteItem: { in: part } } as never,
+        select: { remoteItem: true } as never,
+        limit: 0,
+        pagination: false,
+        depth: 0,
+      } as never)
+    ).docs as unknown as Doc[]
+    for (const l of links) linked.add(idOf(l.remoteItem) as number)
   }
-  return { items: matching.filter((i) => !linked.has(i.id)), skippedLinked: linked.size }
+  const unlinked = matching.filter((i) => !linked.has(i.id))
+  const filtered = opts?.excludeRemoteIds && opts.excludeRemoteIds.size
+    ? unlinked.filter((i) => typeof i.remoteId !== 'string' || !opts.excludeRemoteIds!.has(i.remoteId))
+    : unlinked
+  if (select) return { items: filtered, skippedLinked: linked.size }
+  const chosenIds = filtered.slice(0, IMPORT_MAX).map((i) => i.id)
+  if (!chosenIds.length) return { items: [], skippedLinked: linked.size }
+  const fullById = new Map<number, Doc>()
+  for (const part of chunked(chosenIds, 400)) {
+    for (const doc of await find(payload, COLLECTIONS.items, { id: { in: part } })) {
+      fullById.set(doc.id, doc)
+    }
+  }
+  const hydrated = chosenIds.map((id) => fullById.get(id)).filter((d): d is Doc => Boolean(d))
+  return { items: hydrated, skippedLinked: linked.size }
 }
 
 /** What one repo's sync looks like on the settings page, from its cursor alone. */
@@ -1003,11 +1056,9 @@ export async function importItems(
   const conn = await one(payload, COLLECTIONS.connections, { id: { equals: connectionId } })
   if (!conn) throw new SyncError('no such connection', 404)
   if (filter.repo && !reposOf(conn).some((r) => r.fullName === filter.repo)) throw new SyncError('That repo is not connected to this project.')
-  const raw = await importCandidates(payload, conn, filter)
-  const dismissed = opts?.excludeDismissed ? dismissedAutoImportOf(conn) : null
-  const items = dismissed && dismissed.size
-    ? raw.items.filter((i) => typeof i.remoteId !== 'string' || !dismissed.has(i.remoteId))
-    : raw.items
+  const dismissed = opts?.excludeDismissed ? dismissedAutoImportOf(conn) : undefined
+  const raw = await importCandidates(payload, conn, filter, undefined, dismissed && dismissed.size ? { excludeRemoteIds: dismissed } : undefined)
+  const items = raw.items
   const skippedLinked = raw.skippedLinked
   const chosen = items.slice(0, IMPORT_MAX)
   const result: ImportResult = {
@@ -1167,7 +1218,20 @@ async function readMissingStatuses(deps: EngineDeps, connectionId: number, repo:
   const known = docs.filter((d) => d.statusName && d.state === 'open' && d.kind === 'issue' && !said.has(Number(d.number)))
   if (!known.length) return
   const linked = new Set((await find(deps.payload, COLLECTIONS.links, { remoteItem: { in: known.map((d) => d.id) } })).map((l) => idOf(l.remoteItem)))
-  for (const d of known) if (linked.has(d.id)) await refreshItem(deps, connectionId, repo, Number(d.number)).catch(() => null)
+  const targets = known.filter((d) => linked.has(d.id))
+  let stop = false
+  for (const part of chunked(targets, 4)) {
+    if (stop) break
+    await Promise.all(
+      part.map(async (d) => {
+        try {
+          await refreshItem(deps, connectionId, repo, Number(d.number))
+        } catch (e) {
+          if (e instanceof ProviderError && ACCOUNT_LEVEL.has(e.kind)) stop = true
+        }
+      }),
+    )
+  }
 }
 
 /**
@@ -1199,42 +1263,72 @@ export async function reconcile(deps: EngineDeps, connectionId: number, max = RE
   const linked = { id: { in: links.map((l) => idOf(l.remoteItem)) } }
   const items = links.length ? await find(payload, COLLECTIONS.items, opts.all ? linked : { and: [linked, { lastSeenAt: { less_than: stale } }] }) : []
   const seen = (i: Doc) => String(i.lastSeenAt ?? '')
+  const targets = items.filter((i) => connected.has(String(i.repo))).sort((a, b) => seen(a).localeCompare(seen(b))).slice(0, max)
   let missing = 0
   let checked = 0
   let failed = 0
-  for (const item of items.filter((i) => connected.has(String(i.repo))).sort((a, b) => seen(a).localeCompare(seen(b))).slice(0, max)) {
-    checked++
-    const at = now().toISOString()
-    let fresh: { current: Doc; docs: Doc[] } | null = null
-    try {
-      const got = await provider.get(String(conn.accountId), String(item.repo), Number(item.number))
-      const ready = 'item' in got ? (await prepareBodies(payload, conn.id, [got.item]))[0] : null
-      const docs = await inTransaction(payload, async (req) => {
-        // The same re-read as a sync page: never bring back a removed repo's or a gone connection's rows.
-        const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)
-        if (!current || !reposOf(current).some((r) => r.fullName === String(item.repo))) return null
-        if ('item' in got) return { current, docs: await upsertItems(payload, req, conn.id, [ready ?? got.item], at) }
-        {
-          missing++
-          await markMissing(payload, item.id, got.reason, at, req)
+  let touched = false
+  let fatal: unknown = null
+  for (const part of chunked(targets, 5)) {
+    if (fatal) break
+    const fetched = await Promise.all(
+      part.map(async (item) => {
+        const at = now().toISOString()
+        try {
+          const got = await provider.get(String(conn.accountId), String(item.repo), Number(item.number))
+          return { item, at, got, err: undefined }
+        } catch (e) {
+          if (e instanceof ProviderError && ACCOUNT_LEVEL.has(e.kind)) {
+            fatal ??= e
+            return null
+          }
+          return { item, at, got: undefined, err: e }
         }
-        return null
-      })
-      // Applied with the connection as just re-read (its logins and repos), never the stale one
-      // from the start (lead S2 item E). Outside the try: applyToLinked records its own task
-      // errors, and anything it throws is a database fault that ends the reconcile.
-      fresh = docs
-    } catch (e) {
-      // The account or a rate limit ends the reconcile; anything else is that item's problem only (review 13).
-      if (e instanceof ProviderError && ACCOUNT_LEVEL.has(e.kind)) throw e
-      failed++
-      // A fetch error: not retried from the (old) mirror; the next reconcile or sync reads it again.
-      await payload
-        .update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: item.id } } as never, data: { syncState: 'error', errorKind: 'fetch', lastError: errorText(e), lastErrorAt: at, errorCount: 0 } as never, depth: 0 })
-        .catch(() => undefined)
+      }),
+    )
+    for (const entry of fetched) {
+      if (!entry) continue
+      const { item, at, got, err } = entry
+      checked++
+      touched = true
+      if (err !== undefined || !got) {
+        failed++
+        // A fetch error: not retried from the (old) mirror; the next reconcile or sync reads it again.
+        await payload
+          .update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: item.id } } as never, data: { syncState: 'error', errorKind: 'fetch', lastError: errorText(err), lastErrorAt: at, errorCount: 0 } as never, depth: 0 })
+          .catch(() => undefined)
+        continue
+      }
+      let fresh: { current: Doc; docs: Doc[] } | null = null
+      try {
+        const ready = 'item' in got ? (await prepareBodies(payload, conn.id, [got.item]))[0] : null
+        fresh = await inTransaction(payload, async (req) => {
+          // The same re-read as a sync page: never bring back a removed repo's or a gone connection's rows.
+          const current = await one(payload, COLLECTIONS.connections, { id: { equals: conn.id } }, req)
+          if (!current || !reposOf(current).some((r) => r.fullName === String(item.repo))) return null
+          if ('item' in got) return { current, docs: await upsertItems(payload, req, conn.id, [ready ?? got.item], at) }
+          {
+            missing++
+            await markMissing(payload, item.id, got.reason, at, req)
+          }
+          return null
+        })
+      } catch (e) {
+        if (e instanceof ProviderError && ACCOUNT_LEVEL.has(e.kind)) throw e
+        failed++
+        await payload
+          .update({ collection: COLLECTIONS.links as never, where: { remoteItem: { equals: item.id } } as never, data: { syncState: 'error', errorKind: 'fetch', lastError: errorText(e), lastErrorAt: at, errorCount: 0 } as never, depth: 0 })
+          .catch(() => undefined)
+        continue
+      }
+      if (fresh) await applyToLinked(payload, fresh.current, fresh.docs, at, { quietAnnounce: true })
     }
-    if (fresh) await applyToLinked(payload, fresh.current, fresh.docs, at)
+    if (fatal) {
+      if (touched) announce(conn)
+      throw fatal
+    }
   }
+  if (touched) announce(conn)
   // Single-comment reconcile: a 404 or 410 marks goneOnRemote: true while keeping the local note intact.
   await reconcileCommentsForConnection(deps, conn.id)
   return { checked, missing, failed }
@@ -1437,15 +1531,25 @@ export function fieldReadError(conn: Record<string, unknown>): FieldReadError | 
 async function readFieldValues(deps: EngineDeps, conn: Doc, docs: Doc[], unlinkedToo = false): Promise<void> {
   const { payload, provider } = deps
   if (!provider.issueFieldValues || !docs.length) return
+  const f = conn.issueFields && typeof conn.issueFields === 'object' ? (conn.issueFields as { readAt?: unknown; defs?: unknown; error?: { kind?: unknown } | null }) : null
+  if (!unlinkedToo && f && ((f.readAt && (!Array.isArray(f.defs) || f.defs.length === 0)) || f.error?.kind === 'forbidden' || f.error?.kind === 'not_found')) return
   const linked = new Set((await find(payload, COLLECTIONS.links, { remoteItem: { in: docs.map((d) => d.id) } })).map((l) => idOf(l.remoteItem)))
-  for (const doc of docs) {
-    if ((!unlinkedToo && !linked.has(doc.id)) || doc.kind === 'pull' || doc.missing) continue
-    try {
-      const values = await provider.issueFieldValues(String(conn.accountId), String(doc.repo), Number(doc.number))
-      await payload.update({ collection: COLLECTIONS.items as never, id: doc.id, data: { fieldValues: values } as never, depth: 0 })
-      doc.fieldValues = values
-    } catch {
-      // Kept as last read; the next pass tries again.
-    }
+  const eligible = docs.filter((doc) => (unlinkedToo || linked.has(doc.id)) && doc.kind !== 'pull' && !doc.missing)
+  if (!eligible.length) return
+  let stop = false
+  for (const part of chunked(eligible, 4)) {
+    if (stop) break
+    await Promise.all(
+      part.map(async (doc) => {
+        try {
+          const values = await provider.issueFieldValues!(String(conn.accountId), String(doc.repo), Number(doc.number))
+          await payload.update({ collection: COLLECTIONS.items as never, id: doc.id, data: { fieldValues: values } as never, depth: 0 })
+          doc.fieldValues = values
+        } catch (e) {
+          if (e instanceof ProviderError && (ACCOUNT_LEVEL.has(e.kind) || e.kind === 'forbidden')) stop = true
+          // Kept as last read; the next pass tries again.
+        }
+      }),
+    )
   }
 }

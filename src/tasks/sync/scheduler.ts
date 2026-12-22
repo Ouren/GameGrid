@@ -21,6 +21,7 @@ import { drainResends, pendingSendsOf } from './resendQueue'
 import { getTrackerRuntime } from './runtime'
 
 export const TICK_MS = 30_000
+export const CATCHUP_TICK_MS = 2_000
 export const MAX_FAILURES = 3
 export const RECONCILE_EVERY_MS = 24 * 3600_000
 /** "Sync now" also reconciles every linked item, so a deleted issue shows at once: at most this often per connection. */
@@ -50,6 +51,7 @@ export interface SchedulerDeps extends EngineDeps {
 export interface ConnectionStatus {
   waitingUntil?: string
   failures: number
+  hasMore?: boolean
   lastReconcileAt?: string
   /** The last reconcile that "Sync now" ran. */
   lastSyncNowReconcileAt?: string
@@ -130,7 +132,7 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
       if (s.waitingUntil && new Date(s.waitingUntil) > t) return
       const last = conn.lastPolledAt ? new Date(String(conn.lastPolledAt)).getTime() : 0
       const every = Math.max(60, Number(conn.pollSec ?? 300)) * 1000 * budget.stretch(t)
-      if (t.getTime() - last < every) return
+      if (!s.hasMore && t.getTime() - last < every) return
     }
     let r: SyncResult
     try {
@@ -139,6 +141,7 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
       // The pass threw after marking the connection 'polling': clear that, or every later tick would
       // skip it as busy (lead S1 verification). A rate limit is a wait, never a failure: the state
       // goes back to idle (lead S2 item D). Anything else is 'error', retried, and counts toward the pause.
+      s.hasMore = false
       if (e instanceof ProviderError && e.kind === 'rate_limited') {
         await setState(conn.id, 'idle')
         waitFor(s, e.retryAt, t)
@@ -150,14 +153,20 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
     }
     s.last = r
     if (r.state === 'waiting') {
+      s.hasMore = false
       waitFor(s, r.retryAt, t) // waiting is not a failure
       return
     }
     if (r.state === 'error') {
+      s.hasMore = false
       await failed(conn.id, s, t)
       return
     }
-    if (r.state !== 'idle') return // needs-signin, paused, gone: nothing more to do
+    if (r.state !== 'idle') {
+      s.hasMore = false
+      return // needs-signin, paused, gone: nothing more to do
+    }
+    s.hasMore = Boolean(r.more)
     s.failures = 0
     delete s.waitingUntil
     // Who the people are and their avatars, for the Assignees column: at most every few hours, in the background.
@@ -219,11 +228,13 @@ export function createTaskSyncScheduler(deps: SchedulerDeps) {
 
   function loop() {
     if (!running) return
+    const needsCatchup = budget.waitMs(now()) === 0 && [...status.values()].some((s) => s.hasMore === true)
+    const delay = needsCatchup ? Math.min(tickMs, CATCHUP_TICK_MS) : tickMs
     cancel = schedule(() => {
       void tick()
         .catch(() => undefined)
         .finally(loop)
-    }, tickMs)
+    }, delay)
   }
 
   return {

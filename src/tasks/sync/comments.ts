@@ -14,9 +14,11 @@
  *  - Issue history is read-only, capped at newest 200 events per issue, and cleared on unlink.
  */
 import { createHash } from 'node:crypto'
+import { sql } from 'drizzle-orm'
 import type { Payload, PayloadRequest } from 'payload'
 
 import { hidesCharacters } from '../../github/invisibleText'
+import { rowReader } from '../../lib/pagedRows'
 import { EMPTY_NOTE_DOC, NOTE_LIMITS, validateNoteBody, type NoteDoc } from '../../model/noteBody'
 import { chunked, inTransaction } from '../../model/tx'
 import { bodyToDocSafe } from '../markdownBody'
@@ -364,6 +366,61 @@ export async function applyIncomingComments(
   return { created, updated, conflicts }
 }
 
+const COMMENT_ACCOUNT_LEVEL = new Set(['unauthorized', 'not_configured', 'rate_limited', 'refused', 'store_unavailable'])
+
+/** Runs async work over `items` with bounded concurrency, stopping new claims once `shouldStop()` is true. */
+async function mapConcurrent<T>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T) => Promise<void>,
+  shouldStop: () => boolean = () => false,
+): Promise<void> {
+  const limit = Math.max(1, Math.min(concurrency, items.length))
+  let next = 0
+  const workers = Array.from({ length: limit }, async () => {
+    while (!shouldStop()) {
+      const i = next++
+      if (i >= items.length) return
+      await fn(items[i]!)
+    }
+  })
+  await Promise.all(workers)
+}
+
+async function hasLinkedIssueForRepo(payload: Payload, connId: number, repo: string): Promise<boolean> {
+  try {
+    const rows = await rowReader(payload).all<{ ok: number }>(
+      sql`SELECT 1 AS ok FROM task_links l JOIN remote_items r ON r.id = l.remote_item_id WHERE l.connection_id = ${connId} AND r.repo = ${repo} AND r.kind = 'issue' LIMIT 1`,
+    )
+    return rows.length > 0
+  } catch {
+    const items = (
+      await payload.find({
+        collection: ITEMS_COLLECTION as never,
+        where: { and: [{ connection: { equals: connId } }, { repo: { equals: repo } }, { kind: { equals: 'issue' } }] } as never,
+        select: { id: true } as never,
+        limit: 0,
+        pagination: false,
+        depth: 0,
+        overrideAccess: true,
+      } as never)
+    ).docs as unknown as Doc[]
+    if (!items.length) return false
+    const links = (
+      await payload.find({
+        collection: LINKS_COLLECTION as never,
+        where: { remoteItem: { in: items.map((i) => i.id) } } as never,
+        select: { id: true } as never,
+        limit: 1,
+        pagination: false,
+        depth: 0,
+        overrideAccess: true,
+      } as never)
+    ).docs as unknown as Doc[]
+    return links.length > 0
+  }
+}
+
 /**
  * Polls one repo's issue comments feed (if the repo has any linked issues) and applies updates.
  * Returns the next comments cursor so the engine can persist it alongside the repo's issue cursor.
@@ -375,12 +432,7 @@ export async function syncRepoComments(
   cursor: { etag?: string; since?: string },
 ): Promise<{ cursor: { etag?: string; since?: string }; changed: number }> {
   if (!deps.provider.comments) return { cursor, changed: 0 }
-  const items = await find(deps.payload, ITEMS_COLLECTION, {
-    and: [{ connection: { equals: conn.id } }, { repo: { equals: repo } }, { kind: { equals: 'issue' } }],
-  })
-  if (!items.length) return { cursor, changed: 0 }
-  const linked = await find(deps.payload, LINKS_COLLECTION, { remoteItem: { in: items.map((i) => i.id) } })
-  if (!linked.length) return { cursor, changed: 0 }
+  if (!(await hasLinkedIssueForRepo(deps.payload, conn.id, repo))) return { cursor, changed: 0 }
 
   const page = await deps.provider.comments(String(conn.accountId), repo, cursor)
   if (page.notModified) return { cursor, changed: 0 }
@@ -464,92 +516,149 @@ export async function reconcileCommentsForConnection(
     and: [{ link: { in: links.map((l) => l.id) } }, { goneOnRemote: { not_equals: true } }],
   })
   const tracked = rows.filter((r) => typeof r.remoteId === 'string' && r.remoteId.length > 0).slice(0, max)
-  let checked = 0
-  let gone = 0
-
+  const eligible: { row: Doc; repo: string; remoteId: string }[] = []
   for (const row of tracked) {
     const link = linkById.get(idOf(row.link) as number)
     const item = link ? itemById.get(idOf(link.remoteItem) as number) : undefined
     if (!item || item.kind !== 'issue') continue
-    checked++
-    try {
-      const got = await provider.comment(String(conn.accountId), String(item.repo), String(row.remoteId))
-      if ('missing' in got) {
+    eligible.push({ row, repo: String(item.repo), remoteId: String(row.remoteId) })
+  }
+
+  let checked = 0
+  let gone = 0
+  let fatal: unknown = null
+
+  for (const part of chunked(eligible, 5)) {
+    if (fatal) break
+    const fetched = await Promise.all(
+      part.map(async (entry) => {
+        checked++
+        try {
+          const got = await provider.comment!(String(conn.accountId), entry.repo, entry.remoteId)
+          return { entry, got }
+        } catch (e) {
+          if (e instanceof ProviderError && COMMENT_ACCOUNT_LEVEL.has(e.kind)) {
+            fatal ??= e
+          }
+          return null
+        }
+      }),
+    )
+    for (const res of fetched) {
+      if (!res) continue
+      if ('missing' in res.got) {
         gone++
         await payload.update({
           collection: COMMENTS_COLLECTION as never,
-          id: row.id,
+          id: res.entry.row.id,
           data: { goneOnRemote: true } as never,
           depth: 0,
           overrideAccess: true,
         })
       } else {
-        await applyIncomingComments(payload, conn, String(item.repo), [got.comment])
+        await applyIncomingComments(payload, conn, res.entry.repo, [res.got.comment])
       }
-    } catch (e) {
-      if (e instanceof ProviderError && ['unauthorized', 'not_configured', 'rate_limited', 'refused', 'store_unavailable'].includes(e.kind)) {
-        throw e
-      }
-      // Single-comment fetch error does not abort the rest.
     }
+    if (fatal) throw fatal
   }
   return { checked, gone }
 }
 
 /**
- * Polls read-only issue history for all linked issues of a connection, capped at newest 200 events
- * per issue. Uses per-item ETag to avoid unnecessary payloads. Never fails the sync pass.
+ * Polls read-only issue history for linked issues of a connection, capped at newest 200 events
+ * per issue. When `opts.changedItemIds` is provided, only changed issues plus a bounded backfill
+ * of issues without history are fetched (making 0 HTTP requests on steady-state 304 passes).
+ * Never fails the sync pass.
  */
 export async function syncIssueHistoryForConnection(
   deps: { payload: Payload; provider: TaskProvider },
   connectionId: number,
   max = 50,
+  opts?: { changedItemIds?: ReadonlySet<number>; backfillMax?: number; concurrency?: number },
 ): Promise<{ updated: number }> {
   const { payload, provider } = deps
   if (!provider.history) return { updated: 0 }
   const conn = await one(payload, CONNECTIONS_COLLECTION, { id: { equals: connectionId } })
   if (!conn) return { updated: 0 }
-  const links = await find(payload, LINKS_COLLECTION, { connection: { equals: connectionId } })
+  const links = (
+    await payload.find({
+      collection: LINKS_COLLECTION as never,
+      where: { connection: { equals: connectionId } } as never,
+      select: { remoteItem: true } as never,
+      limit: 0,
+      pagination: false,
+      depth: 0,
+      overrideAccess: true,
+    } as never)
+  ).docs as unknown as Doc[]
   if (!links.length) return { updated: 0 }
-  const items = (
-    await find(payload, ITEMS_COLLECTION, {
-      and: [{ id: { in: links.map((l) => idOf(l.remoteItem)) } }, { kind: { equals: 'issue' } }, { missing: { not_equals: true } }],
-    })
-  ).slice(0, max)
+  const rawItems = (
+    await payload.find({
+      collection: ITEMS_COLLECTION as never,
+      where: {
+        and: [{ id: { in: links.map((l) => idOf(l.remoteItem)) } }, { kind: { equals: 'issue' } }, { missing: { not_equals: true } }],
+      } as never,
+      select: { id: true, repo: true, number: true, eventsEtag: true, events: true } as never,
+      limit: 0,
+      pagination: false,
+      depth: 0,
+      overrideAccess: true,
+    } as never)
+  ).docs as unknown as Doc[]
+
+  let items: Doc[]
+  if (opts?.changedItemIds) {
+    const changed = rawItems.filter((i) => opts.changedItemIds!.has(i.id))
+    const backfillCap = opts.backfillMax ?? 15
+    const missingHistory = backfillCap > 0
+      ? rawItems.filter((i) => !opts.changedItemIds!.has(i.id) && !i.eventsEtag && !Array.isArray(i.events)).slice(0, backfillCap)
+      : []
+    items = [...changed, ...missingHistory].slice(0, max)
+  } else {
+    items = rawItems.slice(0, max)
+  }
+  if (!items.length) return { updated: 0 }
 
   let updated = 0
-  for (const item of items) {
-    try {
-      const res = await provider.history(String(conn.accountId), String(item.repo), Number(item.number), {
-        etag: typeof item.eventsEtag === 'string' && item.eventsEtag ? item.eventsEtag : undefined,
-      })
-      if (res.notModified) {
-        if (res.etag && res.etag !== item.eventsEtag) {
-          await payload.update({
-            collection: ITEMS_COLLECTION as never,
-            id: item.id,
-            data: { eventsEtag: res.etag } as never,
-            depth: 0,
-            overrideAccess: true,
-          })
+  let stop = false
+  await mapConcurrent(
+    items,
+    opts?.concurrency ?? 4,
+    async (item) => {
+      try {
+        const res = await provider.history!(String(conn.accountId), String(item.repo), Number(item.number), {
+          etag: typeof item.eventsEtag === 'string' && item.eventsEtag ? item.eventsEtag : undefined,
+        })
+        if (res.notModified) {
+          if (res.etag && res.etag !== item.eventsEtag) {
+            await payload.update({
+              collection: ITEMS_COLLECTION as never,
+              id: item.id,
+              data: { eventsEtag: res.etag } as never,
+              depth: 0,
+              overrideAccess: true,
+            })
+          }
+          return
         }
-        continue
+        await payload.update({
+          collection: ITEMS_COLLECTION as never,
+          id: item.id,
+          data: {
+            events: res.events.slice(-MAX_ISSUE_HISTORY_EVENTS),
+            eventsEtag: res.etag ?? null,
+          } as never,
+          depth: 0,
+          overrideAccess: true,
+        })
+        updated++
+      } catch (e) {
+        if (e instanceof ProviderError && COMMENT_ACCOUNT_LEVEL.has(e.kind)) stop = true
+        // History is best-effort read-only cache; never break sync.
       }
-      await payload.update({
-        collection: ITEMS_COLLECTION as never,
-        id: item.id,
-        data: {
-          events: res.events.slice(-MAX_ISSUE_HISTORY_EVENTS),
-          eventsEtag: res.etag ?? null,
-        } as never,
-        depth: 0,
-        overrideAccess: true,
-      })
-      updated++
-    } catch {
-      // History is best-effort read-only cache; never break sync.
-    }
-  }
+    },
+    () => stop,
+  )
   return { updated }
 }
 

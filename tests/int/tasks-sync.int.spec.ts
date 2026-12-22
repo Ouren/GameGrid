@@ -349,4 +349,37 @@ describe('scheduler (§4.3)', () => {
     // Sync now resumes and polls right away.
     expect((await sched.syncNow(conn.id))?.state).toBe('idle')
   })
+
+  it('continues a more:true multi-page sync on the next tick without waiting pollSec', async () => {
+    const { conn, deps } = await setup([{ number: 1, title: 'x', updated_at: later(1) }])
+    let clock = new Date('2026-11-02T00:00:00Z')
+    let calls = 0
+    const origChanges = deps.provider.changes.bind(deps.provider)
+    const provider = {
+      ...deps.provider,
+      changes: async (accountId: string, repo: string, cursor: Record<string, unknown>) => {
+        calls++
+        const page = await origChanges(accountId, repo, cursor)
+        return { ...page, more: calls === 1 }
+      },
+    }
+    const sched = S.createTaskSyncScheduler({ ...deps, provider, now: () => clock, schedule: () => () => undefined })
+    for (const c of await all('task-connections')) if (c.id !== conn.id) await update('task-connections', c.id, { state: 'paused' })
+
+    // Pass 1 returns more: true -> scheduler sets hasMore=true
+    await sched.tick()
+    expect(calls).toBe(1)
+    expect(sched.status(conn.id).hasMore).toBe(true)
+
+    // Advance only 2s (well inside pollSec=300): pass 2 runs immediately
+    clock = new Date(clock.getTime() + 2_000)
+    await sched.tick()
+    expect(calls).toBe(2)
+    expect(sched.status(conn.id).hasMore).toBe(false)
+
+    // Next tick 2s later respects pollSec again (no call)
+    clock = new Date(clock.getTime() + 2_000)
+    await sched.tick()
+    expect(calls).toBe(2)
+  })
 })

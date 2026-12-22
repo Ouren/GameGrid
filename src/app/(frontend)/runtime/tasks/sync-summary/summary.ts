@@ -63,7 +63,7 @@ export async function syncSummarySignature(payload: Payload, project: number): P
       (SELECT count(*) || ':' || coalesce(max(updated_at), '') FROM tasks WHERE project_id = ${project}) AS t,
       (SELECT count(*) || ':' || coalesce(max(l.updated_at), '') FROM task_links l JOIN task_connections c ON c.id = l.connection_id WHERE c.project_id = ${project}) AS l,
       (SELECT count(*) || ':' || coalesce(max(r.updated_at), '') FROM remote_items r JOIN task_connections c ON c.id = r.connection_id WHERE c.project_id = ${project}) AS r,
-      (SELECT count(*) || ':' || coalesce(max(updated_at), '') FROM task_connections WHERE project_id = ${project}) AS c,
+      (SELECT coalesce(group_concat(id || ':' || coalesce(state, '') || ':' || coalesce(mode, '') || ':' || coalesce(pending_creates, '') || ':' || coalesce(pending_sends, '') || ':' || coalesce(login_map, '') || ':' || coalesce(repos, '') || ':' || coalesce(issue_fields, ''), ';'), '') FROM task_connections WHERE project_id = ${project}) AS c,
       (SELECT count(*) || ':' || coalesce(max(updated_at), '') FROM milestones WHERE project_id = ${project}) AS m,
       (SELECT count(*) || ':' || coalesce(max(updated_at), '') FROM task_labels WHERE project_id = ${project}) AS b`,
   )
