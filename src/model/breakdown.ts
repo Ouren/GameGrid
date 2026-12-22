@@ -9,9 +9,9 @@ import type { Payload } from 'payload'
 
 import { STALE_TAG } from '@/indexer/exportLinks'
 
-import { getPublishState } from './publish'
-import { SIDECAR_KINDS, usesOf } from './references'
-import { reviewStatusForFiles } from './review'
+import { getPublishState, type PublishState } from './publish'
+import { outgoingForMany, SIDECAR_KINDS, usesOf } from './references'
+import { reviewStatusForFiles, type FileReview } from './review'
 import { effectiveTagNamesFor, targetKeyOf } from './tags'
 import { chunked } from './tx'
 
@@ -51,23 +51,64 @@ const SEVERITY_ORDER: Record<BreakdownStatus, number> = {
 
 const idOf = (v: unknown): number => Number(v && typeof v === 'object' ? (v as { id: number | string }).id : v)
 
-/** Evaluates all non-sidecar, non-code dependencies referenced by `fileId`. */
-export async function evaluateSceneBreakdown(payload: Payload, fileId: number | string): Promise<SceneBreakdownResult> {
-  const numId = Number(fileId)
-  const rawUses = (await usesOf(payload, String(fileId), { limit: 200 })).filter(
-    (u) => !(SIDECAR_KINDS as readonly string[]).includes(u.kind),
-  )
+interface BreakdownFileInfo {
+  id: number
+  name: string
+  relPath: string
+  status: string
+  class: string
+}
 
-  const targetIds = [
-    ...new Set(
-      rawUses
-        .map((u) => (u.target?.id ? Number(u.target.id) : NaN))
-        .filter((n) => Number.isInteger(n) && n > 0),
-    ),
-  ]
+interface BreakdownVersionInfo {
+  id: number
+  assetId: number
+  number: number
+  fileIds: Set<number>
+}
 
-  const fileMap = new Map<number, { id: number; name: string; relPath: string; status: string; class: string }>()
-  for (const part of chunked(targetIds)) {
+interface BreakdownUseEdge {
+  targetId: number | null
+  targetPath: string | null
+  targetKey: string | null
+  kind: string
+}
+
+export interface SceneBreakdownCache {
+  staleLoaded: boolean
+  staleMap: Map<string, string[]>
+  checkedFiles: Set<number>
+  fileMap: Map<number, BreakdownFileInfo>
+  publishMap: Map<string, PublishState>
+  reviewMap: Map<string, FileReview>
+  versionsByFile: Map<number, BreakdownVersionInfo[]>
+  checkedAssets: Set<number>
+  latestByAsset: Map<number, BreakdownVersionInfo>
+  assetNameById: Map<number, string>
+}
+
+/** Creates a reusable cache for batch scene-breakdown evaluation (e.g. across an entire audit run). */
+export function createSceneBreakdownCache(): SceneBreakdownCache {
+  return {
+    staleLoaded: false,
+    staleMap: new Map(),
+    checkedFiles: new Set(),
+    fileMap: new Map(),
+    publishMap: new Map(),
+    reviewMap: new Map(),
+    versionsByFile: new Map(),
+    checkedAssets: new Set(),
+    latestByAsset: new Map(),
+    assetNameById: new Map(),
+  }
+}
+
+async function ensureTargetsLoaded(payload: Payload, rawTargetIds: readonly number[], cache: SceneBreakdownCache): Promise<void> {
+  const newTargetIds = [...new Set(rawTargetIds.filter((n) => Number.isInteger(n) && n > 0 && !cache.checkedFiles.has(n)))]
+  if (!newTargetIds.length && cache.staleLoaded) return
+
+  for (const tid of newTargetIds) cache.checkedFiles.add(tid)
+
+  for (const part of chunked(newTargetIds)) {
     const docs = (
       await payload.find({
         collection: 'files',
@@ -79,7 +120,7 @@ export async function evaluateSceneBreakdown(payload: Payload, fileId: number | 
       })
     ).docs
     for (const d of docs) {
-      fileMap.set(Number(d.id), {
+      cache.fileMap.set(Number(d.id), {
         id: Number(d.id),
         name: String(d.name),
         relPath: String(d.relPath),
@@ -89,27 +130,23 @@ export async function evaluateSceneBreakdown(payload: Payload, fileId: number | 
     }
   }
 
-  const nonCodeTargetIds = targetIds.filter((tid) => fileMap.get(tid)?.class !== 'code')
-
-  const [publishMap, reviewMap, tagMap] = await Promise.all([
-    nonCodeTargetIds.length ? getPublishState(payload, nonCodeTargetIds) : Promise.resolve(new Map()),
-    nonCodeTargetIds.length ? reviewStatusForFiles(payload, nonCodeTargetIds) : Promise.resolve(new Map()),
-    nonCodeTargetIds.length
+  const nonCodeNewIds = newTargetIds.filter((tid) => cache.fileMap.get(tid)?.class !== 'code')
+  const [publishMap, reviewMap, staleMap] = await Promise.all([
+    nonCodeNewIds.length ? getPublishState(payload, nonCodeNewIds) : Promise.resolve(new Map<string, PublishState>()),
+    nonCodeNewIds.length ? reviewStatusForFiles(payload, nonCodeNewIds) : Promise.resolve(new Map<string, FileReview>()),
+    !cache.staleLoaded
       ? effectiveTagNamesFor(payload, [{ value: STALE_TAG, exact: true }])
-      : Promise.resolve(new Map<string, string[]>()),
+      : Promise.resolve(null),
   ])
-
-  // Check asset version currency for each referenced file.
-  interface VersionInfo {
-    id: number
-    assetId: number
-    number: number
-    fileIds: Set<number>
+  for (const [k, v] of publishMap) cache.publishMap.set(k, v)
+  for (const [k, v] of reviewMap) cache.reviewMap.set(k, v)
+  if (staleMap) {
+    cache.staleMap = staleMap
+    cache.staleLoaded = true
   }
-  const versionsByFile = new Map<number, VersionInfo[]>()
-  const assetIdSet = new Set<number>()
 
-  for (const part of chunked(nonCodeTargetIds)) {
+  const newAssetIds = new Set<number>()
+  for (const part of chunked(nonCodeNewIds)) {
     const verDocs = (
       await payload.find({
         collection: 'versions',
@@ -124,60 +161,58 @@ export async function evaluateSceneBreakdown(payload: Payload, fileId: number | 
     for (const v of verDocs) {
       const aId = idOf(v.asset)
       if (!Number.isInteger(aId) || aId <= 0) continue
-      assetIdSet.add(aId)
+      if (!cache.checkedAssets.has(aId)) newAssetIds.add(aId)
       const fSet = new Set((v.files ?? []).map(idOf))
-      const info: VersionInfo = { id: Number(v.id), assetId: aId, number: Number(v.number ?? 0), fileIds: fSet }
+      const info: BreakdownVersionInfo = { id: Number(v.id), assetId: aId, number: Number(v.number ?? 0), fileIds: fSet }
       for (const fid of fSet) {
         if (!partSet.has(fid)) continue
-        const list = versionsByFile.get(fid)
+        const list = cache.versionsByFile.get(fid)
         if (list) list.push(info)
-        else versionsByFile.set(fid, [info])
+        else cache.versionsByFile.set(fid, [info])
       }
     }
   }
 
-  const assetIds = [...assetIdSet]
-  const latestByAsset = new Map<number, VersionInfo>()
-  const assetNameById = new Map<number, string>()
-
-  if (assetIds.length > 0) {
-    for (const part of chunked(assetIds)) {
-      const [allAssetVersions, assetDocs] = await Promise.all([
-        payload.find({
-          collection: 'versions',
-          where: { asset: { in: part } },
-          select: { asset: true, number: true, files: true },
-          sort: '-number',
-          limit: 0,
-          pagination: false,
-          depth: 0,
-        }),
-        payload.find({
-          collection: 'assets',
-          where: { id: { in: part } },
-          select: { name: true },
-          limit: 0,
-          pagination: false,
-          depth: 0,
-        }),
-      ])
-      for (const a of assetDocs.docs) assetNameById.set(Number(a.id), String(a.name))
-      for (const v of allAssetVersions.docs) {
-        const aId = idOf(v.asset)
-        const num = Number(v.number ?? 0)
-        const prev = latestByAsset.get(aId)
-        if (!prev || num > prev.number || (num === prev.number && Number(v.id) > prev.id)) {
-          latestByAsset.set(aId, {
-            id: Number(v.id),
-            assetId: aId,
-            number: num,
-            fileIds: new Set((v.files ?? []).map(idOf)),
-          })
-        }
+  const assetIds = [...newAssetIds]
+  for (const aId of assetIds) cache.checkedAssets.add(aId)
+  for (const part of chunked(assetIds)) {
+    const [allAssetVersions, assetDocs] = await Promise.all([
+      payload.find({
+        collection: 'versions',
+        where: { asset: { in: part } },
+        select: { asset: true, number: true, files: true },
+        sort: '-number',
+        limit: 0,
+        pagination: false,
+        depth: 0,
+      }),
+      payload.find({
+        collection: 'assets',
+        where: { id: { in: part } },
+        select: { name: true },
+        limit: 0,
+        pagination: false,
+        depth: 0,
+      }),
+    ])
+    for (const a of assetDocs.docs) cache.assetNameById.set(Number(a.id), String(a.name))
+    for (const v of allAssetVersions.docs) {
+      const aId = idOf(v.asset)
+      const num = Number(v.number ?? 0)
+      const prev = cache.latestByAsset.get(aId)
+      if (!prev || num > prev.number || (num === prev.number && Number(v.id) > prev.id)) {
+        cache.latestByAsset.set(aId, {
+          id: Number(v.id),
+          assetId: aId,
+          number: num,
+          fileIds: new Set((v.files ?? []).map(idOf)),
+        })
       }
     }
   }
+}
 
+function classifyBreakdown(numId: number, rawUses: readonly BreakdownUseEdge[], cache: SceneBreakdownCache): SceneBreakdownResult {
   const items: BreakdownItem[] = []
   const counts: Record<BreakdownStatus, number> = {
     missing: 0,
@@ -189,8 +224,8 @@ export async function evaluateSceneBreakdown(payload: Payload, fileId: number | 
   }
 
   for (const row of rawUses) {
-    const tid = row.target?.id ? Number(row.target.id) : null
-    const fileRec = tid ? fileMap.get(tid) : undefined
+    const tid = row.targetId
+    const fileRec = tid ? cache.fileMap.get(tid) : undefined
     if (fileRec?.class === 'code') continue
 
     const targetPath = row.targetPath ?? row.targetKey ?? fileRec?.relPath ?? 'unknown target'
@@ -211,10 +246,10 @@ export async function evaluateSceneBreakdown(payload: Payload, fileId: number | 
       continue
     }
 
-    const rev = reviewMap.get(String(tid))
-    const pub = publishMap.get(String(tid))
-    const tags = tagMap.get(targetKeyOf({ relationTo: 'files', value: tid })) ?? []
-    const fVersions = versionsByFile.get(tid) ?? []
+    const rev = cache.reviewMap.get(String(tid))
+    const pub = cache.publishMap.get(String(tid))
+    const tags = cache.staleMap.get(targetKeyOf({ relationTo: 'files', value: tid })) ?? []
+    const fVersions = cache.versionsByFile.get(tid) ?? []
 
     let outdatedMatch: {
       assetId: number
@@ -226,8 +261,8 @@ export async function evaluateSceneBreakdown(payload: Payload, fileId: number | 
     let latestSameAsset: { assetId: number; assetName: string; currentVersionNumber: number } | null = null
 
     for (const fv of fVersions) {
-      const latest = latestByAsset.get(fv.assetId)
-      const assetName = assetNameById.get(fv.assetId) ?? `Asset #${fv.assetId}`
+      const latest = cache.latestByAsset.get(fv.assetId)
+      const assetName = cache.assetNameById.get(fv.assetId) ?? `Asset #${fv.assetId}`
       if (!latestSameAsset || fv.number > latestSameAsset.currentVersionNumber) {
         latestSameAsset = { assetId: fv.assetId, assetName, currentVersionNumber: fv.number }
       }
@@ -285,4 +320,59 @@ export async function evaluateSceneBreakdown(payload: Payload, fileId: number | 
 
   const issues = counts.missing + counts['needs-changes'] + counts['older-version'] + counts['changed-since-publish'] + counts['stale-export']
   return { fileId: numId, total: items.length, counts, issues, items }
+}
+
+/** Evaluates all non-sidecar, non-code dependencies referenced by `fileId`. */
+export async function evaluateSceneBreakdown(payload: Payload, fileId: number | string): Promise<SceneBreakdownResult> {
+  const numId = Number(fileId)
+  const rawUses: BreakdownUseEdge[] = (await usesOf(payload, String(fileId), { limit: 200 }))
+    .filter((u) => !(SIDECAR_KINDS as readonly string[]).includes(u.kind))
+    .map((u) => ({
+      targetId: u.target?.id ? Number(u.target.id) : null,
+      targetPath: u.targetPath ?? null,
+      targetKey: u.targetKey ?? null,
+      kind: u.kind,
+    }))
+  const cache = createSceneBreakdownCache()
+  const targetIds = rawUses.map((u) => u.targetId ?? NaN)
+  if (rawUses.length > 0) await ensureTargetsLoaded(payload, targetIds, cache)
+  return classifyBreakdown(numId, rawUses, cache)
+}
+
+/** Batch-evaluates scene breakdowns for many files, sharing target/tag/version lookups across the chunk and cache. */
+export async function evaluateSceneBreakdownsBatch(
+  payload: Payload,
+  fileIds: readonly (number | string)[],
+  shared: SceneBreakdownCache = createSceneBreakdownCache(),
+): Promise<Map<number, SceneBreakdownResult>> {
+  const out = new Map<number, SceneBreakdownResult>()
+  const uniqueStr = [...new Set(fileIds.map(String).filter(Boolean))]
+  if (!uniqueStr.length) return out
+
+  const edgesBySource = await outgoingForMany(payload, uniqueStr, { excludeKinds: SIDECAR_KINDS })
+  const usesByFile = new Map<number, BreakdownUseEdge[]>()
+  const allTargetIds: number[] = []
+  for (const sid of uniqueStr) {
+    const numId = Number(sid)
+    const edges = (edgesBySource.get(sid) ?? []).slice(0, 200)
+    const mapped: BreakdownUseEdge[] = edges.map((e) => {
+      const tid = e.targetFileId ? Number(e.targetFileId) : null
+      if (tid !== null && Number.isInteger(tid) && tid > 0) allTargetIds.push(tid)
+      return {
+        targetId: tid !== null && Number.isInteger(tid) && tid > 0 ? tid : null,
+        targetPath: e.targetPath ?? null,
+        targetKey: e.targetKey ?? null,
+        kind: e.kind,
+      }
+    })
+    usesByFile.set(numId, mapped)
+  }
+
+  if (allTargetIds.length > 0) {
+    await ensureTargetsLoaded(payload, allTargetIds, shared)
+  }
+  for (const [numId, uses] of usesByFile) {
+    out.set(numId, classifyBreakdown(numId, uses, shared))
+  }
+  return out
 }

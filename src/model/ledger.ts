@@ -6,10 +6,12 @@
  */
 import { createHash } from 'node:crypto'
 
+import { sql } from 'drizzle-orm'
 import type { Payload } from 'payload'
 import { z } from 'zod'
 
 import { REVIEW_STATUSES, type ReviewStatus } from '../collections/Review'
+import { rowReader } from '../lib/pagedRows'
 import { annotationStrokeSchema, noteAnnotationSchema } from './noteAnnotation'
 import { setReviewStatus } from './review'
 import { noteDocToPlainText, plainTextToNoteDoc } from './reviewPack'
@@ -397,6 +399,43 @@ export async function countProjectLedger(
   payload: Payload,
   projectId: number,
 ): Promise<{ assets: number; versions: number; reviews: number; notes: number; waivers: number; tagOverrides: number }> {
+  try {
+    const [row] = await rowReader(payload).all<Record<string, number | string | null>>(
+      sql`SELECT
+        (SELECT count(*) FROM assets WHERE project_id = ${projectId}) AS assets,
+        (SELECT count(*) FROM versions v JOIN assets a ON a.id = v.asset_id WHERE a.project_id = ${projectId}) AS versions,
+        (SELECT count(*) FROM version_reviews vr JOIN versions v ON v.id = vr.version_id JOIN assets a ON a.id = v.asset_id WHERE a.project_id = ${projectId}) AS reviews,
+        (SELECT count(DISTINCT n.id) FROM notes n JOIN notes_rels r ON r.parent_id = n.id
+          WHERE coalesce(n.deleted, 0) != 1
+            AND (
+              r.assets_id IN (SELECT id FROM assets WHERE project_id = ${projectId})
+              OR r.versions_id IN (SELECT v.id FROM versions v JOIN assets a ON a.id = v.asset_id WHERE a.project_id = ${projectId})
+            )) AS notes,
+        (SELECT count(*) FROM audit_waivers w
+          JOIN files f ON CAST(f.id AS TEXT) = CAST(w.file_id AS TEXT)
+          JOIN folder_sources s ON CAST(s.id AS TEXT) = f.source_id
+          WHERE s.project_id = ${projectId}) AS waivers,
+        (SELECT count(DISTINCT o.id) FROM tag_overrides o JOIN tag_overrides_rels r ON r.parent_id = o.id
+          WHERE (
+            r.assets_id IN (SELECT id FROM assets WHERE project_id = ${projectId})
+            OR r.versions_id IN (SELECT v.id FROM versions v JOIN assets a ON a.id = v.asset_id WHERE a.project_id = ${projectId})
+            OR r.files_id IN (SELECT f.id FROM files f JOIN folder_sources s ON CAST(s.id AS TEXT) = f.source_id WHERE s.project_id = ${projectId})
+          )) AS tagOverrides`,
+    )
+    if (row) {
+      return {
+        assets: Number(row.assets ?? 0),
+        versions: Number(row.versions ?? 0),
+        reviews: Number(row.reviews ?? 0),
+        notes: Number(row.notes ?? 0),
+        waivers: Number(row.waivers ?? 0),
+        tagOverrides: Number(row.tagOverrides ?? 0),
+      }
+    }
+  } catch {
+    // Fall back to Payload ORM if client/schema shape differs (e.g. mocks).
+  }
+
   const [assetsRes, sourcesRes] = await Promise.all([
     payload.find({ collection: 'assets', where: { project: { equals: projectId } }, select: { project: true }, limit: 0, pagination: false, depth: 0 }),
     payload.find({ collection: 'folder-sources', where: { project: { equals: projectId } }, select: { project: true }, limit: 0, pagination: false, depth: 0 }),

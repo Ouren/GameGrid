@@ -1,6 +1,6 @@
 'use client'
 
-import { Button, Group, NativeSelect, SegmentedControl, Skeleton, Stack, Table, TableTbody, TableTd, TableTh, TableThead, TableTr, Text } from '@mantine/core'
+import { Button, Group, NativeSelect, SegmentedControl, Skeleton, Stack, Table, TableTbody, TableTh, TableThead, TableTr, Text } from '@mantine/core'
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -31,8 +31,6 @@ import { TasksSyncBar } from '@/components/tasks/sync/TasksSyncBar'
 import { useRuntimeEvents } from './useRuntimeEvents'
 
 const DATE_FMT = new Intl.DateTimeFormat()
-const STATUS_SELECT_STYLES = { input: { paddingInline: 6, minHeight: 24, height: 24, lineHeight: '22px', fontSize: 12, fontWeight: 600 } } as const
-const ASSIGNEE_SELECT_STYLES = { input: { minHeight: 28, height: 28, lineHeight: '22px', fontSize: 12 } } as const
 
 interface TaskRowProps {
   r: QueryRow
@@ -77,43 +75,46 @@ const TaskRow = React.memo(function TaskRow({
     [r.assignees, profileNameById, profileOptions],
   )
   return (
-    <TableTr data-testid="task-row" data-id={r.id} data-status={r.status}>
-      <TableTd style={{ overflowWrap: 'anywhere', minWidth: 220 }}>
+    <tr data-testid="task-row" data-id={r.id} data-status={r.status}>
+      <td style={{ overflowWrap: 'anywhere', minWidth: 220 }}>
         <Link className="gg-link" prefetch={false} href={`/tasks/${r.id}`} data-testid="task-row-title" style={{ fontWeight: 600 }}>
           {r.title}
         </Link>
-      </TableTd>
-      <TableTd>
+      </td>
+      <td>
         <span data-testid="task-status-badge" data-status={r.status} style={{ display: 'inline-block', border: `2px solid var(--mantine-color-${STATUS_COLOR[r.status] ?? 'gray'}-7)`, borderRadius: 4 }}>
-          <NativeSelect
-            size="xs"
-            variant="unstyled"
+          <select
+            className="gg-task-status-select"
             aria-label={`Status for ${r.title}`}
             data-testid="task-row-status"
             disabled={saving}
             value={r.status}
             onChange={(e) => onUpdate(r.id, { status: e.currentTarget.value })}
-            data={statusOptions}
-            styles={STATUS_SELECT_STYLES}
-          />
+          >
+            {statusOptions.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
         </span>
-      </TableTd>
+      </td>
       {showTracker ? (
-        <TableTd data-testid="task-row-tracker">
+        <td data-testid="task-row-tracker">
           <SyncBadge sync={r.sync ?? null} />
-        </TableTd>
+        </td>
       ) : null}
       {mine ? (
-        <TableTd data-testid="task-project" style={{ whiteSpace: 'nowrap' }}>
+        <td data-testid="task-project" style={{ whiteSpace: 'nowrap' }}>
           {r.projectName || (r.project ? (projectNameById.get(r.project) ?? '') : '')}
-        </TableTd>
+        </td>
       ) : null}
-      <TableTd>
-        <Group gap={6} wrap="nowrap" align="center">
+      <td>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
           {hasExternalPeople && r.people ? <AssigneePeople people={r.people} /> : null}
           {hasProfiles ? (
-            <NativeSelect
-              size="xs"
+            <select
+              className="gg-task-select"
               aria-label={`Assignee for ${r.title}`}
               data-testid="task-row-assignee"
               disabled={saving}
@@ -123,30 +124,34 @@ const TaskRow = React.memo(function TaskRow({
                 if (val === 'multi') return
                 onUpdate(r.id, { assignees: val ? [Number(val)] : [] })
               }}
-              data={assigneeData}
-              styles={ASSIGNEE_SELECT_STYLES}
-            />
+            >
+              {assigneeData.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
           ) : r.people ? (
             <AssigneePeople people={r.people} />
           ) : (
             r.assignees.map((a) => profileNameById.get(a) ?? '').filter(Boolean).join(', ')
           )}
-        </Group>
-      </TableTd>
-      <TableTd style={{ whiteSpace: 'nowrap' }}>
+        </div>
+      </td>
+      <td style={{ whiteSpace: 'nowrap' }}>
         {r.priority === 'none' ? null : (
           <>
             <span aria-hidden="true">{PRIORITY_GLYPH[r.priority]} </span>
             {PRIORITY_LABEL[r.priority] ?? r.priority}
           </>
         )}
-      </TableTd>
-      <TableTd style={{ whiteSpace: 'nowrap' }}>
+      </td>
+      <td style={{ whiteSpace: 'nowrap' }}>
         <span className={`gg-due-${dueState(r.dueDate, r.status)}`}>{dueText(r.dueDate, r.status)}</span>
-      </TableTd>
-      {mine ? null : <TableTd>{r.milestone === null ? '' : (milestoneNameById.get(r.milestone) ?? '')}</TableTd>}
+      </td>
+      {mine ? null : <td>{r.milestone === null ? '' : (milestoneNameById.get(r.milestone) ?? '')}</td>}
       {mine ? null : (
-        <TableTd>
+        <td>
           {r.labels.map((id) => {
             const lbl = labelById.get(id)
             return (
@@ -156,10 +161,10 @@ const TaskRow = React.memo(function TaskRow({
               </span>
             )
           })}
-        </TableTd>
+        </td>
       )}
-      <TableTd style={{ whiteSpace: 'nowrap' }}>{DATE_FMT.format(new Date(r.updatedAt))}</TableTd>
-    </TableTr>
+      <td style={{ whiteSpace: 'nowrap' }}>{DATE_FMT.format(new Date(r.updatedAt))}</td>
+    </tr>
   )
 })
 

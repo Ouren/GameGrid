@@ -4176,6 +4176,45 @@ button.gg-quake-tile {
   color: var(--mantine-color-dimmed);
 }
 
+.gg-task-status-select,
+.gg-task-select {
+  color: var(--mantine-color-text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+.gg-task-status-select {
+  background: transparent;
+  border: 0;
+  padding-inline: 6px;
+  min-height: 24px;
+  height: 24px;
+  font-weight: 600;
+}
+
+.gg-task-select {
+  background: var(--mantine-color-default);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-sm, 4px);
+  padding-inline: 6px;
+  min-height: 28px;
+  height: 28px;
+}
+
+.gg-task-status-select:focus-visible,
+.gg-task-select:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 1px;
+}
+
+.gg-task-status-select:disabled,
+.gg-task-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 @media (forced-colors: active) {
   :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .gg-side[data-side-region='sidebar'],
   :root:is([data-gg-theme='classic'], [data-gg-theme='tournament']) .gg-rail.gg-side[data-side-region='sidebar'],

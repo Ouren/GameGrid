@@ -193,65 +193,115 @@ export async function peopleForRows(payload: Payload, rows: readonly PeopleRow[]
     (await payload.find({ collection: collection as never, where: where as never, ...(select ? { select: select as never } : {}), limit: 0, pagination: false, depth: 0 })).docs as unknown as Doc[]
   const idOf = (v: unknown) => Number(typeof v === 'object' && v ? (v as Doc).id : v)
 
-  const links = await find('task-links', { task: { in: rows.map((r) => r.id) } })
-  const linkOf = new Map(links.map((l) => [idOf(l.task), l]))
-  const items = links.length ? await find('remote-items', { id: { in: links.map((l) => idOf(l.remoteItem)) } }, { assignees: true }) : []
-  const itemOf = new Map(items.map((i) => [i.id, i]))
+  const profileIds = [...new Set(rows.flatMap((r) => r.assignees))]
   const projects = [...new Set(rows.map((r) => r.project).filter((p): p is number => typeof p === 'number'))]
-  const conns = await find('task-connections', { or: [{ project: { in: projects.length ? projects : [-1] } }, { id: { in: links.length ? links.map((l) => idOf(l.connection)) : [-1] } }] })
+
+  // Wave 1: independent lookups in parallel with narrow column selects.
+  const [links, profiles, signed] = await Promise.all([
+    find('task-links', { task: { in: rows.map((r) => r.id) } }, { task: true, connection: true, remoteItem: true }),
+    profileIds.length ? find('profiles', { id: { in: profileIds } }, { name: true }) : Promise.resolve([]),
+    accounts ? accounts().catch(() => [] as BrokerAccount[]) : Promise.resolve([] as BrokerAccount[]),
+  ])
+  const linkOf = new Map(links.map((l) => [idOf(l.task), l]))
+  const profileName = new Map(profiles.map((p) => [p.id, String(p.name ?? '')]))
+
+  // Wave 2: remote items and task connections in parallel (narrow selects; skip when empty).
+  const connOr: Record<string, unknown>[] = []
+  if (projects.length) connOr.push({ project: { in: projects } })
+  if (links.length) connOr.push({ id: { in: links.map((l) => idOf(l.connection)) } })
+  const [items, conns] = await Promise.all([
+    links.length ? find('remote-items', { id: { in: links.map((l) => idOf(l.remoteItem)) } }, { assignees: true }) : Promise.resolve([]),
+    connOr.length
+      ? find('task-connections', connOr.length === 1 ? connOr[0]! : { or: connOr }, { project: true, provider: true, accountId: true, loginMap: true })
+      : Promise.resolve([]),
+  ])
+  const itemOf = new Map(items.map((i) => [i.id, i]))
   const connById = new Map(conns.map((c) => [c.id, c]))
   const connByProject = new Map<number, Doc>()
-  for (const c of conns) if (!connByProject.has(idOf(c.project))) connByProject.set(idOf(c.project), c)
-  const profileIds = [...new Set(rows.flatMap((r) => r.assignees))]
-  const profiles = profileIds.length ? await find('profiles', { id: { in: profileIds } }, { name: true }) : []
-  const profileName = new Map(profiles.map((p) => [p.id, String(p.name ?? '')]))
-  const signed = accounts ? await accounts().catch(() => [] as BrokerAccount[]) : []
+  const connMaps = new Map<number, { loginByProfile: Map<number, string>; profileByLogin: Map<string, number> }>()
+  for (const c of conns) {
+    if (!connByProject.has(idOf(c.project))) connByProject.set(idOf(c.project), c)
+    const map = loginMapOf(c)
+    const loginByProfile = new Map<number, string>()
+    const profileByLogin = new Map<string, number>()
+    for (const e of map) {
+      loginByProfile.set(e.profile, e.login)
+      profileByLogin.set(e.login.toLowerCase(), e.profile)
+    }
+    connMaps.set(c.id, { loginByProfile, profileByLogin })
+  }
 
+  // Preload unique provider indexes in parallel.
+  const providers = [...new Set(conns.map((c) => String(c.provider ?? '')).filter(Boolean))]
   const indexes = new Map<string, PeopleIndex>()
-  const indexFor = async (provider: string) => {
-    if (!indexes.has(provider)) indexes.set(provider, cache ? await readIndex(cache, provider) : { me: null, avatars: {} })
-    return indexes.get(provider)!
+  await Promise.all(
+    providers.map(async (provider) => {
+      indexes.set(provider, cache ? await readIndex(cache, provider) : { me: null, avatars: {} })
+    }),
+  )
+
+  // Gather unique (provider, login) avatar keys and check cache in parallel.
+  const avatarKeyPairs = new Map<string, string>()
+  const queueAvatarKey = (provider: string, login: string | null) => {
+    if (!provider || !login || !cache) return
+    const key = avatarKey(provider, login)
+    if (key && !avatarKeyPairs.has(key)) avatarKeyPairs.set(key, avatarPath(provider, login))
   }
   const has = new Map<string, boolean>()
-  const avatarFor = async (provider: string, login: string): Promise<string | null> => {
+  const avatarFor = (provider: string, login: string | null): string | null => {
+    if (!provider || !login || !cache) return null
     const key = avatarKey(provider, login)
-    if (!key || !cache) return null
-    if (!has.has(key)) has.set(key, await cache.has(key).catch(() => false))
-    return has.get(key) ? avatarPath(provider, login) : null
+    return key && has.get(key) ? avatarPath(provider, login) : null
   }
 
+  const rowPlans: { row: PeopleRow; provider: string; entries: { key: string; name: string; login: string | null; me: boolean }[] }[] = []
   for (const row of rows) {
     const link = linkOf.get(row.id)
     const conn = (link ? connById.get(idOf(link.connection)) : undefined) ?? (typeof row.project === 'number' ? connByProject.get(row.project) : undefined)
     const provider = conn ? String(conn.provider ?? '') : ''
-    const idx = conn ? await indexFor(provider) : null
+    const idx = provider ? indexes.get(provider) ?? null : null
     const meOn = idx?.me && isSignedIn(signed, idx.me.accountId) && signed.some((a) => a.accountId === idx.me!.accountId && a.login.toLowerCase() === idx.me!.login.toLowerCase()) ? idx.me : null
-    const map = loginMapOf(conn)
-    const loginOf = (profile: number) => map.find((e) => e.profile === profile)?.login ?? null
-    const profileOf = (login: string) => map.find((e) => e.login.toLowerCase() === login.toLowerCase())?.profile ?? null
-    const people: PersonView[] = []
+    const maps = conn ? connMaps.get(conn.id) : undefined
+    const entries: { key: string; name: string; login: string | null; me: boolean }[] = []
     const seen = new Set<string>()
-    const add = async (p: { key: string; name: string; login: string | null; me: boolean }) => {
+    const add = (p: { key: string; name: string; login: string | null; me: boolean }) => {
       if (p.login) {
-        if (seen.has(p.login.toLowerCase())) return
-        seen.add(p.login.toLowerCase())
+        const lower = p.login.toLowerCase()
+        if (seen.has(lower)) return
+        seen.add(lower)
+        queueAvatarKey(provider, p.login)
       }
-      people.push({ ...p, avatar: p.login && provider ? await avatarFor(provider, p.login) : null })
+      entries.push(p)
     }
     const asMe = () => ({ key: `me:${meOn!.login.toLowerCase()}`, name: meOn!.name || meOn!.login, login: meOn!.login, me: true })
     for (const profile of row.assignees) {
-      if (profile === me && meOn) await add(asMe())
-      else await add({ key: `profile:${profile}`, name: profileName.get(profile) || `#${profile}`, login: conn ? loginOf(profile) : null, me: false })
+      if (profile === me && meOn) add(asMe())
+      else add({ key: `profile:${profile}`, name: profileName.get(profile) || `#${profile}`, login: maps?.loginByProfile.get(profile) ?? null, me: false })
     }
     const item = link ? itemOf.get(idOf(link.remoteItem)) : undefined
     for (const login of Array.isArray(item?.assignees) ? (item.assignees as unknown[]) : []) {
       if (typeof login !== 'string' || !login) continue
-      const profile = profileOf(login)
-      if ((profile === me || login.toLowerCase() === meOn?.login.toLowerCase()) && meOn) await add(asMe())
+      const profile = maps?.profileByLogin.get(login.toLowerCase()) ?? null
+      if ((profile === me || login.toLowerCase() === meOn?.login.toLowerCase()) && meOn) add(asMe())
       else if (profile !== null && row.assignees.includes(profile)) continue
-      else await add({ key: `login:${login.toLowerCase()}`, name: profile !== null ? profileName.get(profile) || login : login, login, me: false })
+      else add({ key: `login:${login.toLowerCase()}`, name: profile !== null ? profileName.get(profile) || login : login, login, me: false })
     }
-    out.set(row.id, people)
+    rowPlans.push({ row, provider, entries })
+  }
+
+  if (cache && avatarKeyPairs.size > 0) {
+    await Promise.all(
+      [...avatarKeyPairs.keys()].map(async (key) => {
+        has.set(key, await cache.has(key).catch(() => false))
+      }),
+    )
+  }
+
+  for (const plan of rowPlans) {
+    out.set(
+      plan.row.id,
+      plan.entries.map((p) => ({ ...p, avatar: avatarFor(plan.provider, p.login) })),
+    )
   }
   return out
 }

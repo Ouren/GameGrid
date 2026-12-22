@@ -972,6 +972,7 @@ export interface GraphEdge {
   sourceFileId: string
   targetFileId: string | null
   targetPath: string | null
+  targetKey?: string | null
   kind: string
   via: ReferenceVia | null
   ambiguous: boolean
@@ -1004,6 +1005,7 @@ function toGraphEdge(d: Record<string, unknown>): GraphEdge {
     sourceFileId: String(d.sourceFileId ?? ''),
     targetFileId: typeof d.targetFileId === 'string' || typeof d.targetFileId === 'number' ? String(d.targetFileId) : null,
     targetPath: typeof d.targetPath === 'string' ? d.targetPath : null,
+    targetKey: typeof d.targetKey === 'string' ? d.targetKey : null,
     kind: String(d.kind ?? ''),
     via: (d.via as ReferenceVia | null) ?? null,
     ambiguous: Boolean(d.ambiguous),
@@ -1025,7 +1027,7 @@ export async function outgoingForMany(
     const res = await payload.find({
       collection: 'file-references',
       where: conds.length === 1 ? conds[0] : { and: conds },
-      select: { analyzer: true, sourceFileId: true, targetFileId: true, targetPath: true, kind: true, via: true, ambiguous: true },
+      select: { analyzer: true, sourceFileId: true, targetFileId: true, targetPath: true, targetKey: true, kind: true, via: true, ambiguous: true },
       sort: ['analyzer', 'ordinal', 'id'],
       limit: 0,
       pagination: false,
@@ -1058,7 +1060,7 @@ export async function incomingForMany(
     const res = await payload.find({
       collection: 'file-references',
       where: conds.length === 1 ? conds[0] : { and: conds },
-      select: { analyzer: true, sourceFileId: true, targetFileId: true, targetPath: true, kind: true, via: true, ambiguous: true },
+      select: { analyzer: true, sourceFileId: true, targetFileId: true, targetPath: true, targetKey: true, kind: true, via: true, ambiguous: true },
       sort: ['analyzer', 'ordinal', 'id'],
       limit: 0,
       pagination: false,
