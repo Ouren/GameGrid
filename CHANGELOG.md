@@ -2,6 +2,13 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
+## 1.5.2 (2026-12-21)
+
+- **Godot middleware filtering (`05f08e1`):** Generated `{GUID}.tres` middleware resources (such as WwiseEvent wrappers) are now hidden by default under **Show engine files** while remaining indexed.
+- **High-scale Files, Tasks, Tables & SQLite performance (`00c9b69`, `4b81d3d`, `344b210`, `3e7ddf1`):** Eliminated SSR prefetch storms, thumbnail 404 storms, and scroll stalls in `/files`; trimmed `/tasks` DOM/long-tasks, batched `scene-breakdown`, parallelized `peopleForRows`, and switched ledger counts to a single query; added additive SQLite performance index migration (`20261221_210000_v1_5_perf_indexes.ts`) and 100-row pagination for `AssetMatrix` and `ReadinessView`.
+- **Reliable background thumbnails & faster multi-tracker auto-sync (`6bf2a36`, `d54eefa`):** Improved background thumbnail/poster generation and live refresh; eliminated steady-state 304 HTTP storms and added bounded concurrency and fast catch-up for GitHub and multi-tracker auto-sync.
+- **16-bug perf-sweep fix & 8 Strong architecture deepenings (`a4a278c`, `68bd784`, `468baac`, `fb690dd`):** Fixed 16 confirmed bugs across sync/pagination, posters, file browser, GameMaker thumbnails, references, and table styling; deepened 8 core seams (non-destructive resend queue + check-only background ticks while keeping strict single-use write arming and `syncNow()` draining, connection-scoped tracker runtime, waiver-aware audit reads, single-pass chunked sync summary, unified thumbnail keys & visual `.yy` gating, Electron `shellLauncher`/`posterLoop`/`userDataFiles`, server page read-models in `src/model/` preserving lazy Overview imports, and unified `preview/loader.ts` + `preview/godot.ts` + shared PBR finalization).
+
 ## 1.5.1 (2026-12-21)
 
 - **Binary VCS Lock Visibility & Smart Auto-Asset Grouping:** Read-only lock/checkout badges across Git LFS, Perforce (`p4 -ztag opened -a ...`), and Unity VCS / Plastic (`cm lock list`) in Files, Inspector, File Detail, Asset Detail, and Overview, plus 1-click dry-run/apply auto-grouping of version chains, PBR texture sets, and authoring-source links.
