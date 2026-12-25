@@ -1,7 +1,12 @@
-import exifr from 'exifr'
+import { inflateSync } from 'node:zlib'
 
+import exifr from 'exifr'
+import sharp from 'sharp'
+
+import { decodeAseprite, MAX_ASE_BYTES } from '@/engine/image/aseprite'
 import { HEADER_ONLY_IMAGE_EXTS, HDR_IMAGE_EXTS } from '@/engine/image/exts'
 import { HDR_HEADER_MAX_BYTES, readHdrExrInfo } from '@/engine/image/hdrExr'
+import { decodePsdComposite, MAX_PSD_DECODE_BYTES } from '@/engine/image/psd'
 import { PRODUCTION_HEADER_MAX_BYTES, readProductionImageInfo } from '@/engine/image/productionHeaders'
 import type { FileAccess } from '@/storage/fileAccess'
 
@@ -142,7 +147,58 @@ export const imageAnalyzer: Analyzer = {
       if (info.frames > 1) tags.push('animated')
       if (info.cubemap) tags.push('cubemap')
       if ((info.mipmaps ?? 1) > 1) tags.push('mipmaps')
-      return { tags, metadata }
+
+      let thumbnail: Uint8Array | undefined
+      if (typeof access.readBytes === 'function') {
+        const isPsd = ext === 'psd' || ext === 'psb'
+        const isAse = ext === 'ase' || ext === 'aseprite'
+        const sizeCap = isPsd ? MAX_PSD_DECODE_BYTES : MAX_ASE_BYTES
+        if ((isPsd || isAse) && (typeof file.size !== 'number' || file.size <= sizeCap)) {
+          try {
+            const fullBytes = await access.readBytes(file.id, sizeCap)
+            signal?.throwIfAborted()
+            if (isPsd) {
+              const psd = decodePsdComposite(fullBytes)
+              if (psd) {
+                metadata.compositeDecoded = true
+                if (psd.layers.length > 0) {
+                  metadata.layerCount = psd.layers.length
+                  metadata.layerNames = psd.layers.slice(0, 64).map((l) => l.name)
+                }
+                const raw = Buffer.from(psd.data.buffer, psd.data.byteOffset, psd.data.byteLength)
+                let pipe = sharp(raw, { raw: { width: psd.width, height: psd.height, channels: 4 } })
+                  .resize(THUMB, THUMB, { fit: 'inside', withoutEnlargement: true })
+                if (!psd.hasAlpha) pipe = pipe.removeAlpha()
+                thumbnail = new Uint8Array(await pipe.webp().toBuffer())
+              }
+            } else if (isAse) {
+              const ase = decodeAseprite(
+                fullBytes,
+                (comp, maxOut) => new Uint8Array(inflateSync(comp, { maxOutputLength: maxOut })),
+                { maxFrames: 1 },
+              )
+              if (ase.layers.length > 0) {
+                metadata.layerCount = ase.layers.length
+                metadata.layerNames = ase.layers.slice(0, 64).map((l) => l.name)
+              }
+              if (ase.tags.length > 0) {
+                metadata.tagNames = ase.tags.slice(0, 64).map((t) => t.name)
+              }
+              const f0 = ase.frames[0]
+              if (f0) {
+                const raw = Buffer.from(f0.rgba.buffer, f0.rgba.byteOffset, f0.rgba.byteLength)
+                let pipe = sharp(raw, { raw: { width: ase.width, height: ase.height, channels: 4 } })
+                  .resize(THUMB, THUMB, { fit: 'inside', withoutEnlargement: true })
+                if (!ase.hasAlpha) pipe = pipe.removeAlpha()
+                thumbnail = new Uint8Array(await pipe.webp().toBuffer())
+              }
+            }
+          } catch {
+            // Header-only metadata stays valid even if composite decoding fails.
+          }
+        }
+      }
+      return thumbnail ? { tags, metadata, thumbnail } : { tags, metadata }
     }
     const bytes = await access.readBytes(file.id, MAX_READ_BYTES)
     const input = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)

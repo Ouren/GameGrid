@@ -5,7 +5,10 @@
  */
 import type { Payload } from 'payload'
 
+import sharp from 'sharp'
+
 import { DECODED_IMAGE_EXTS, openImage } from '../analysis/imageDecode'
+import { decodePsdComposite, MAX_PSD_DECODE_BYTES } from '../engine/image/psd'
 import { thumbnailKeyFor } from '../lib/thumbnailKeys'
 import { TEXT_PREVIEW_SLICE_BYTES } from '../preview/textDocument'
 import {
@@ -275,8 +278,9 @@ export async function handleDecodedImage(payload: Payload, rawId: string, req: R
     const doc = await access.get(id) // refuses code files (403) and files that are not present (404)
     if (!doc) return fail(404, 'not found')
     const ext = (doc.ext ?? '').replace(/^\./, '').toLowerCase()
-    if (!DECODED_IMAGE_EXTS.has(ext)) return fail(415, 'not an image this route decodes')
-    const maxBytes = ext === 'svg' ? SVG_DECODE_MAX_BYTES : DECODED_IMAGE_MAX_BYTES
+    const isPsd = ext === 'psd' || ext === 'psb'
+    if (!DECODED_IMAGE_EXTS.has(ext) && !isPsd) return fail(415, 'not an image this route decodes')
+    const maxBytes = ext === 'svg' ? SVG_DECODE_MAX_BYTES : isPsd ? MAX_PSD_DECODE_BYTES : DECODED_IMAGE_MAX_BYTES
     if (doc.size > maxBytes) return fail(413, 'too large to decode')
     const etag = doc.checksum ? `"${doc.checksum}-png"` : null
     const headers: Record<string, string> = {
@@ -293,6 +297,14 @@ export async function handleDecodedImage(payload: Payload, rawId: string, req: R
     const decoded = await withDecodeSlot(async (): Promise<{ png?: Buffer; unsupported?: boolean }> => {
       const bytes = await access.readBytes(doc.id, maxBytes)
       try {
+        if (isPsd) {
+          const psd = decodePsdComposite(bytes)
+          if (!psd) return { unsupported: true }
+          const raw = Buffer.from(psd.data.buffer, psd.data.byteOffset, psd.data.byteLength)
+          let pipeline = sharp(raw, { raw: { width: psd.width, height: psd.height, channels: 4 } })
+          if (!psd.hasAlpha) pipeline = pipeline.removeAlpha()
+          return { png: await pipeline.png({ compressionLevel: 2 }).toBuffer() }
+        }
         const opened = openImage(bytes, ext)
         if (!opened.pipeline) return { unsupported: true }
         let pipeline = opened.pipeline()

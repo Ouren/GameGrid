@@ -54,8 +54,18 @@ const SVG_DECODE_MAX_BYTES = 16 * 1024 * 1024
 export const HDR_PREVIEW_MAX_BYTES = 128 * 1024 * 1024
 /** Largest .ktx2 loaded into the browser's interactive KTX2 texture viewer. */
 export const KTX2_PREVIEW_MAX_BYTES = 128 * 1024 * 1024
+/** Largest .psd / .psb decoded via /files/:id/image. */
+export const PSD_PREVIEW_MAX_BYTES = 128 * 1024 * 1024
+/** Largest .ase / .aseprite decoded by AsepriteViewer. */
+export const ASEPRITE_PREVIEW_MAX_BYTES = 64 * 1024 * 1024
 /** Largest font file loaded into the browser's FontFace specimen preview. */
 export const FONT_PREVIEW_MAX_BYTES = 32 * 1024 * 1024
+/** Largest Tiled `.tmx` / `.tmj` / `.tsj` loaded into TiledMapViewer. */
+export const TILED_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
+/** Largest LDtk `.ldtk` / `.ldtkl` loaded into LdtkViewer. */
+export const LDTK_PREVIEW_MAX_BYTES = 32 * 1024 * 1024
+/** Largest Spine JSON skeleton loaded into SpineViewer. */
+export const SPINE_PREVIEW_MAX_BYTES = 16 * 1024 * 1024
 const MESH_EXTS = new Set(['glb', 'gltf'])
 const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov'])
 const AUDIO_EXTS = PREVIEW_AUDIO_EXTS
@@ -223,6 +233,21 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
     if (typeof file.size === 'number' && file.size > HDR_PREVIEW_MAX_BYTES) return none(TOO_LARGE)
     return { kind: 'hdr-image', url: rawUrl(file.id), format: ext as 'hdr' | 'exr' }
   }
+  if (ext === 'psd' || ext === 'psb') {
+    if (typeof file.size === 'number' && file.size > PSD_PREVIEW_MAX_BYTES) return none(TOO_LARGE)
+    return { kind: 'image', url: `/files/${file.id}/image` }
+  }
+  if (ext === 'ase' || ext === 'aseprite') {
+    if (typeof file.size === 'number' && file.size > ASEPRITE_PREVIEW_MAX_BYTES) return none('too large to preview (over 64 MB)')
+    const meta = await getMetadata(payload, file.id, 'image').catch(() => null)
+    const out: Extract<PreviewSource, { kind: 'aseprite' }> = { kind: 'aseprite', url: rawUrl(file.id) }
+    if (meta) {
+      if (typeof meta.width === 'number' && Number.isFinite(meta.width) && meta.width > 0) out.width = meta.width
+      if (typeof meta.height === 'number' && Number.isFinite(meta.height) && meta.height > 0) out.height = meta.height
+      if (typeof meta.frames === 'number' && Number.isInteger(meta.frames) && meta.frames > 0) out.frames = meta.frames
+    }
+    return out
+  }
   if (ext === 'ktx2') {
     if (typeof file.size === 'number' && file.size > KTX2_PREVIEW_MAX_BYTES) return none(TOO_LARGE)
     const meta = await getMetadata(payload, file.id, 'image').catch(() => null)
@@ -294,6 +319,25 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
     if (ext === 'uasset' || ext === 'umap') return await unreal(payload, file)
     if (ext === 'map') return await quakeMapSource(payload, file as FileRow & { relPath: string; sourceId: string }, deps)
     if (ext === 'wad') return await quakeWadSource(payload, file as FileRow & { relPath: string; sourceId: string }, deps)
+    if ((ext === 'tmx' || ext === 'tmj' || ext === 'tsj') && (typeof file.size !== 'number' || file.size <= TILED_PREVIEW_MAX_BYTES)) {
+      const tiledMeta = ext === 'tmx' ? null : await getMetadata(payload, file.id, 'tiled').catch(() => null)
+      if (ext === 'tmx' || tiledMeta) {
+        return { kind: 'tiled-map', url: rawUrl(file.id), resolveBase: `/files/${file.id}/sibling?ref=`, format: ext, fileRecordId: file.id }
+      }
+    }
+    if ((ext === 'ldtk' || ext === 'ldtkl') && (typeof file.size !== 'number' || file.size <= LDTK_PREVIEW_MAX_BYTES)) {
+      const ldtkRow = await getAnalysisRow(payload, file.id, 'ldtk').catch(() => null)
+      if (!ldtkRow?.error) {
+        return { kind: 'ldtk', url: rawUrl(file.id), resolveBase: `/files/${file.id}/sibling?ref=`, ext, fileRecordId: file.id }
+      }
+    }
+    if (ext === 'json' && (typeof file.size !== 'number' || file.size <= SPINE_PREVIEW_MAX_BYTES)) {
+      const spineMeta = await getMetadata(payload, file.id, 'spine').catch(() => null)
+      if (spineMeta && typeof spineMeta.boneCount === 'number' && spineMeta.boneCount > 0 && spineMeta.binary !== true) {
+        const version = typeof spineMeta.version === 'string' && spineMeta.version ? spineMeta.version : undefined
+        return { kind: 'spine', url: rawUrl(file.id), fileRecordId: file.id, ...(version ? { version } : {}) }
+      }
+    }
   } catch {
     return none('preview unavailable')
   }

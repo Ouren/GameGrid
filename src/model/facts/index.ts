@@ -11,9 +11,13 @@ import { bbmodelFacts } from './bbmodelFacts'
 import { blenderFacts, type GenericFactsView } from './blenderFacts'
 import { gamemakerFacts } from './gamemakerFacts'
 import { godotFacts } from './godotFacts'
+import { ldtkFacts } from './ldtkFacts'
 import { localizationFacts } from './localizationFacts'
+import { productionImageFacts } from './productionImageFacts'
 import { quakeFacts } from './quakeFacts'
 import { cleanFactString, cleanFactText, FACT_CONTROL_RE, FACT_MAX_TEXT } from './sanitize'
+import { spineFacts } from './spineFacts'
+import { tiledFacts } from './tiledFacts'
 import type { FactsBlock, FactsRow, FactsSection, FactsSubtitle } from './types'
 import { unityFacts } from './unityFacts'
 import { unrealFacts, unrealSubtypeAndKind } from './unrealFacts'
@@ -31,7 +35,11 @@ export {
   FACT_MAX_TEXT,
   gamemakerFacts,
   godotFacts,
+  ldtkFacts,
+  productionImageFacts,
   quakeFacts,
+  spineFacts,
+  tiledFacts,
   unityFacts,
   unrealFacts,
   unrealSubtypeAndKind,
@@ -115,6 +123,21 @@ export function formatFactsBlock(
 
   const bb = bbmodelFacts(analyzer, data)
   if (bb) return fromGeneric('bbmodel-facts', bb)
+
+  const prodImg = productionImageFacts(analyzer, data)
+  if (prodImg) {
+    const id = prodImg.title.startsWith('Aseprite') ? 'aseprite-facts' : 'psd-facts'
+    return fromGeneric(id, prodImg)
+  }
+
+  const tiled = tiledFacts(analyzer, data)
+  if (tiled) return fromGeneric('tiled-facts', tiled)
+
+  const ldtk = ldtkFacts(analyzer, data)
+  if (ldtk) return fromGeneric('ldtk-facts', ldtk)
+
+  const spine = spineFacts(analyzer, data)
+  if (spine) return fromGeneric('spine-facts', spine)
 
   return null
 }

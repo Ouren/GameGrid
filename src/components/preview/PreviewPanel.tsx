@@ -17,6 +17,10 @@ import { VideoPlayer } from './VideoPlayer'
 // Viewers touch WebGL, so they load on the client only.
 const MeshViewer = dynamic(() => import('./MeshViewer').then((m) => m.MeshViewer), { ssr: false })
 const SpritePlayer = dynamic(() => import('./SpritePlayer').then((m) => m.SpritePlayer), { ssr: false })
+const AsepriteViewer = dynamic(() => import('./AsepriteViewer').then((m) => m.AsepriteViewer), { ssr: false })
+const TiledMapViewer = dynamic(() => import('./TiledMapViewer').then((m) => m.TiledMapViewer), { ssr: false })
+const LdtkViewer = dynamic(() => import('./LdtkViewer').then((m) => m.LdtkViewer), { ssr: false })
+const SpineViewer = dynamic(() => import('./SpineViewer').then((m) => m.SpineViewer), { ssr: false })
 const HdrExrViewer = dynamic(() => import('./HdrExrViewer').then((m) => m.HdrExrViewer), { ssr: false })
 const Ktx2Viewer = dynamic(() => import('./Ktx2Viewer').then((m) => m.Ktx2Viewer), { ssr: false })
 const FontViewer = dynamic(() => import('./FontViewer').then((m) => m.FontViewer), { ssr: false })
@@ -96,6 +100,10 @@ function PanelBody({ source, viewport, onViewportChange, sync, audible, changedF
       <PreviewErrorBoundary>
         {isModelSource(source) && <MeshViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} onViewportChange={onChange} sync={sync?.camera} />}
         {source.kind === 'sprite' && <SpritePlayer source={source} onRendered={onRendered} onFrame={onFrame} sync={sync?.play} />}
+        {source.kind === 'aseprite' && <AsepriteViewer source={source} onRendered={onRendered} onFrame={onFrame} sync={sync?.play} />}
+        {source.kind === 'tiled-map' && <TiledMapViewer source={source} onRendered={onRendered} />}
+        {source.kind === 'ldtk' && <LdtkViewer source={source} onRendered={onRendered} />}
+        {source.kind === 'spine' && <SpineViewer source={source} onRendered={onRendered} />}
         {source.kind === 'video' && <VideoPlayer source={source} onRendered={onRendered} onFrame={onFrame} sync={sync?.play} />}
         {source.kind === 'audio' && <AudioPlayer source={source} onRendered={onRendered} sync={sync?.play} audible={audible} changedFacts={changedFacts} />}
         {source.kind === 'quake-map' && <QuakeMapViewer source={source} onRendered={onRendered} onEmpty={onEmpty} viewport={prefs} />}

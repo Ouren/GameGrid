@@ -302,6 +302,10 @@ export type PreviewSource =
       tracks: { name: string; trackType: string; keyframes: number }[]
     }
   | { kind: 'image'; url: string }
+  | { kind: 'aseprite'; url: string; width?: number; height?: number; frames?: number }
+  | { kind: 'tiled-map'; url: string; resolveBase: string; format: 'tmx' | 'tmj' | 'tsj'; fileRecordId: string | number }
+  | { kind: 'ldtk'; url: string; resolveBase: string; ext: 'ldtk' | 'ldtkl'; fileRecordId: string | number }
+  | { kind: 'spine'; url: string; fileRecordId: string | number; version?: string }
   | {
       kind: 'ktx2-image'
       url: string

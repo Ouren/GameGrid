@@ -62,6 +62,4 @@ Current health, blockers, and what was removed on purpose. Last updated 2026-12-
 
 | Format | Current state | Tabled scope |
 |---|---|---|
-| **Aseprite** (`.ase`/`.aseprite`) & **PSD** (`.psd`) | Headers/specs only | Composited layer and animation preview |
 | **Alembic** (`.abc`) | Ogawa/HDF5 header & schema metadata | Interactive 3D viewport preview |
-| **Tiled** (`.tmx`/`.tsj`), **LDtk** (`.ldtk`), & **Spine** (`.skel`/`.json`) | Not indexed as specialized engine formats | 2D indie map and skeletal rig analyzers/previews |
