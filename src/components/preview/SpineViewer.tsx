@@ -5,6 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { parseSpineJson, type SpineAnimation, type SpineBone, type SpineKeyframe, type SpineParsed } from '@/engine/spine/parse'
 import type { PreviewSource } from '@/preview/types'
 
+import { fitBoundsToCamera, useCanvas2dViewport } from './useCanvas2dViewport'
+
 type SpineSource = Extract<PreviewSource, { kind: 'spine' }>
 
 interface WorldBone {
@@ -42,7 +44,7 @@ function computeWorldBones(bones: SpineBone[], anim: SpineAnimation | null, time
   const out: WorldBone[] = []
 
   for (const b of bones) {
-    const ba = anim?.bones[b.name]
+    const ba = anim ? anim.bones[b.name] : undefined
     const [dRot] = sampleTrack(ba?.rotate, timeS, 0)
     const [dx, dy] = sampleTrack(ba?.translate, timeS, 0, 0)
     const [msx, msy] = sampleTrack(ba?.scale, timeS, 1, 1)
@@ -84,7 +86,7 @@ function computeWorldBones(bones: SpineBone[], anim: SpineAnimation | null, time
       y: wy,
       ex: wx + Math.cos(wa) * len,
       ey: wy + Math.sin(wa) * len,
-      angle: wa,
+      angle: len < 0 ? wa + Math.PI : wa,
       length: Math.abs(len),
       color: b.color && /^#?[0-9a-f]{6}/i.test(b.color) ? (b.color.startsWith('#') ? b.color.slice(0, 7) : `#${b.color.slice(0, 6)}`) : '#74c0fc',
     })
@@ -92,9 +94,27 @@ function computeWorldBones(bones: SpineBone[], anim: SpineAnimation | null, time
   return out
 }
 
+function spineBounds(bones: SpineBone[]) {
+  const world = computeWorldBones(bones, null, 0)
+  if (world.length === 0) return { minX: -16, minY: -16, maxX: 16, maxY: 16 }
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const b of world) {
+    minX = Math.min(minX, b.x, b.ex)
+    maxX = Math.max(maxX, b.x, b.ex)
+    // Negate Y because Spine is Y-up while canvas camera space is Y-down.
+    minY = Math.min(minY, -b.y, -b.ey)
+    maxY = Math.max(maxY, -b.y, -b.ey)
+  }
+  return { minX, minY, maxX, maxY }
+}
+
 /**
  * Pure 2D canvas skeletal rig viewer for Spine JSON exports.
- * Renders hierarchical rest pose or animated bone keyframes; stops `rAF` immediately when paused (zero idle draw calls).
+ * Reuses `useCanvas2dViewport` for non-passive cursor-anchored zoom and `rAF`-coalesced pan.
+ * Stops `rAF` immediately when paused (zero idle draw calls).
  */
 export function SpineViewer({ source, onRendered }: { source: SpineSource; onRendered: () => void }) {
   return <SpineBody key={source.url} source={source} onRendered={onRendered} />
@@ -105,15 +125,14 @@ function SpineBody({ source, onRendered }: { source: SpineSource; onRendered: ()
   const containerRef = useRef<HTMLDivElement>(null)
   const renderedRef = useRef(false)
   const frameCountRef = useRef(0)
-  const dragRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null)
   const timeRef = useRef(0)
+  const sizeRef = useRef({ w: 640, h: 420 })
 
   const [parsed, setParsed] = useState<SpineParsed | null>(null)
   const [animName, setAnimName] = useState<string>('')
   const [playing, setPlaying] = useState(false)
   const [showNames, setShowNames] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [cam, setCam] = useState({ x: 320, y: 300, zoom: 1 })
   const [size, setSize] = useState({ w: 640, h: 420 })
 
   const activeAnim = useMemo(() => {
@@ -121,39 +140,36 @@ function SpineBody({ source, onRendered }: { source: SpineSource; onRendered: ()
     return parsed.animations.find((a) => a.name === animName) ?? null
   }, [parsed, animName])
 
-  const fitBones = useCallback((vw: number, vh: number, bones: SpineBone[]) => {
-    const world = computeWorldBones(bones, null, 0)
-    if (world.length === 0) {
-      setCam({ x: vw / 2, y: vh / 2, zoom: 1 })
-      return
-    }
-    let minX = Infinity
-    let minY = Infinity
-    let maxX = -Infinity
-    let maxY = -Infinity
-    for (const b of world) {
-      minX = Math.min(minX, b.x, b.ex)
-      maxX = Math.max(maxX, b.x, b.ex)
-      minY = Math.min(minY, b.y, b.ey)
-      maxY = Math.max(maxY, b.y, b.ey)
-    }
-    const bw = Math.max(32, maxX - minX)
-    const bh = Math.max(32, maxY - minY)
-    const z = Math.max(0.1, Math.min(8, Math.min((vw - 64) / bw, (vh - 64) / bh)))
-    const cx = (minX + maxX) / 2
-    const cy = (minY + maxY) / 2
-    // Spine Y axis points up; canvas Y points down.
-    setCam({ x: vw / 2 - cx * z, y: vh / 2 + cy * z, zoom: z })
-  }, [])
+  const fitCameraFn = useCallback(
+    () => fitBoundsToCamera(parsed ? spineBounds(parsed.bones) : { minX: -16, minY: -16, maxX: 16, maxY: 16 }, sizeRef.current.w, sizeRef.current.h, 32, 8),
+    [parsed],
+  )
+
+  const vp = useCanvas2dViewport({
+    canvasRef,
+    viewW: size.w,
+    viewH: size.h,
+    initialCamera: { zoom: 1, x: -320, y: -210 },
+    fitCameraFn,
+    minZoom: 0.1,
+    maxZoom: 16,
+  })
+  const { setCam, cam, dpr } = vp
 
   useEffect(() => {
     const el = containerRef.current
     if (!el) return
-    const ro = new ResizeObserver((entries) => {
-      const r = entries[0]?.contentRect
-      if (!r) return
-      setSize({ w: Math.max(160, Math.round(r.width)), h: Math.max(200, Math.round(r.height)) })
-    })
+    const measure = () => {
+      const r = el.getBoundingClientRect()
+      const w = Math.max(160, Math.round(r.width))
+      const h = Math.max(200, Math.round(r.height))
+      if (sizeRef.current.w !== w || sizeRef.current.h !== h) {
+        sizeRef.current = { w, h }
+        setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }))
+      }
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
@@ -170,9 +186,13 @@ function SpineBody({ source, onRendered }: { source: SpineSource; onRendered: ()
         if (!active || abort.signal.aborted) return
         const doc = parseSpineJson(new Uint8Array(buf))
         if (!doc) throw new Error('File is not a valid Spine JSON skeleton')
+        const rect = containerRef.current?.getBoundingClientRect()
+        const vw = rect ? Math.max(160, Math.round(rect.width)) : sizeRef.current.w
+        const vh = rect ? Math.max(200, Math.round(rect.height)) : sizeRef.current.h
+        sizeRef.current = { w: vw, h: vh }
         setParsed(doc)
         setAnimName(doc.animations[0]?.name ?? '')
-        fitBones(size.w, size.h, doc.bones)
+        setCam(fitBoundsToCamera(spineBounds(doc.bones), vw, vh, 32, 8))
       })
       .catch((err) => {
         if (!active || abort.signal.aborted) return
@@ -183,17 +203,17 @@ function SpineBody({ source, onRendered }: { source: SpineSource; onRendered: ()
       active = false
       abort.abort()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source.url])
+  }, [source.url, setCam])
 
   const draw = useCallback(
     (t: number) => {
       const canvas = canvasRef.current
       if (!canvas || !parsed) return
-      const dpr = Math.min(2, window.devicePixelRatio || 1)
-      if (canvas.width !== Math.round(size.w * dpr) || canvas.height !== Math.round(size.h * dpr)) {
-        canvas.width = Math.round(size.w * dpr)
-        canvas.height = Math.round(size.h * dpr)
+      const nextW = Math.round(size.w * dpr)
+      const nextH = Math.round(size.h * dpr)
+      if (canvas.width !== nextW || canvas.height !== nextH) {
+        canvas.width = nextW
+        canvas.height = nextH
       }
       const ctx = canvas.getContext('2d')
       if (!ctx) return
@@ -203,8 +223,9 @@ function SpineBody({ source, onRendered }: { source: SpineSource; onRendered: ()
       ctx.fillRect(0, 0, size.w, size.h)
 
       ctx.save()
-      ctx.translate(cam.x, cam.y)
-      ctx.scale(cam.zoom, -cam.zoom)
+      ctx.scale(cam.zoom, cam.zoom)
+      ctx.translate(-cam.x, -cam.y)
+      ctx.scale(1, -1)
 
       // Root crosshair
       const cross = 16 / cam.zoom
@@ -265,7 +286,7 @@ function SpineBody({ source, onRendered }: { source: SpineSource; onRendered: ()
         onRendered()
       }
     },
-    [parsed, activeAnim, cam, size, showNames, onRendered],
+    [parsed, activeAnim, cam, dpr, size, showNames, onRendered],
   )
 
   // Draw static frame whenever state changes.
@@ -279,7 +300,7 @@ function SpineBody({ source, onRendered }: { source: SpineSource; onRendered: ()
     let raf = 0
     let last = performance.now()
     const tick = (now: number) => {
-      const dt = Math.min(0.1, (now - last) / 1000)
+      const dt = Math.max(0, Math.min(0.1, (now - last) / 1000))
       last = now
       timeRef.current = (timeRef.current + dt) % activeAnim.duration
       draw(timeRef.current)
@@ -328,7 +349,7 @@ function SpineBody({ source, onRendered }: { source: SpineSource; onRendered: ()
             </button>
           </>
         )}
-        <button type="button" onClick={() => parsed && fitBones(size.w, size.h, parsed.bones)}>
+        <button type="button" onClick={vp.fitView}>
           Fit
         </button>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
@@ -342,35 +363,13 @@ function SpineBody({ source, onRendered }: { source: SpineSource; onRendered: ()
       >
         <canvas
           ref={canvasRef}
-          style={{ width: '100%', height: '100%', display: 'block', cursor: 'grab' }}
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId)
-            dragRef.current = { x: e.clientX, y: e.clientY, px: cam.x, py: cam.y }
-          }}
-          onPointerMove={(e) => {
-            const d = dragRef.current
-            if (!d) return
-            setCam((prev) => ({ ...prev, x: d.px + (e.clientX - d.x), y: d.py + (e.clientY - d.y) }))
-          }}
-          onPointerUp={() => {
-            dragRef.current = null
-          }}
-          onPointerCancel={() => {
-            dragRef.current = null
-          }}
-          onWheel={(e) => {
-            e.preventDefault()
-            const rect = e.currentTarget.getBoundingClientRect()
-            const mx = e.clientX - rect.left
-            const my = e.clientY - rect.top
-            const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15
-            setCam((prev) => {
-              const nextZoom = Math.max(0.1, Math.min(16, prev.zoom * factor))
-              const wx = (mx - prev.x) / prev.zoom
-              const wy = (my - prev.y) / prev.zoom
-              return { zoom: nextZoom, x: mx - wx * nextZoom, y: my - wy * nextZoom }
-            })
-          }}
+          tabIndex={0}
+          style={{ width: '100%', height: '100%', display: 'block', cursor: 'grab', outline: 'none' }}
+          onPointerDown={vp.onPointerDown}
+          onPointerMove={vp.onPointerMove}
+          onPointerUp={vp.onPointerUp}
+          onPointerCancel={vp.onPointerCancel}
+          onKeyDown={vp.onKeyDown}
         />
       </div>
     </div>

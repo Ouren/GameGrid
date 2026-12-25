@@ -159,6 +159,14 @@ export async function loadVox(data: ArrayBuffer): Promise<THREE.Object3D> {
     root = group
   }
   if (!root) throw new Error('not a MagicaVoxel file this viewer can read')
-  if (new THREE.Box3().setFromObject(root).isEmpty()) throw new Error('empty model')
+  if (new THREE.Box3().setFromObject(root).isEmpty()) {
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      mesh.geometry?.dispose()
+      const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
+      for (const m of mats) m.dispose()
+    })
+    throw new Error('empty model')
+  }
   return root
 }

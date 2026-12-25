@@ -1,10 +1,12 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { unzlibSync } from 'three/examples/jsm/libs/fflate.module.js'
 
 import { parseTiled, TILED_FLIP_MASK, type ParsedTiled, type TiledTilesetRef } from '@/engine/tiled/parse'
 import type { PreviewSource } from '@/preview/types'
+
+import { boundedUnzlib } from './boundedUnzlib'
+import { fitBoundsToCamera, loadImageBitmaps, useCanvas2dViewport } from './useCanvas2dViewport'
 
 type TiledSource = Extract<PreviewSource, { kind: 'tiled-map' }>
 
@@ -25,18 +27,24 @@ function fallbackTileColor(gid: number): string {
   return FALLBACK_COLORS[Math.abs(gid * 2654435761) % FALLBACK_COLORS.length]!
 }
 
-function loadImg(url: string): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.onload = () => resolve(img)
-    img.onerror = () => resolve(null)
-    img.src = url
-  })
+function joinRelativeDir(baseRef: string, childRef: string): string {
+  const normBase = baseRef.replace(/\\/g, '/')
+  const slash = normBase.lastIndexOf('/')
+  if (slash < 0) return childRef
+  const dir = normBase.slice(0, slash)
+  const parts = [...dir.split('/'), ...childRef.replace(/\\/g, '/').split('/')]
+  const out: string[] = []
+  for (const seg of parts) {
+    if (!seg || seg === '.') continue
+    if (seg === '..' && out.length > 0 && out[out.length - 1] !== '..') out.pop()
+    else out.push(seg)
+  }
+  return out.join('/')
 }
 
 /**
  * Pure 2D canvas viewer for Tiled `.tmx`, `.tmj`, and `.tsj` maps and tilesets.
+ * Reuses `useCanvas2dViewport` for non-passive cursor-anchored zoom and `rAF`-coalesced pan.
  * Redraws only on interaction, resize, or layer toggle (zero idle frames).
  */
 export function TiledMapViewer({ source, onRendered }: { source: TiledSource; onRendered: () => void }) {
@@ -48,15 +56,15 @@ function TiledMapBody({ source, onRendered }: { source: TiledSource; onRendered:
   const containerRef = useRef<HTMLDivElement>(null)
   const renderedRef = useRef(false)
   const frameCountRef = useRef(0)
-  const dragRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null)
+  const bitmapsRef = useRef<Map<string, ImageBitmap>>(new Map())
+  const sizeRef = useRef({ w: 640, h: 420 })
 
   const [parsed, setParsed] = useState<ParsedTiled | null>(null)
   const [tilesets, setTilesets] = useState<TiledTilesetRef[]>([])
-  const [images, setImages] = useState<Map<number, HTMLImageElement>>(new Map())
+  const [images, setImages] = useState<Map<number, ImageBitmap>>(new Map())
   const [layerVis, setLayerVis] = useState<boolean[]>([])
   const [showObjects, setShowObjects] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [cam, setCam] = useState({ x: 0, y: 0, zoom: 1 })
   const [size, setSize] = useState({ w: 640, h: 420 })
 
   const worldBounds = useMemo(() => {
@@ -73,23 +81,50 @@ function TiledMapBody({ source, onRendered }: { source: TiledSource; onRendered:
     }
   }, [parsed, tilesets])
 
-  const fitToView = useCallback(
-    (viewW: number, viewH: number, bw: number, bh: number) => {
-      const pad = 24
-      const z = Math.max(0.1, Math.min(8, Math.min((viewW - pad * 2) / bw, (viewH - pad * 2) / bh)))
-      setCam({ x: (viewW - bw * z) / 2, y: (viewH - bh * z) / 2, zoom: z })
-    },
-    [],
+  const fitCameraFn = useCallback(
+    () =>
+      fitBoundsToCamera(
+        { minX: 0, minY: 0, maxX: worldBounds.w, maxY: worldBounds.h },
+        sizeRef.current.w,
+        sizeRef.current.h,
+        24,
+        8,
+      ),
+    [worldBounds.w, worldBounds.h],
   )
+
+  const vp = useCanvas2dViewport({
+    canvasRef,
+    viewW: size.w,
+    viewH: size.h,
+    initialCamera: { zoom: 1, x: 0, y: 0 },
+    fitCameraFn,
+    minZoom: 0.1,
+    maxZoom: 16,
+  })
+  const { setCam, cam, dpr } = vp
+
+  useEffect(() => {
+    return () => {
+      for (const bmp of bitmapsRef.current.values()) bmp.close()
+      bitmapsRef.current = new Map()
+    }
+  }, [])
 
   useEffect(() => {
     const el = containerRef.current
     if (!el) return
-    const ro = new ResizeObserver((entries) => {
-      const r = entries[0]?.contentRect
-      if (!r) return
-      setSize({ w: Math.max(160, Math.round(r.width)), h: Math.max(200, Math.round(r.height)) })
-    })
+    const measure = () => {
+      const r = el.getBoundingClientRect()
+      const w = Math.max(160, Math.round(r.width))
+      const h = Math.max(200, Math.round(r.height))
+      if (sizeRef.current.w !== w || sizeRef.current.h !== h) {
+        sizeRef.current = { w, h }
+        setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }))
+      }
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
@@ -97,11 +132,6 @@ function TiledMapBody({ source, onRendered }: { source: TiledSource; onRendered:
   useEffect(() => {
     const abort = new AbortController()
     let active = true
-    const inflate = (comp: Uint8Array, maxOut: number) => {
-      const out = unzlibSync(comp)
-      if (out.byteLength > maxOut * 2) throw new Error('Tiled layer exceeds safety bound')
-      return out
-    }
 
     fetch(source.url, { signal: abort.signal })
       .then((res) => {
@@ -110,23 +140,21 @@ function TiledMapBody({ source, onRendered }: { source: TiledSource; onRendered:
       })
       .then(async (buf) => {
         if (!active || abort.signal.aborted) return
-        const doc = parseTiled(new Uint8Array(buf), source.format, inflate)
+        const doc = parseTiled(new Uint8Array(buf), source.format, boundedUnzlib)
         if (!doc) throw new Error('File does not match the Tiled format')
 
         const resolvedTs: TiledTilesetRef[] = doc.tilesets.map((ts) => ({ ...ts }))
-        const imgMap = new Map<number, HTMLImageElement>()
-
         await Promise.all(
           resolvedTs.map(async (ts) => {
             if (!ts.image && ts.source && ts.source.toLowerCase().endsWith('.tsj')) {
               try {
                 const tsRes = await fetch(`${source.resolveBase}${encodeURIComponent(ts.source)}`, { signal: abort.signal })
                 if (tsRes.ok) {
-                  const tsDoc = parseTiled(new Uint8Array(await tsRes.arrayBuffer()), 'tsj', inflate)
+                  const tsDoc = parseTiled(new Uint8Array(await tsRes.arrayBuffer()), 'tsj', boundedUnzlib)
                   const extTs = tsDoc?.tilesets[0]
                   if (extTs) {
                     ts.name = ts.name ?? extTs.name
-                    ts.image = extTs.image
+                    ts.image = extTs.image ? joinRelativeDir(ts.source, extTs.image) : undefined
                     ts.imageWidth = extTs.imageWidth
                     ts.imageHeight = extTs.imageHeight
                     ts.tileWidth = extTs.tileWidth ?? ts.tileWidth
@@ -140,18 +168,32 @@ function TiledMapBody({ source, onRendered }: { source: TiledSource; onRendered:
                 // Keep fallback tile shading when external tileset is unavailable.
               }
             }
-            if (ts.image) {
-              const img = await loadImg(`${source.resolveBase}${encodeURIComponent(ts.image)}`)
-              if (img) imgMap.set(ts.firstgid, img)
-            }
           }),
         )
 
-        if (!active || abort.signal.aborted) return
+        const imgEntries: [string, string][] = []
+        for (const ts of resolvedTs) {
+          if (ts.image) imgEntries.push([String(ts.firstgid), `${source.resolveBase}${encodeURIComponent(ts.image)}`])
+        }
+        const loaded = await loadImageBitmaps(imgEntries, abort.signal)
+        if (!active || abort.signal.aborted) {
+          for (const bmp of loaded.values()) bmp.close()
+          return
+        }
+        for (const bmp of bitmapsRef.current.values()) bmp.close()
+        bitmapsRef.current = loaded
+        const imgMap = new Map<number, ImageBitmap>()
+        for (const [k, bmp] of loaded) imgMap.set(Number(k), bmp)
+
         setParsed(doc)
         setTilesets(resolvedTs)
         setImages(imgMap)
         setLayerVis(doc.layers.map((l) => l.visible))
+
+        const rect = containerRef.current?.getBoundingClientRect()
+        const vw = rect ? Math.max(160, Math.round(rect.width)) : sizeRef.current.w
+        const vh = rect ? Math.max(200, Math.round(rect.height)) : sizeRef.current.h
+        sizeRef.current = { w: vw, h: vh }
         const bw =
           doc.kind === 'tileset'
             ? resolvedTs[0]?.imageWidth || Math.max(1, doc.width * doc.tileWidth)
@@ -160,7 +202,7 @@ function TiledMapBody({ source, onRendered }: { source: TiledSource; onRendered:
           doc.kind === 'tileset'
             ? resolvedTs[0]?.imageHeight || Math.max(1, doc.height * doc.tileHeight)
             : Math.max(1, doc.height * doc.tileHeight)
-        fitToView(size.w, size.h, bw, bh)
+        setCam(fitBoundsToCamera({ minX: 0, minY: 0, maxX: bw, maxY: bh }, vw, vh, 24, 8))
       })
       .catch((err) => {
         if (!active || abort.signal.aborted) return
@@ -171,52 +213,58 @@ function TiledMapBody({ source, onRendered }: { source: TiledSource; onRendered:
       active = false
       abort.abort()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source.url, source.format, source.resolveBase])
+  }, [source.url, source.format, source.resolveBase, setCam])
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !parsed) return
-    const dpr = Math.min(2, window.devicePixelRatio || 1)
-    canvas.width = Math.round(size.w * dpr)
-    canvas.height = Math.round(size.h * dpr)
+    const nextW = Math.round(size.w * dpr)
+    const nextH = Math.round(size.h * dpr)
+    if (canvas.width !== nextW || canvas.height !== nextH) {
+      canvas.width = nextW
+      canvas.height = nextH
+    }
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, size.w, size.h)
     ctx.fillStyle = '#1b1d21'
     ctx.fillRect(0, 0, size.w, size.h)
 
     ctx.save()
-    ctx.translate(cam.x, cam.y)
     ctx.scale(cam.zoom, cam.zoom)
+    ctx.translate(-cam.x, -cam.y)
     ctx.imageSmoothingEnabled = false
 
     ctx.fillStyle = parsed.backgroundColor || '#262930'
     ctx.fillRect(0, 0, worldBounds.w, worldBounds.h)
 
+    const visMinX = cam.x
+    const visMinY = cam.y
+    const visMaxX = cam.x + size.w / cam.zoom
+    const visMaxY = cam.y + size.h / cam.zoom
+
     if (parsed.kind === 'tileset') {
       const ts = tilesets[0]
       const img = ts ? images.get(ts.firstgid) : undefined
-      if (img) {
-        ctx.drawImage(img, 0, 0)
-      }
-      ctx.strokeStyle = 'rgba(255,255,255,0.2)'
-      ctx.lineWidth = 1 / cam.zoom
-      const tw = Math.max(1, parsed.tileWidth)
-      const th = Math.max(1, parsed.tileHeight)
-      for (let x = 0; x <= worldBounds.w; x += tw) {
-        ctx.beginPath()
-        ctx.moveTo(x, 0)
-        ctx.lineTo(x, worldBounds.h)
-        ctx.stroke()
-      }
-      for (let y = 0; y <= worldBounds.h; y += th) {
-        ctx.beginPath()
-        ctx.moveTo(0, y)
-        ctx.lineTo(worldBounds.w, y)
-        ctx.stroke()
+      if (img) ctx.drawImage(img, 0, 0)
+      const tw = parsed.tileWidth
+      const th = parsed.tileHeight
+      if (tw > 0 && th > 0) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.2)'
+        ctx.lineWidth = 1 / cam.zoom
+        for (let x = 0; x <= worldBounds.w; x += tw) {
+          ctx.beginPath()
+          ctx.moveTo(x, 0)
+          ctx.lineTo(x, worldBounds.h)
+          ctx.stroke()
+        }
+        for (let y = 0; y <= worldBounds.h; y += th) {
+          ctx.beginPath()
+          ctx.moveTo(0, y)
+          ctx.lineTo(worldBounds.w, y)
+          ctx.stroke()
+        }
       }
     } else {
       const sortedTs = [...tilesets].sort((a, b) => a.firstgid - b.firstgid)
@@ -239,29 +287,44 @@ function TiledMapBody({ source, onRendered }: { source: TiledSource; onRendered:
           const tw = parsed.tileWidth
           const th = parsed.tileHeight
           const lw = layer.width || parsed.width
-          for (let i = 0; i < layer.data.length; i++) {
-            const rawGid = layer.data[i]!
-            const gid = rawGid & TILED_FLIP_MASK
-            if (gid === 0) continue
-            const col = i % lw
-            const row = Math.floor(i / lw)
-            const dx = col * tw
-            const dy = row * th
-            const ts = findTileset(gid)
-            const img = ts ? images.get(ts.firstgid) : undefined
-            if (ts && img) {
-              const localId = gid - ts.firstgid
-              const tTw = ts.tileWidth ?? tw
-              const tTh = ts.tileHeight ?? th
-              const margin = ts.margin ?? 0
-              const spacing = ts.spacing ?? 0
-              const cols = ts.columns && ts.columns > 0 ? ts.columns : Math.max(1, Math.floor((img.naturalWidth - margin * 2 + spacing) / (tTw + spacing)))
-              const sx = margin + (localId % cols) * (tTw + spacing)
-              const sy = margin + Math.floor(localId / cols) * (tTh + spacing)
-              ctx.drawImage(img, sx, sy, tTw, tTh, dx, dy, tw, th)
-            } else {
-              ctx.fillStyle = fallbackTileColor(gid)
-              ctx.fillRect(dx, dy, tw, th)
+          if (lw > 0 && tw > 0 && th > 0) {
+            const lh = Math.ceil(layer.data.length / lw)
+            const colStart = Math.max(0, Math.floor(visMinX / tw))
+            const colEnd = Math.min(lw - 1, Math.ceil(visMaxX / tw))
+            const rowStart = Math.max(0, Math.floor(visMinY / th))
+            const rowEnd = Math.min(lh - 1, Math.ceil(visMaxY / th))
+
+            for (let row = rowStart; row <= rowEnd; row++) {
+              const rowOffset = row * lw
+              for (let col = colStart; col <= colEnd; col++) {
+                const i = rowOffset + col
+                if (i >= layer.data.length) break
+                const gid = layer.data[i]! & TILED_FLIP_MASK
+                if (gid === 0) continue
+                const dx = col * tw
+                const dy = row * th
+                const ts = findTileset(gid)
+                const img = ts ? images.get(ts.firstgid) : undefined
+                const tTw = ts?.tileWidth ?? tw
+                const tTh = ts?.tileHeight ?? th
+                if (ts && img && tTw > 0 && tTh > 0) {
+                  const localId = gid - ts.firstgid
+                  const margin = ts.margin ?? 0
+                  const spacing = ts.spacing ?? 0
+                  const strideX = tTw + spacing
+                  const strideY = tTh + spacing
+                  const cols =
+                    ts.columns && ts.columns > 0
+                      ? ts.columns
+                      : Math.max(1, Math.floor((img.width - margin * 2 + spacing) / strideX))
+                  const sx = margin + (localId % cols) * strideX
+                  const sy = margin + Math.floor(localId / cols) * strideY
+                  ctx.drawImage(img, sx, sy, tTw, tTh, dx, dy, tw, th)
+                } else {
+                  ctx.fillStyle = fallbackTileColor(gid)
+                  ctx.fillRect(dx, dy, tw, th)
+                }
+              }
             }
           }
         } else if (layer.type === 'objectgroup' && showObjects && layer.objects) {
@@ -291,7 +354,7 @@ function TiledMapBody({ source, onRendered }: { source: TiledSource; onRendered:
       renderedRef.current = true
       onRendered()
     }
-  }, [parsed, tilesets, images, layerVis, showObjects, cam, size, worldBounds, onRendered])
+  }, [parsed, tilesets, images, layerVis, showObjects, cam, dpr, size, worldBounds, onRendered])
 
   if (error) {
     return (
@@ -304,7 +367,7 @@ function TiledMapBody({ source, onRendered }: { source: TiledSource; onRendered:
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12 }}>
-        <button type="button" onClick={() => fitToView(size.w, size.h, worldBounds.w, worldBounds.h)}>
+        <button type="button" onClick={vp.fitView}>
           Fit
         </button>
         {parsed?.kind === 'map' && parsed.objectCount > 0 && (
@@ -337,35 +400,13 @@ function TiledMapBody({ source, onRendered }: { source: TiledSource; onRendered:
       >
         <canvas
           ref={canvasRef}
-          style={{ width: '100%', height: '100%', display: 'block', cursor: 'grab' }}
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId)
-            dragRef.current = { x: e.clientX, y: e.clientY, px: cam.x, py: cam.y }
-          }}
-          onPointerMove={(e) => {
-            const d = dragRef.current
-            if (!d) return
-            setCam((prev) => ({ ...prev, x: d.px + (e.clientX - d.x), y: d.py + (e.clientY - d.y) }))
-          }}
-          onPointerUp={() => {
-            dragRef.current = null
-          }}
-          onPointerCancel={() => {
-            dragRef.current = null
-          }}
-          onWheel={(e) => {
-            e.preventDefault()
-            const rect = e.currentTarget.getBoundingClientRect()
-            const mx = e.clientX - rect.left
-            const my = e.clientY - rect.top
-            const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15
-            setCam((prev) => {
-              const nextZoom = Math.max(0.1, Math.min(16, prev.zoom * factor))
-              const wx = (mx - prev.x) / prev.zoom
-              const wy = (my - prev.y) / prev.zoom
-              return { zoom: nextZoom, x: mx - wx * nextZoom, y: my - wy * nextZoom }
-            })
-          }}
+          tabIndex={0}
+          style={{ width: '100%', height: '100%', display: 'block', cursor: 'grab', outline: 'none' }}
+          onPointerDown={vp.onPointerDown}
+          onPointerMove={vp.onPointerMove}
+          onPointerUp={vp.onPointerUp}
+          onPointerCancel={vp.onPointerCancel}
+          onKeyDown={vp.onKeyDown}
         />
       </div>
     </div>

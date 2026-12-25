@@ -197,13 +197,18 @@ let sharedKtx2Promise: Promise<KTX2Loader> | null = null
 export async function getSharedDracoLoader(): Promise<DRACOLoader> {
   if (sharedDraco) return sharedDraco
   if (!sharedDracoPromise) {
-    sharedDracoPromise = import('three/examples/jsm/loaders/DRACOLoader.js').then(({ DRACOLoader }) => {
-      const loader = new DRACOLoader()
-      loader.setDecoderPath({ js: DRACO_DECODER_PATHS.js, wasm: DRACO_DECODER_PATHS.wasm })
-      loader.setWorkerLimit(DECODER_WORKER_LIMIT)
-      sharedDraco = loader
-      return loader
-    })
+    sharedDracoPromise = import('three/examples/jsm/loaders/DRACOLoader.js')
+      .then(({ DRACOLoader }) => {
+        const loader = new DRACOLoader()
+        loader.setDecoderPath({ js: DRACO_DECODER_PATHS.js, wasm: DRACO_DECODER_PATHS.wasm })
+        loader.setWorkerLimit(DECODER_WORKER_LIMIT)
+        sharedDraco = loader
+        return loader
+      })
+      .catch((err) => {
+        sharedDracoPromise = null
+        throw err
+      })
   }
   return sharedDracoPromise
 }
@@ -216,27 +221,32 @@ export async function getSharedDracoLoader(): Promise<DRACOLoader> {
 export async function getSharedKtx2Loader(renderer?: THREE.WebGLRenderer): Promise<KTX2Loader> {
   if (sharedKtx2) return sharedKtx2
   if (!sharedKtx2Promise) {
-    sharedKtx2Promise = import('three/examples/jsm/loaders/KTX2Loader.js').then(({ KTX2Loader }) => {
-      const loader = new KTX2Loader()
-      loader.setTranscoderPath(BASIS_TRANSCODER_PATH)
-      loader.setWorkerLimit(DECODER_WORKER_LIMIT)
-      if (renderer) {
-        loader.detectSupport(renderer)
-      } else {
-        const canvas = document.createElement('canvas')
-        canvas.width = 1
-        canvas.height = 1
-        const probe = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'low-power' })
-        try {
-          loader.detectSupport(probe)
-        } finally {
-          probe.dispose()
-          probe.forceContextLoss()
+    sharedKtx2Promise = import('three/examples/jsm/loaders/KTX2Loader.js')
+      .then(({ KTX2Loader }) => {
+        const loader = new KTX2Loader()
+        loader.setTranscoderPath(BASIS_TRANSCODER_PATH)
+        loader.setWorkerLimit(DECODER_WORKER_LIMIT)
+        if (renderer) {
+          loader.detectSupport(renderer)
+        } else {
+          const canvas = document.createElement('canvas')
+          canvas.width = 1
+          canvas.height = 1
+          const probe = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'low-power' })
+          try {
+            loader.detectSupport(probe)
+          } finally {
+            probe.dispose()
+            probe.forceContextLoss()
+          }
         }
-      }
-      sharedKtx2 = loader
-      return loader
-    })
+        sharedKtx2 = loader
+        return loader
+      })
+      .catch((err) => {
+        sharedKtx2Promise = null
+        throw err
+      })
   }
   return sharedKtx2Promise
 }

@@ -266,4 +266,23 @@ describe('Clean-room BPTC (BC7 & BC6H) DDS decoding', () => {
     const dds = makeDx10Dds(8, 8, 98, new Uint8Array(16)) // needs 4 blocks = 64 bytes
     expect(() => decodeDds(dds)).toThrow(/cut short/i)
   })
+
+  it('decodes BC6H mode 14 with reversed upper endpoint bits', () => {
+    // Mode 14 = 0b01111 (5 bits). Bit 40 = 1 => rev6(39) = 0x10 => ep0 = 0x4000 -> UF16 0x1F00 -> ACES+sRGB = 7.
+    // Ascending rb(39, 6) would instead yield 0x0800 (tiny subnormal -> 0 after tonemap).
+    const bw = new BitWriter()
+    bw.write(0x0f, 5) // 0..4 mode
+    bw.write(0, 10) // 5..14 rw[9:0]
+    bw.write(0, 10) // 15..24 gw[9:0]
+    bw.write(0, 10) // 25..34 bw[9:0]
+    bw.write(0, 4) // 35..38 dr
+    bw.write(0b000010, 6) // 39..44 reversed rw[15:10] -> bit 40 = 1 (bit 14 = 1)
+    bw.write(0, 4) // 45..48 dg
+    bw.write(0b000010, 6) // 49..54 reversed gw[15:10]
+    bw.write(0, 4) // 55..58 db
+    bw.write(0b000010, 6) // 59..64 reversed bw[15:10]
+    const out = new Uint8Array(64)
+    decodeBc6hBlock(bw.bytes, 0, false, out)
+    expect(Array.from(out.slice(0, 4))).toEqual([7, 7, 7, 255])
+  })
 })

@@ -115,7 +115,8 @@ function parseBoneKeyframes(raw: Json): { anim: SpineBoneAnim; maxTime: number }
 
 /** Parses a Spine JSON export buffer. Returns `null` when the JSON is not a Spine skeleton. */
 export function parseSpineJson(bytes: Uint8Array): SpineParsed | null {
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_SPINE_BYTES) {
+  if (bytes.byteLength === 0) throw new Error('Spine JSON file is empty')
+  if (bytes.byteLength > MAX_SPINE_BYTES) {
     throw new Error('Spine JSON file exceeds the 16 MiB cap')
   }
   let root: unknown
@@ -165,12 +166,15 @@ export function parseSpineJson(bytes: Uint8Array): SpineParsed | null {
     for (const [animName, animVal] of Object.entries(root.animations)) {
       if (animations.length >= MAX_SPINE_ANIMS || !isObj(animVal)) continue
       let duration = 0
-      const boneAnims: Record<string, SpineBoneAnim> = {}
+      const boneAnims: Record<string, SpineBoneAnim> = Object.create(null)
       if (isObj(animVal.bones)) {
+        let count = 0
         for (const [bName, bTrack] of Object.entries(animVal.bones)) {
+          if (count >= MAX_SPINE_BONES) break
           if (!isObj(bTrack)) continue
           const { anim, maxTime } = parseBoneKeyframes(bTrack)
           boneAnims[bName.slice(0, 128)] = anim
+          count++
           if (maxTime > duration) duration = maxTime
         }
       }
@@ -230,7 +234,7 @@ export function parseSpineBinaryHeader(bytes: Uint8Array): SpineParsed | null {
   const tryAt = (verOffset: number): SpineParsed | null => {
     const verStr = readSpineString(bytes, verOffset)
     if (!verStr || !/^[2-5]\.\d+(?:\.\d+)?/.test(verStr.value)) return null
-    let p = verStr.next
+    const p = verStr.next
     // Spine 3.8+ stores x, y, width, height as big-endian float32; older 3.x omits x/y.
     let x = 0
     let y = 0

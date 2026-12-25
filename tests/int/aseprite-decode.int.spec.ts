@@ -211,4 +211,16 @@ describe('Aseprite decoder', () => {
     expect(facts?.testId).toBe('aseprite-facts')
     expect(facts?.list?.items).toEqual(['walk'])
   })
+
+  it('rejects cumulative cel pixel bomb even on a tiny canvas', () => {
+    // Two 6000x6000 zlib-compressed solid cels = 72M pixels > MAX_ASE_TOTAL_PIXELS (64M).
+    const huge = new Uint8Array(6000 * 6000)
+    const ase = makeAse({
+      width: 16,
+      height: 16,
+      colorDepth: 8,
+      frames: [makeFrame(100, [layerChunk('L'), rawCelChunk(0, 6000, 6000, huge, true), rawCelChunk(0, 6000, 6000, huge, true)])],
+    })
+    expect(() => decodeAseprite(ase, inflate)).toThrow(/cel pixel budget/i)
+  })
 })

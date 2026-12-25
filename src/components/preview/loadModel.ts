@@ -128,9 +128,13 @@ export async function loadModelTemplate(
   if (asset.kind === 'ply') return { content: loadPly(data), clips: [] }
   if (asset.kind === 'vox') return { content: await loadVox(data), clips: [] }
   if (asset.kind === 'bbmodel') return { content: await loadBbmodel(data, asset.resolveBase, mainUrl, signal), clips: [] }
-  if (asset.kind === 'usd') return { content: await loadUsd(data, manager, signal), clips: [] }
+  if (asset.kind === 'usd') {
+    const content = await loadUsd(data, manager, signal)
+    return { content, clips: content.animations ?? [] }
+  }
   const loader = new GLTFLoader(manager)
   await attachGltfDecodersIfNeeded(loader, data, renderer)
+  if (signal.aborted) throw new Error('aborted')
   const gltf = await new Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }>((resolve, reject) => loader.parse(data, '', resolve, reject))
   return { content: gltf.scene, clips: gltf.animations }
 }
@@ -155,7 +159,7 @@ export async function loadModel(source: MeshSource, signal: AbortSignal, rendere
     late,
     renderer,
   )
-  const hasLate = source.kind === 'dae' || source.kind === 'fbx' || source.kind === 'obj' || source.kind === 'usd'
+  const hasLate = source.kind === 'dae' || source.kind === 'fbx' || source.kind === 'obj'
   return hasLate ? { ...stage(tpl.content, tpl.clips), onLateTextures } : stage(tpl.content, tpl.clips)
 }
 

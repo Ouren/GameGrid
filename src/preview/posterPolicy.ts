@@ -124,6 +124,7 @@ export function isPosterMetaEligible(ext: string, data: Record<string, unknown>)
     return (Array.isArray(data.materialDefs) && data.materialDefs.length > 0) || (Array.isArray(data.textures) && data.textures.length > 0)
   }
   if (clean === 'usd' || clean === 'usda' || clean === 'usdc' || clean === 'usdz') {
+    if (data.format === 'usdc' || data.format === 'usdz' || data.truncated === true) return true
     const primCounts = data.primCounts as Record<string, unknown> | undefined
     const hasMesh = Boolean(primCounts && typeof primCounts.mesh === 'number' && primCounts.mesh > 0)
     return hasMesh || (Array.isArray(data.materials) && data.materials.length > 0) || (Array.isArray(data.textures) && data.textures.length > 0)

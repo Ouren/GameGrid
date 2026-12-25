@@ -174,7 +174,9 @@ export function decodePsdComposite(bytes: Uint8Array): PsdDecodedResult | null {
 
   if (channels < 1 || channels > 56 || width <= 0 || height <= 0) return null
   if (width * height > MAX_PSD_PIXELS) return null
-  if (bitDepth !== 1 && bitDepth !== 8 && bitDepth !== 16) return null
+  if (colorMode === 0 && bitDepth !== 1) return null
+  if (colorMode === 2 && bitDepth !== 8) return null
+  if ((colorMode === 1 || colorMode === 3 || colorMode === 4) && bitDepth !== 8 && bitDepth !== 16) return null
   if (colorMode !== 0 && colorMode !== 1 && colorMode !== 2 && colorMode !== 3 && colorMode !== 4) return null
 
   // Section 2: Color Mode Data (palette for Indexed mode)
@@ -241,15 +243,12 @@ export function decodePsdComposite(bytes: Uint8Array): PsdDecodedResult | null {
     const totalRows = channels * height
     const tableBytes = totalRows * countSize
     if (pos + tableBytes > bytes.length) return null
-    const rowCounts = new Uint32Array(totalRows)
-    for (let r = 0; r < totalRows; r++) {
-      rowCounts[r] = version === 2 ? dv.getUint32(pos + r * 4, false) : dv.getUint16(pos + r * 2, false)
-    }
     let dataPos = pos + tableBytes
     for (let c = 0; c < neededChannels; c++) {
       const plane = new Uint8Array(planeBytes)
       for (let y = 0; y < height; y++) {
-        const rowLen = rowCounts[c * height + y]!
+        const idx = c * height + y
+        const rowLen = version === 2 ? dv.getUint32(pos + idx * 4, false) : dv.getUint16(pos + idx * 2, false)
         if (!decodePackBitsRow(bytes, dataPos, rowLen, plane, y * rowBytes, rowBytes)) return null
         dataPos += rowLen
       }

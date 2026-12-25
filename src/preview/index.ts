@@ -235,6 +235,10 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
   }
   if (ext === 'psd' || ext === 'psb') {
     if (typeof file.size === 'number' && file.size > PSD_PREVIEW_MAX_BYTES) return none(TOO_LARGE)
+    const meta = await getMetadata(payload, file.id, 'image').catch(() => null)
+    if (meta?.compositeDecoded === false) {
+      return none('this Photoshop file has no decodable composite image')
+    }
     return { kind: 'image', url: `/files/${file.id}/image` }
   }
   if (ext === 'ase' || ext === 'aseprite') {
@@ -299,7 +303,7 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
       const meta = await getMetadata(payload, file.id, 'usd').catch(() => null)
       const primCounts = meta && isObj(meta.primCounts) ? meta.primCounts : null
       const hasMesh = Boolean(primCounts && typeof primCounts.mesh === 'number' && primCounts.mesh > 0)
-      if (hasMesh || (!meta && (ext === 'usdz' || ext === 'usdc'))) {
+      if (hasMesh || meta?.format === 'usdc' || meta?.format === 'usdz' || meta?.truncated === true || (!meta && (ext === 'usdz' || ext === 'usdc' || ext === 'usd'))) {
         return simpleModel(file, 'usd')
       }
       if (meta) {

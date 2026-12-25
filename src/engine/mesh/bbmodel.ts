@@ -286,7 +286,10 @@ export function parseBbmodel(bytes: Uint8Array): ParsedBbmodel {
   const externalTextures: string[] = []
   for (let i = 0; i < rawTextures.length; i++) {
     const t = rawTextures[i]
-    if (!isObj(t)) continue
+    if (!isObj(t)) {
+      textures.push({ index: i, name: `texture_${i}` })
+      continue
+    }
     const dataUri = safeDataUri(t.source)
     const relativePath = safeRelativePath(t.relative_path) ?? safeRelativePath(t.path)
     if (dataUri) embeddedTextures++

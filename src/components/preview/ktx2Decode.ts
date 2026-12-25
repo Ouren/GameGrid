@@ -215,8 +215,28 @@ export async function decodeKtx2ToBlobUrl(
 ): Promise<DecodedKtx2Level> {
   const headerSlice = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, PRODUCTION_HEADER_MAX_BYTES))
   const header = readProductionImageInfo(headerSlice, 'ktx2')
-  if (header.width * header.height > KTX2_VIEWER_MAX_PIXELS) {
+  const totalPixels =
+    header.width *
+    header.height *
+    Math.max(1, header.depth ?? 1) *
+    Math.max(1, header.arraySize ?? 1) *
+    (header.cubemap ? 6 : 1)
+  if (totalPixels > KTX2_VIEWER_MAX_PIXELS) {
     throw new Error(`KTX2 texture is too large to preview in the browser (${header.width}x${header.height}).`)
+  }
+  if (buffer.byteLength >= 80) {
+    const dv = new DataView(buffer)
+    const levelCount = Math.max(1, dv.getUint32(40, true))
+    if (80 + levelCount * 24 <= buffer.byteLength) {
+      let totalUncompressed = BigInt(0)
+      const cap = BigInt(256 * 1024 * 1024)
+      for (let i = 0; i < levelCount; i++) {
+        totalUncompressed += dv.getBigUint64(80 + i * 24 + 16, true)
+        if (totalUncompressed > cap) {
+          throw new Error('KTX2 uncompressed level data exceeds the 256 MiB preview cap.')
+        }
+      }
+    }
   }
   if (opts.signal?.aborted) throw new Error('aborted')
 
@@ -238,6 +258,12 @@ export async function decodeKtx2ToBlobUrl(
       blobUrl = await dataTextureMipToBlobUrl(tex as THREE.DataTexture, mip)
     }
     if (!blobUrl) {
+      const isCompressed =
+        (tex as THREE.CompressedTexture).isCompressedTexture ||
+        (tex as { isCompressedCubeTexture?: boolean }).isCompressedCubeTexture === true
+      if (!isCompressed) {
+        throw new Error(`Unsupported uncompressed KTX2 pixel format (${header.pixelFormat || 'unknown'}).`)
+      }
       blobUrl = await compressedMipToBlobUrl(tex, mip, opts.signal)
     }
     return {

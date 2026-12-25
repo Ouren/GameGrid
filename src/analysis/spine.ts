@@ -1,10 +1,12 @@
 /** Clean-room Spine 2D skeleton (`.json`, `.skel`) bounded metadata analyzer. Never touches `fs`. */
 import { MAX_SPINE_BYTES, parseSpineBinaryHeader, parseSpineJson, sniffSpineJsonHeader } from '@/engine/spine/parse'
+import type { FileAccess } from '@/storage/fileAccess'
 
-import { resolveRelativeTargetPath } from './relativePath'
-import type { Analyzer, ReferenceOut } from './types'
+import { readRange } from './readRange'
+import type { Analyzer, FileDoc, ReferenceOut } from './types'
 
 const SPINE_EXTS = new Set(['skel', 'json'])
+const SPINE_HEAD_BYTES = 4096
 const extOf = (ext?: string | null) => (ext ?? '').toLowerCase().replace(/^\./, '')
 
 function stemOf(relPath?: string | null, name?: string | null): string | null {
@@ -12,6 +14,12 @@ function stemOf(relPath?: string | null, name?: string | null): string | null {
   if (!base) return null
   const dot = base.lastIndexOf('.')
   return dot > 0 ? base.slice(0, dot) : base
+}
+
+async function readHead(access: FileAccess, file: FileDoc, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array> {
+  const cap = typeof file.size === 'number' && file.size > 0 ? Math.min(file.size, maxBytes) : maxBytes
+  if (typeof access.openRead === 'function') return readRange(access, file.id, 0, cap, signal)
+  return (await access.readBytes(file.id, MAX_SPINE_BYTES)).subarray(0, cap)
 }
 
 export const spineAnalyzer: Analyzer = {
@@ -26,15 +34,18 @@ export const spineAnalyzer: Analyzer = {
       if (typeof file.size === 'number' && file.size > MAX_SPINE_BYTES) {
         return { tags: [], metadata: {}, notApplicable: true }
       }
-      // Fast head sniff so arbitrary JSON files never trigger a full read/parse.
-      const head = await access.readBytes(file.id, 4096)
+      // Fast head sniff via range read so arbitrary JSON files > 4 KiB never trigger FileTooLargeError.
+      const head = await readHead(access, file, SPINE_HEAD_BYTES, signal)
       signal?.throwIfAborted()
       if (!sniffSpineJsonHeader(head)) {
         return { tags: [], metadata: {}, notApplicable: true }
       }
     }
 
-    const bytes = await access.readBytes(file.id, ext === 'skel' ? 4096 : MAX_SPINE_BYTES)
+    const bytes =
+      ext === 'skel'
+        ? await readHead(access, file, SPINE_HEAD_BYTES, signal)
+        : await access.readBytes(file.id, MAX_SPINE_BYTES)
     signal?.throwIfAborted()
     const parsed = ext === 'skel' ? parseSpineBinaryHeader(bytes) : parseSpineJson(bytes)
     if (!parsed) return { tags: [], metadata: {}, notApplicable: true }
@@ -49,10 +60,6 @@ export const spineAnalyzer: Analyzer = {
           references.push({ kind: 'atlas', targetPath: sibling.relPath })
           break
         }
-      }
-      if (references.length === 0) {
-        // Keep no speculative broken ref when neither atlas exists beside the skeleton.
-        void resolveRelativeTargetPath
       }
     }
 

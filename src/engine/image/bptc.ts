@@ -47,7 +47,7 @@ const ANCHOR3_2 = new Uint8Array([
 // Third-subset anchor index for 3-subset partitions (64 entries).
 const ANCHOR3_3 = new Uint8Array([
   15, 8, 8, 3, 15, 15, 3, 8, 15, 15, 15, 15, 15, 15, 15, 8,
-  15, 8, 15, 5, 15, 8, 15, 8, 3, 15, 6, 10, 15, 15, 10, 8,
+  15, 8, 15, 3, 15, 8, 15, 8, 3, 15, 6, 10, 15, 15, 10, 8,
   15, 3, 15, 10, 10, 8, 9, 10, 6, 15, 8, 15, 3, 6, 6, 8,
   15, 3, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 3, 15, 15, 8,
 ])
@@ -565,9 +565,11 @@ export function decodeBc6hBlock(src: Uint8Array, offset: number, signed: boolean
     dBitsR = 4
     dBitsG = 4
     dBitsB = 4
-    ep[0] = rb(5, 10) | (rb(39, 6) << 10)
-    ep[1] = rb(15, 10) | (rb(49, 6) << 10)
-    ep[2] = rb(25, 10) | (rb(59, 6) << 10)
+    const rev6 = (s: number) =>
+      rBit(s + 5) | (rBit(s + 4) << 1) | (rBit(s + 3) << 2) | (rBit(s + 2) << 3) | (rBit(s + 1) << 4) | (rBit(s) << 5)
+    ep[0] = rb(5, 10) | (rev6(39) << 10)
+    ep[1] = rb(15, 10) | (rev6(49) << 10)
+    ep[2] = rb(25, 10) | (rev6(59) << 10)
     ep[3] = rb(35, 4)
     ep[4] = rb(45, 4)
     ep[5] = rb(55, 4)

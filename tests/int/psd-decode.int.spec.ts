@@ -222,9 +222,13 @@ describe('PSD / PSB composite decoder', () => {
     expect(Array.from(decodePsdComposite(cmyk)!.data)).toEqual([255, 128, 0, 255])
   })
 
-  it('returns null for unsupported ZIP compression or truncated Section 5', () => {
+  it('returns null for unsupported ZIP compression, invalid depth/mode pairs, or truncated Section 5', () => {
     const zipPsd = buildPsd({ width: 2, height: 2, channels: 3, colorMode: 3, compression: 2, planes: [] })
     expect(decodePsdComposite(zipPsd)).toBeNull()
+    const badRgb1Bit = buildPsd({ width: 2, height: 2, channels: 3, depth: 1, colorMode: 3, compression: 0, planes: [new Uint8Array(1)] })
+    expect(decodePsdComposite(badRgb1Bit)).toBeNull()
+    const badBitmap8Bit = buildPsd({ width: 2, height: 2, channels: 1, depth: 8, colorMode: 0, compression: 0, planes: [new Uint8Array(4)] })
+    expect(decodePsdComposite(badBitmap8Bit)).toBeNull()
     const headerOnly = buildPsd({ width: 2, height: 2, channels: 3, colorMode: 3, compression: 0 })
     expect(decodePsdComposite(headerOnly)).toBeNull()
   })

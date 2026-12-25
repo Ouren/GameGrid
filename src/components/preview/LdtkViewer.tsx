@@ -5,22 +5,34 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { parseLdtk, type LdtkLevel, type ParsedLdtk } from '@/engine/ldtk/parse'
 import type { PreviewSource } from '@/preview/types'
 
+import { fitBoundsToCamera, loadImageBitmaps, useCanvas2dViewport } from './useCanvas2dViewport'
+
 type LdtkSource = Extract<PreviewSource, { kind: 'ldtk' }>
 
 const ALL_LEVELS = '__all__'
 
-function loadImg(url: string): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
-    const img = new Image()
-    img.crossOrigin = 'anonymous'
-    img.onload = () => resolve(img)
-    img.onerror = () => resolve(null)
-    img.src = url
-  })
+function computeBounds(levels: readonly LdtkLevel[], selectedLevel: string) {
+  if (levels.length === 0) return { minX: 0, minY: 0, maxX: 1, maxY: 1 }
+  if (levels.length === 1 && selectedLevel !== ALL_LEVELS) {
+    const l = levels[0]!
+    return { minX: 0, minY: 0, maxX: Math.max(1, l.pxWid), maxY: Math.max(1, l.pxHei) }
+  }
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const l of levels) {
+    minX = Math.min(minX, l.worldX)
+    minY = Math.min(minY, l.worldY)
+    maxX = Math.max(maxX, l.worldX + l.pxWid)
+    maxY = Math.max(maxY, l.worldY + l.pxHei)
+  }
+  return { minX, minY, maxX: Math.max(minX + 1, maxX), maxY: Math.max(minY + 1, maxY) }
 }
 
 /**
  * Pure 2D canvas viewer for LDtk `.ldtk` projects and `.ldtkl` external levels.
+ * Reuses `useCanvas2dViewport` for non-passive cursor-anchored zoom and `rAF`-coalesced pan.
  * Redraws only on interaction, resize, or selection changes (zero idle frames).
  */
 export function LdtkViewer({ source, onRendered }: { source: LdtkSource; onRendered: () => void }) {
@@ -32,14 +44,14 @@ function LdtkBody({ source, onRendered }: { source: LdtkSource; onRendered: () =
   const containerRef = useRef<HTMLDivElement>(null)
   const renderedRef = useRef(false)
   const frameCountRef = useRef(0)
-  const dragRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null)
+  const bitmapsRef = useRef<Map<string, ImageBitmap>>(new Map())
+  const sizeRef = useRef({ w: 640, h: 420 })
 
   const [parsed, setParsed] = useState<ParsedLdtk | null>(null)
-  const [tilesetImgs, setTilesetImgs] = useState<Map<number, HTMLImageElement>>(new Map())
+  const [tilesetImgs, setTilesetImgs] = useState<Map<number, ImageBitmap>>(new Map())
   const [selectedLevel, setSelectedLevel] = useState<string>(ALL_LEVELS)
   const [hiddenLayers, setHiddenLayers] = useState<Set<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
-  const [cam, setCam] = useState({ x: 0, y: 0, zoom: 1 })
   const [size, setSize] = useState({ w: 640, h: 420 })
 
   const activeLevels = useMemo<LdtkLevel[]>(() => {
@@ -56,43 +68,45 @@ function LdtkBody({ source, onRendered }: { source: LdtkSource; onRendered: () =
     return [...names]
   }, [activeLevels])
 
-  const viewBounds = useMemo(() => {
-    if (activeLevels.length === 0) return { minX: 0, minY: 0, w: 1, h: 1 }
-    if (activeLevels.length === 1 && selectedLevel !== ALL_LEVELS) {
-      const l = activeLevels[0]!
-      return { minX: 0, minY: 0, w: Math.max(1, l.pxWid), h: Math.max(1, l.pxHei) }
-    }
-    let minX = Infinity
-    let minY = Infinity
-    let maxX = -Infinity
-    let maxY = -Infinity
-    for (const l of activeLevels) {
-      minX = Math.min(minX, l.worldX)
-      minY = Math.min(minY, l.worldY)
-      maxX = Math.max(maxX, l.worldX + l.pxWid)
-      maxY = Math.max(maxY, l.worldY + l.pxHei)
-    }
-    return { minX, minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) }
-  }, [activeLevels, selectedLevel])
+  const viewBounds = useMemo(() => computeBounds(activeLevels, selectedLevel), [activeLevels, selectedLevel])
 
-  const fitBounds = useCallback((vw: number, vh: number, b: { minX: number; minY: number; w: number; h: number }) => {
-    const pad = 24
-    const z = Math.max(0.05, Math.min(8, Math.min((vw - pad * 2) / b.w, (vh - pad * 2) / b.h)))
-    setCam({
-      x: (vw - b.w * z) / 2 - b.minX * z,
-      y: (vh - b.h * z) / 2 - b.minY * z,
-      zoom: z,
-    })
+  const fitCameraFn = useCallback(
+    () => fitBoundsToCamera(viewBounds, sizeRef.current.w, sizeRef.current.h, 24, 8),
+    [viewBounds],
+  )
+
+  const vp = useCanvas2dViewport({
+    canvasRef,
+    viewW: size.w,
+    viewH: size.h,
+    initialCamera: { zoom: 1, x: 0, y: 0 },
+    fitCameraFn,
+    minZoom: 0.05,
+    maxZoom: 16,
+  })
+  const { setCam, cam, dpr } = vp
+
+  useEffect(() => {
+    return () => {
+      for (const bmp of bitmapsRef.current.values()) bmp.close()
+      bitmapsRef.current = new Map()
+    }
   }, [])
 
   useEffect(() => {
     const el = containerRef.current
     if (!el) return
-    const ro = new ResizeObserver((entries) => {
-      const r = entries[0]?.contentRect
-      if (!r) return
-      setSize({ w: Math.max(160, Math.round(r.width)), h: Math.max(200, Math.round(r.height)) })
-    })
+    const measure = () => {
+      const r = el.getBoundingClientRect()
+      const w = Math.max(160, Math.round(r.width))
+      const h = Math.max(200, Math.round(r.height))
+      if (sizeRef.current.w !== w || sizeRef.current.h !== h) {
+        sizeRef.current = { w, h }
+        setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }))
+      }
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
@@ -108,18 +122,38 @@ function LdtkBody({ source, onRendered }: { source: LdtkSource; onRendered: () =
       .then(async (buf) => {
         if (!active || abort.signal.aborted) return
         const doc = parseLdtk(new Uint8Array(buf), source.ext)
-        const imgMap = new Map<number, HTMLImageElement>()
-        await Promise.all(
-          doc.tilesets.map(async (ts) => {
-            if (!ts.relPath) return
-            const img = await loadImg(`${source.resolveBase}${encodeURIComponent(ts.relPath)}`)
-            if (img) imgMap.set(ts.uid, img)
-          }),
-        )
-        if (!active || abort.signal.aborted) return
+        const entries: [string, string][] = []
+        for (const ts of doc.tilesets) {
+          if (ts.relPath) entries.push([String(ts.uid), `${source.resolveBase}${encodeURIComponent(ts.relPath)}`])
+        }
+        const loaded = await loadImageBitmaps(entries, abort.signal)
+        if (!active || abort.signal.aborted) {
+          for (const bmp of loaded.values()) bmp.close()
+          return
+        }
+        for (const bmp of bitmapsRef.current.values()) bmp.close()
+        bitmapsRef.current = loaded
+        const imgMap = new Map<number, ImageBitmap>()
+        for (const [k, bmp] of loaded) imgMap.set(Number(k), bmp)
+
+        const initialHidden = new Set<string>()
+        for (const lvl of doc.levels) {
+          for (const layer of lvl.layers) {
+            if (!layer.visible) initialHidden.add(layer.identifier)
+          }
+        }
+        const initialSel = doc.levels.length === 1 ? doc.levels[0]!.identifier : ALL_LEVELS
+        const initialLevels = initialSel === ALL_LEVELS ? doc.levels : doc.levels.filter((l) => l.identifier === initialSel)
+        const rect = containerRef.current?.getBoundingClientRect()
+        const vw = rect ? Math.max(160, Math.round(rect.width)) : sizeRef.current.w
+        const vh = rect ? Math.max(200, Math.round(rect.height)) : sizeRef.current.h
+        sizeRef.current = { w: vw, h: vh }
+
         setParsed(doc)
         setTilesetImgs(imgMap)
-        setSelectedLevel(doc.levels.length === 1 ? doc.levels[0]!.identifier : ALL_LEVELS)
+        setHiddenLayers(initialHidden)
+        setSelectedLevel(initialSel)
+        setCam(fitBoundsToCamera(computeBounds(initialLevels, initialSel), vw, vh, 24, 8))
       })
       .catch((err) => {
         if (!active || abort.signal.aborted) return
@@ -130,32 +164,27 @@ function LdtkBody({ source, onRendered }: { source: LdtkSource; onRendered: () =
       active = false
       abort.abort()
     }
-  }, [source.url, source.ext, source.resolveBase])
-
-  useEffect(() => {
-    if (!parsed) return
-    fitBounds(size.w, size.h, viewBounds)
-    // Fit on initial load or level selection change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parsed, selectedLevel])
+  }, [source.url, source.ext, source.resolveBase, setCam])
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !parsed) return
-    const dpr = Math.min(2, window.devicePixelRatio || 1)
-    canvas.width = Math.round(size.w * dpr)
-    canvas.height = Math.round(size.h * dpr)
+    const nextW = Math.round(size.w * dpr)
+    const nextH = Math.round(size.h * dpr)
+    if (canvas.width !== nextW || canvas.height !== nextH) {
+      canvas.width = nextW
+      canvas.height = nextH
+    }
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, size.w, size.h)
     ctx.fillStyle = parsed.bgColor || '#1b1d21'
     ctx.fillRect(0, 0, size.w, size.h)
 
     ctx.save()
-    ctx.translate(cam.x, cam.y)
     ctx.scale(cam.zoom, cam.zoom)
+    ctx.translate(-cam.x, -cam.y)
     ctx.imageSmoothingEnabled = false
 
     const useWorldPos = selectedLevel === ALL_LEVELS || activeLevels.length > 1
@@ -171,11 +200,11 @@ function LdtkBody({ source, onRendered }: { source: LdtkSource; onRendered: () =
       // LDtk lists layers top-to-bottom; draw bottom-to-top.
       for (let li = lvl.layers.length - 1; li >= 0; li--) {
         const layer = lvl.layers[li]!
-        if (!layer.visible || hiddenLayers.has(layer.identifier)) continue
+        if (hiddenLayers.has(layer.identifier)) continue
         ctx.save()
         ctx.globalAlpha = layer.opacity
 
-        if (layer.intGridCsv && layer.intGridCsv.length > 0) {
+        if (layer.intGridCsv && layer.intGridCsv.length > 0 && layer.cWid > 0) {
           const g = layer.gridSize
           for (let i = 0; i < layer.intGridCsv.length; i++) {
             const v = layer.intGridCsv[i]!
@@ -242,7 +271,7 @@ function LdtkBody({ source, onRendered }: { source: LdtkSource; onRendered: () =
       renderedRef.current = true
       onRendered()
     }
-  }, [parsed, activeLevels, tilesetImgs, hiddenLayers, selectedLevel, cam, size, onRendered])
+  }, [parsed, activeLevels, tilesetImgs, hiddenLayers, selectedLevel, cam, dpr, size, onRendered])
 
   if (error) {
     return (
@@ -258,7 +287,15 @@ function LdtkBody({ source, onRendered }: { source: LdtkSource; onRendered: () =
         {parsed && parsed.levels.length > 1 && (
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
             Level
-            <select value={selectedLevel} onChange={(e) => setSelectedLevel(e.target.value)}>
+            <select
+              value={selectedLevel}
+              onChange={(e) => {
+                const next = e.target.value
+                setSelectedLevel(next)
+                const nextLevels = next === ALL_LEVELS ? parsed.levels : parsed.levels.filter((l) => l.identifier === next)
+                setCam(fitBoundsToCamera(computeBounds(nextLevels, next), sizeRef.current.w, sizeRef.current.h, 24, 8))
+              }}
+            >
               <option value={ALL_LEVELS}>All levels (World)</option>
               {parsed.levels.map((l) => (
                 <option key={l.identifier} value={l.identifier}>
@@ -268,7 +305,7 @@ function LdtkBody({ source, onRendered }: { source: LdtkSource; onRendered: () =
             </select>
           </label>
         )}
-        <button type="button" onClick={() => fitBounds(size.w, size.h, viewBounds)}>
+        <button type="button" onClick={vp.fitView}>
           Fit
         </button>
         {layerNames.map((name) => (
@@ -296,35 +333,13 @@ function LdtkBody({ source, onRendered }: { source: LdtkSource; onRendered: () =
       >
         <canvas
           ref={canvasRef}
-          style={{ width: '100%', height: '100%', display: 'block', cursor: 'grab' }}
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId)
-            dragRef.current = { x: e.clientX, y: e.clientY, px: cam.x, py: cam.y }
-          }}
-          onPointerMove={(e) => {
-            const d = dragRef.current
-            if (!d) return
-            setCam((prev) => ({ ...prev, x: d.px + (e.clientX - d.x), y: d.py + (e.clientY - d.y) }))
-          }}
-          onPointerUp={() => {
-            dragRef.current = null
-          }}
-          onPointerCancel={() => {
-            dragRef.current = null
-          }}
-          onWheel={(e) => {
-            e.preventDefault()
-            const rect = e.currentTarget.getBoundingClientRect()
-            const mx = e.clientX - rect.left
-            const my = e.clientY - rect.top
-            const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15
-            setCam((prev) => {
-              const nextZoom = Math.max(0.05, Math.min(16, prev.zoom * factor))
-              const wx = (mx - prev.x) / prev.zoom
-              const wy = (my - prev.y) / prev.zoom
-              return { zoom: nextZoom, x: mx - wx * nextZoom, y: my - wy * nextZoom }
-            })
-          }}
+          tabIndex={0}
+          style={{ width: '100%', height: '100%', display: 'block', cursor: 'grab', outline: 'none' }}
+          onPointerDown={vp.onPointerDown}
+          onPointerMove={vp.onPointerMove}
+          onPointerUp={vp.onPointerUp}
+          onPointerCancel={vp.onPointerCancel}
+          onKeyDown={vp.onKeyDown}
         />
       </div>
     </div>

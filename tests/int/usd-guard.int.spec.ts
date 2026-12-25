@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import { MAX_USDZ_ENTRIES, MAX_USDZ_UNCOMPRESSED_BYTES, validateUsdForPreview } from '@/engine/usd/guard'
 
-function makeFakeUsdz(entries: { name: string; uncompSize: number; compSize?: number }[]): Uint8Array {
+function makeFakeUsdz(
+  entries: { name: string; uncompSize: number; compSize?: number; method?: number; flags?: number }[],
+): Uint8Array {
   const enc = new TextEncoder()
   const localParts: Uint8Array[] = []
   const cdParts: Uint8Array[] = []
@@ -10,10 +12,15 @@ function makeFakeUsdz(entries: { name: string; uncompSize: number; compSize?: nu
 
   for (const e of entries) {
     const nameBytes = enc.encode(e.name)
-    const compSize = e.compSize ?? 0
-    const local = new Uint8Array(30 + nameBytes.length + compSize)
+    const compSize = e.compSize ?? e.uncompSize
+    const method = e.method ?? 0
+    const flags = e.flags ?? 0
+    const localBodyLen = compSize <= 1024 ? compSize : 0
+    const local = new Uint8Array(30 + nameBytes.length + localBodyLen)
     const ldv = new DataView(local.buffer)
     ldv.setUint32(0, 0x04034b50, true)
+    ldv.setUint16(6, flags, true)
+    ldv.setUint16(8, method, true)
     ldv.setUint32(18, compSize, true)
     ldv.setUint32(22, e.uncompSize, true)
     ldv.setUint16(26, nameBytes.length, true)
@@ -23,6 +30,8 @@ function makeFakeUsdz(entries: { name: string; uncompSize: number; compSize?: nu
     const cd = new Uint8Array(46 + nameBytes.length)
     const cdv = new DataView(cd.buffer)
     cdv.setUint32(0, 0x02014b50, true)
+    cdv.setUint16(8, flags, true)
+    cdv.setUint16(10, method, true)
     cdv.setUint32(20, compSize, true)
     cdv.setUint32(24, e.uncompSize, true)
     cdv.setUint16(28, nameBytes.length, true)
@@ -77,5 +86,11 @@ describe('OpenUSD preview guard', () => {
 
   it('rejects non-USD garbage input', () => {
     expect(() => validateUsdForPreview(new TextEncoder().encode('not a usd file'))).toThrow(/header/i)
+  })
+
+  it('rejects DEFLATE entries, data descriptors (flag 0x08), and mismatched STORE sizes', () => {
+    expect(() => validateUsdForPreview(makeFakeUsdz([{ name: 'scene.usdc', uncompSize: 16, compSize: 16, method: 8 }]))).toThrow(/STORE/i)
+    expect(() => validateUsdForPreview(makeFakeUsdz([{ name: 'scene.usdc', uncompSize: 0, compSize: 0, flags: 0x08 }]))).toThrow(/data descriptors/i)
+    expect(() => validateUsdForPreview(makeFakeUsdz([{ name: 'scene.usdc', uncompSize: 100, compSize: 10 }]))).toThrow(/do not match/i)
   })
 })

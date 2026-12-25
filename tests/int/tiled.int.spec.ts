@@ -77,4 +77,31 @@ describe('Tiled parser, analyzer, and facts', () => {
     })
     expect(res.notApplicable).toBe(true)
   })
+
+  it('keeps ../ relative tileset refs and skips empty group stubs', () => {
+    const tmj = JSON.stringify({
+      type: 'map',
+      width: 2,
+      height: 2,
+      tilewidth: 16,
+      tileheight: 16,
+      tilesets: [{ firstgid: 1, source: '../tilesets/world.tsj' }],
+      layers: [
+        {
+          id: 1,
+          name: 'Folder',
+          type: 'group',
+          visible: false,
+          opacity: 0.5,
+          layers: [{ id: 2, name: 'Ground', type: 'tilelayer', width: 2, height: 2, visible: true, opacity: 1, data: [1, 1, 1, 1] }],
+        },
+      ],
+    })
+    const parsed = parseTiled(enc.encode(tmj), 'tmj')
+    expect(parsed?.tilesets[0]?.source).toBe('../tilesets/world.tsj')
+    expect(parsed?.layers).toHaveLength(1)
+    expect(parsed?.layers[0]?.name).toBe('Ground')
+    expect(parsed?.layers[0]?.visible).toBe(false)
+    expect(parsed?.layers[0]?.opacity).toBeCloseTo(0.5)
+  })
 })

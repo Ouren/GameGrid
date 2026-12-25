@@ -154,4 +154,20 @@ describe('MagicaVoxel (.vox) scanner, analyzer, and facts', () => {
     ])
     expect(() => scanVox(bytes)).toThrow(/missing model 5/i)
   })
+
+  it('blocks trailing bytes after MAIN, trailing SIZE without XYZI, missing root node 0, and diamond DAG blowup', () => {
+    const base = makeVox([sizeChunk(2, 2, 2), xyziChunk([[0, 0, 0, 1]])])
+    const withTrailing = new Uint8Array(base.length + 4)
+    withTrailing.set(base, 0)
+    expect(() => scanVox(withTrailing)).toThrow(/trailing bytes/i)
+
+    expect(() => scanVox(makeVox([sizeChunk(2, 2, 2)]))).toThrow(/trailing SIZE/i)
+    expect(() => scanVox(makeVox([sizeChunk(2, 2, 2), xyziChunk([[0, 0, 0, 1]]), nShpChunk(5, 0)]))).toThrow(/root node 0/i)
+
+    // 14-level binary diamond DAG => 2^14 = 16,384 expanded instances > VOX_LIMITS.maxNodes (4096).
+    const nodes: Uint8Array[] = [sizeChunk(2, 2, 2), xyziChunk([[0, 0, 0, 1]])]
+    for (let i = 0; i < 14; i++) nodes.push(nGrpChunk(i, [i + 1, i + 1]))
+    nodes.push(nShpChunk(14, 0))
+    expect(() => scanVox(makeVox(nodes))).toThrow(/expanded instance count/i)
+  })
 })

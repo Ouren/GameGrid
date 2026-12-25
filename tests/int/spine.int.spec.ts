@@ -97,4 +97,28 @@ describe('Spine parser, analyzer, and facts', () => {
     const p3 = parseSpineBinaryHeader(b3)
     expect(p3?.version).toBe('3.8.99')
   })
+
+  it('uses openRead head range for >4 KiB JSON files instead of throwing FileTooLargeError', async () => {
+    const big = enc.encode(JSON.stringify({ padding: 'x'.repeat(8192) }))
+    const res = await spineAnalyzer.analyze({
+      file: { id: 3, ext: 'json', size: big.length, relPath: 'data/big.json', name: 'big.json' } as unknown as FileDoc,
+      access: {
+        openRead: async () => {
+          const stream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(big.subarray(0, 4096))
+              controller.close()
+            },
+          })
+          return stream
+        },
+        readBytes: async (_id: unknown, maxBytes: number) => {
+          if (big.length > maxBytes) throw new Error('FileTooLargeError')
+          return big
+        },
+        resolveSibling: async () => null,
+      } as unknown as FileAccess,
+    })
+    expect(res.notApplicable).toBe(true)
+  })
 })

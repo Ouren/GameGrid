@@ -73,18 +73,31 @@ function validateUsdzZip(bytes: Uint8Array): { entryCount: number; uncompressedB
     let pos = cdOffset
     let uncompressedBytes = 0
     for (let i = 0; i < totalEntries; i++) {
-      if (pos + 46 > bytes.byteLength || dv.getUint32(pos, true) !== CD_SIG) {
+      if (pos + 46 > cdOffset + cdSize || dv.getUint32(pos, true) !== CD_SIG) {
         throw new Error('USDZ central directory entry is invalid or truncated.')
       }
+      const flags = dv.getUint16(pos + 8, true)
+      const method = dv.getUint16(pos + 10, true)
+      const compSize = dv.getUint32(pos + 20, true)
       const uncompSize = dv.getUint32(pos + 24, true)
       const nameLen = dv.getUint16(pos + 28, true)
       const extraLen = dv.getUint16(pos + 30, true)
       const commentLen = dv.getUint16(pos + 32, true)
-      if (uncompSize === ZIP64_SENTINEL_32) {
+      const localHeaderOffset = dv.getUint32(pos + 42, true)
+      if ((flags & 0x08) !== 0) {
+        throw new Error('USDZ entries with data descriptors are not supported for browser preview.')
+      }
+      if (method !== 0) {
+        throw new Error('USDZ archive entries must be uncompressed (STORE).')
+      }
+      if (compSize === ZIP64_SENTINEL_32 || uncompSize === ZIP64_SENTINEL_32 || localHeaderOffset === ZIP64_SENTINEL_32) {
         throw new Error('USDZ ZIP64 entry size is not supported for browser preview.')
       }
+      if (compSize !== uncompSize) {
+        throw new Error('USDZ archive entry compressed and uncompressed sizes do not match.')
+      }
       const nameEnd = pos + 46 + nameLen
-      if (nameEnd > bytes.byteLength) throw new Error('USDZ entry name is truncated.')
+      if (nameEnd > cdOffset + cdSize) throw new Error('USDZ entry name is truncated.')
       const name = decoder.decode(bytes.subarray(pos + 46, nameEnd))
       validateZipEntryName(name)
       uncompressedBytes += uncompSize
@@ -104,12 +117,23 @@ function validateUsdzZip(bytes: Uint8Array): { entryCount: number; uncompressedB
     if (++entryCount > MAX_USDZ_ENTRIES) {
       throw new Error(`USDZ archive exceeds the ${MAX_USDZ_ENTRIES} entry cap.`)
     }
+    const flags = dv.getUint16(pos + 6, true)
+    const method = dv.getUint16(pos + 8, true)
     const compSize = dv.getUint32(pos + 18, true)
     const uncompSize = dv.getUint32(pos + 22, true)
     const nameLen = dv.getUint16(pos + 26, true)
     const extraLen = dv.getUint16(pos + 28, true)
+    if ((flags & 0x08) !== 0) {
+      throw new Error('USDZ entries with data descriptors are not supported for browser preview.')
+    }
+    if (method !== 0) {
+      throw new Error('USDZ archive entries must be uncompressed (STORE).')
+    }
     if (compSize === ZIP64_SENTINEL_32 || uncompSize === ZIP64_SENTINEL_32) {
       throw new Error('USDZ ZIP64 entry size is not supported for browser preview.')
+    }
+    if (compSize !== uncompSize) {
+      throw new Error('USDZ archive entry compressed and uncompressed sizes do not match.')
     }
     const nameEnd = pos + 30 + nameLen
     if (nameEnd > bytes.byteLength) throw new Error('USDZ entry header is truncated.')

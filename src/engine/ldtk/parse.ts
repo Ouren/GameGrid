@@ -88,9 +88,8 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v.leng
 function safeRelativeRef(raw?: string): string | undefined {
   if (!raw) return undefined
   const norm = raw.replace(/\\/g, '/').trim()
-  if (!norm || norm.includes('\0') || norm.length > 512) return undefined
+  if (!norm || norm.includes('\0') || norm.includes('?') || norm.includes('#') || norm.length > 512) return undefined
   if (/^[a-z][a-z0-9+.-]*:/i.test(norm) || norm.startsWith('/')) return undefined
-  if (norm.split('/').some((s) => s === '..')) return undefined
   return norm.replace(/^(?:\.\/)+/, '')
 }
 
@@ -178,7 +177,8 @@ function parseLevel(raw: Json, entityColorById: ReadonlyMap<string, string>, int
 
 /** Parses an LDtk project (`.ldtk`) or external level (`.ldtkl`) buffer with strict bounds. */
 export function parseLdtk(bytes: Uint8Array, ext = 'ldtk'): ParsedLdtk {
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_LDTK_BYTES) {
+  if (bytes.byteLength === 0) throw new Error('LDtk file is empty')
+  if (bytes.byteLength > MAX_LDTK_BYTES) {
     throw new Error('LDtk file exceeds the 32 MiB cap')
   }
   let root: unknown

@@ -92,4 +92,19 @@ describe('Clean-room Blockbench (.bbmodel) parser, analyzer, and facts', () => {
     expect(() => parseBbmodel(new TextEncoder().encode('{bad'))).toThrow(/JSON/i)
     expect(() => parseBbmodel(enc({ hello: 'world' }))).toThrow(/bbmodel/i)
   })
+
+  it('preserves dense texture indices across null/sparse entries', () => {
+    const pngUri = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const parsed = parseBbmodel(
+      enc({
+        meta: { model_format: 'free' },
+        textures: [null, { name: 'second.png', source: pngUri }],
+        elements: [],
+      }),
+    )
+    expect(parsed.textures).toHaveLength(2)
+    expect(parsed.textures[0]?.index).toBe(0)
+    expect(parsed.textures[1]?.index).toBe(1)
+    expect(parsed.textures[1]?.name).toBe('second.png')
+  })
 })

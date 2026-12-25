@@ -74,9 +74,8 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v.leng
 function safeRelativeRef(raw?: string): string | undefined {
   if (!raw) return undefined
   const norm = raw.replace(/\\/g, '/').trim()
-  if (!norm || norm.includes('\0') || norm.length > 512) return undefined
+  if (!norm || norm.includes('\0') || norm.includes('?') || norm.includes('#') || norm.length > 512) return undefined
   if (/^[a-z][a-z0-9+.-]*:/i.test(norm) || norm.startsWith('/')) return undefined
-  if (norm.split('/').some((s) => s === '..')) return undefined
   return norm.replace(/^(?:\.\/)+/, '')
 }
 
@@ -169,19 +168,25 @@ function parseTiledJson(text: string, format: 'tmj' | 'tsj', inflate?: TiledInfl
   let objectCount = 0
   let tileLayerCount = 0
 
-  const visitLayers = (rawList: unknown, depth: number) => {
+  const visitLayers = (rawList: unknown, depth: number, parentVisible: boolean, parentOpacity: number) => {
     if (!Array.isArray(rawList) || depth > 16) return
     for (const raw of rawList) {
       if (layers.length >= MAX_TILED_LAYERS || !isObj(raw)) continue
       const type = raw.type === 'objectgroup' || raw.type === 'imagelayer' || raw.type === 'group' ? raw.type : 'tilelayer'
       const w = Math.max(0, Math.min(100_000, Math.floor(num(raw.width, mapW))))
       const h = Math.max(0, Math.min(100_000, Math.floor(num(raw.height, mapH))))
+      const effectiveVisible = parentVisible && raw.visible !== false
+      const effectiveOpacity = parentOpacity * Math.max(0, Math.min(1, num(raw.opacity, 1)))
+      if (type === 'group') {
+        visitLayers(raw.layers, depth + 1, effectiveVisible, effectiveOpacity)
+        continue
+      }
       const layer: TiledLayer = {
         id: Math.floor(num(raw.id, layers.length + 1)),
         name: str(raw.name) ?? `Layer ${layers.length + 1}`,
         type,
-        visible: raw.visible !== false,
-        opacity: Math.max(0, Math.min(1, num(raw.opacity, 1))),
+        visible: effectiveVisible,
+        opacity: effectiveOpacity,
         width: w,
         height: h,
       }
@@ -218,13 +223,11 @@ function parseTiledJson(text: string, format: 'tmj' | 'tsj', inflate?: TiledInfl
           })
         }
         layer.objects = objs
-      } else if (type === 'group') {
-        visitLayers(raw.layers, depth + 1)
       }
       layers.push(layer)
     }
   }
-  visitLayers(root.layers, 0)
+  visitLayers(root.layers, 0, true, 1)
 
   return {
     kind: 'map',
@@ -391,7 +394,8 @@ function parseTmxXml(text: string, inflate?: TiledInflateFn): ParsedTiled | null
 
 /** Parses a Tiled `.tmx`, `.tmj`, or `.tsj` buffer with strict size/count bounds. Returns `null` if unrecognized. */
 export function parseTiled(bytes: Uint8Array, ext: string, inflate?: TiledInflateFn): ParsedTiled | null {
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_TILED_BYTES) {
+  if (bytes.byteLength === 0) throw new Error('Tiled file is empty')
+  if (bytes.byteLength > MAX_TILED_BYTES) {
     throw new Error('Tiled file exceeds the 16 MiB cap')
   }
   const clean = ext.toLowerCase().replace(/^\./, '')

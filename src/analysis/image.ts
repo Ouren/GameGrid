@@ -170,6 +170,8 @@ export const imageAnalyzer: Analyzer = {
                   .resize(THUMB, THUMB, { fit: 'inside', withoutEnlargement: true })
                 if (!psd.hasAlpha) pipe = pipe.removeAlpha()
                 thumbnail = new Uint8Array(await pipe.webp().toBuffer())
+              } else {
+                metadata.compositeDecoded = false
               }
             } else if (isAse) {
               const ase = decodeAseprite(
@@ -193,7 +195,8 @@ export const imageAnalyzer: Analyzer = {
                 thumbnail = new Uint8Array(await pipe.webp().toBuffer())
               }
             }
-          } catch {
+          } catch (err) {
+            if (signal?.aborted) throw err
             // Header-only metadata stays valid even if composite decoding fails.
           }
         }

@@ -215,6 +215,8 @@ export function decodeAseprite(
   const rawCelsByFrame: { durationMs: number; cels: { layerIndex: number; x: number; y: number; opacity: number; w: number; h: number; raw?: Uint8Array; linkedFrame?: number }[] }[] = []
 
   let pos = 128
+  let totalCelPixels = 0
+  let hasModernPalette = false
   for (let f = 0; f < frameLimit && pos + 16 <= bytes.length; f++) {
     const frameBytes = dv.getUint32(pos, true)
     const frameMagic = dv.getUint16(pos + 4, true)
@@ -274,6 +276,7 @@ export function decodeAseprite(
         }
       } else if (chunkType === 0x2019) {
         // Palette chunk
+        hasModernPalette = true
         if (ds + 20 <= de) {
           const firstIdx = dv.getUint32(ds + 4, true)
           const lastIdx = dv.getUint32(ds + 8, true)
@@ -292,8 +295,8 @@ export function decodeAseprite(
           }
         }
       } else if (chunkType === 0x0004) {
-        // Old palette chunk (0..255 entries)
-        if (ds + 2 <= de) {
+        // Old palette chunk (0..255 entries) — ignore once 0x2019 has been seen so alpha is preserved.
+        if (!hasModernPalette && ds + 2 <= de) {
           const packets = dv.getUint16(ds, true)
           let pp = ds + 2
           let idx = 0
@@ -322,8 +325,13 @@ export function decodeAseprite(
           if (celType === 0 && ds + 20 <= de) {
             const w = dv.getUint16(ds + 16, true)
             const h = dv.getUint16(ds + 18, true)
-            const expected = w * h * bpp
-            if (w > 0 && h > 0 && expected <= MAX_ASE_TOTAL_PIXELS * 4 && ds + 20 + expected <= de) {
+            const celPx = w * h
+            const expected = celPx * bpp
+            if (w > 0 && h > 0 && ds + 20 + expected <= de) {
+              if (celPx > MAX_ASE_TOTAL_PIXELS || totalCelPixels + celPx > MAX_ASE_TOTAL_PIXELS) {
+                throw new Error('Aseprite cel pixel budget exceeded')
+              }
+              totalCelPixels += celPx
               frameCels.push({ layerIndex, x, y, opacity, w, h, raw: bytes.subarray(ds + 20, ds + 20 + expected) })
             }
           } else if (celType === 1 && ds + 18 <= de) {
@@ -332,8 +340,13 @@ export function decodeAseprite(
           } else if (celType === 2 && ds + 20 <= de) {
             const w = dv.getUint16(ds + 16, true)
             const h = dv.getUint16(ds + 18, true)
-            const expected = w * h * bpp
-            if (w > 0 && h > 0 && expected <= MAX_ASE_TOTAL_PIXELS * 4) {
+            const celPx = w * h
+            const expected = celPx * bpp
+            if (w > 0 && h > 0) {
+              if (celPx > MAX_ASE_TOTAL_PIXELS || totalCelPixels + celPx > MAX_ASE_TOTAL_PIXELS) {
+                throw new Error('Aseprite cel pixel budget exceeded')
+              }
+              totalCelPixels += celPx
               const inflated = inflate(bytes.subarray(ds + 20, de), expected)
               if (inflated.byteLength >= expected) {
                 frameCels.push({ layerIndex, x, y, opacity, w, h, raw: inflated.subarray(0, expected) })

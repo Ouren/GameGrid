@@ -1,23 +1,30 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { unzlibSync } from 'three/examples/jsm/libs/fflate.module.js'
 
 import { compositeAseFrame, decodeAseprite, type AseDecodedResult } from '@/engine/image/aseprite'
 import type { PlayState, SyncBus } from '@/preview/sync'
 import type { PreviewSource } from '@/preview/types'
 
+import { boundedUnzlib } from './boundedUnzlib'
 import { SpritePlayer } from './SpritePlayer'
 
 type AsepriteSource = Extract<PreviewSource, { kind: 'aseprite' }>
 type SpriteSource = Extract<PreviewSource, { kind: 'sprite' }>
 
-async function rgbaToBlobUrl(rgba: Uint8Array, width: number, height: number): Promise<string> {
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('2D canvas unavailable')
+const NOOP = () => undefined
+
+async function rgbaToBlobUrl(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+): Promise<string> {
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width
+    canvas.height = height
+  }
   const img = ctx.createImageData(width, height)
   img.data.set(rgba)
   ctx.putImageData(img, 0, 0)
@@ -78,11 +85,7 @@ function AsepriteBody({
       })
       .then((buf) => {
         if (!active || abort.signal.aborted) return
-        const result = decodeAseprite(new Uint8Array(buf), (comp, maxOut) => {
-          const out = unzlibSync(comp)
-          if (out.byteLength > maxOut * 2) throw new Error('Aseprite compressed cel exceeds safety bound')
-          return out
-        })
+        const result = decodeAseprite(new Uint8Array(buf), (comp, maxOut) => boundedUnzlib(comp, maxOut))
         setDecoded(result)
         setLayerVis(result.layers.map((l) => l.visible))
       })
@@ -101,12 +104,21 @@ function AsepriteBody({
     let active = true
     const build = async () => {
       const nextUrls: string[] = []
-      for (const frame of decoded.frames) {
-        const rgba =
-          layerVis.length === decoded.layers.length && decoded.layers.length > 0
-            ? compositeAseFrame(decoded.width, decoded.height, decoded.layers, frame.cels, layerVis)
-            : frame.rgba
-        nextUrls.push(await rgbaToBlobUrl(rgba, decoded.width, decoded.height))
+      const canvas = document.createElement('canvas')
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('2D canvas unavailable')
+      try {
+        for (const frame of decoded.frames) {
+          if (!active) break
+          const rgba =
+            layerVis.length === decoded.layers.length && decoded.layers.length > 0
+              ? compositeAseFrame(decoded.width, decoded.height, decoded.layers, frame.cels, layerVis)
+              : frame.rgba
+          nextUrls.push(await rgbaToBlobUrl(canvas, ctx, rgba, decoded.width, decoded.height))
+        }
+      } catch (err) {
+        for (const u of nextUrls) URL.revokeObjectURL(u)
+        throw err
       }
       if (!active) {
         for (const u of nextUrls) URL.revokeObjectURL(u)
@@ -129,6 +141,8 @@ function AsepriteBody({
     const durations = decoded.frames.map((f) => f.durationMs)
     const avgMs = durations.reduce((a, b) => a + b, 0) / durations.length
     const fps = Math.max(1, Math.min(60, Math.round(1000 / Math.max(16, avgMs))))
+    const baseMs = 1000 / fps
+    const frameWeights = durations.map((ms) => Math.max(0.05, ms / baseMs))
     const animations = decoded.tags
       .filter((t) => t.fromFrame < frameUrls.length)
       .map((t) => {
@@ -141,18 +155,20 @@ function AsepriteBody({
           sliceDur.reverse()
         }
         const tAvg = sliceDur.reduce((a, b) => a + b, 0) / Math.max(1, sliceDur.length)
+        const tagFps = Math.max(1, Math.min(60, Math.round(1000 / Math.max(16, tAvg))))
+        const tagBaseMs = 1000 / tagFps
         return {
           name: t.name,
           frames: sliceFrames,
-          frameDurations: sliceDur,
-          fps: Math.max(1, Math.min(60, Math.round(1000 / Math.max(16, tAvg)))),
+          frameDurations: sliceDur.map((ms) => Math.max(0.05, ms / tagBaseMs)),
+          fps: tagFps,
           playback: (t.direction === 'pingpong' || t.direction === 'pingpong_reverse' ? 'pingpong' : 'loop') as 'loop' | 'pingpong',
         }
       })
     return {
       kind: 'sprite',
       frames: frameUrls,
-      frameDurations: durations,
+      frameDurations: frameWeights,
       fps,
       width: decoded.width,
       height: decoded.height,
@@ -193,7 +209,7 @@ function AsepriteBody({
           ))}
         </div>
       )}
-      <SpritePlayer source={spriteSource} onRendered={onRendered} onFrame={onFrame ?? (() => undefined)} sync={sync} />
+      <SpritePlayer source={spriteSource} onRendered={onRendered} onFrame={onFrame ?? NOOP} sync={sync} />
     </div>
   )
 }

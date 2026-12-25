@@ -164,7 +164,7 @@ function buildCubeObject(
     const hasExplicitFaces = Object.keys(cube.faces).length > 0
     if (hasExplicitFaces && !face) continue
 
-    const texIdx = face?.texture ?? null
+    const texIdx = face?.texture ?? (cube.boxUv && !hasExplicitFaces && materials.length > 0 ? 0 : null)
     const mat = texIdx !== null && materials[texIdx] ? materials[texIdx]! : fallbackMat
     const uvW = (texIdx !== null ? textures[texIdx]?.uvWidth : undefined) ?? res.width
     const uvH = (texIdx !== null ? textures[texIdx]?.uvHeight : undefined) ?? res.height
@@ -305,6 +305,8 @@ export async function loadBbmodel(
   const parsed = parseBbmodel(new Uint8Array(data))
   const loadedTextures: THREE.Texture[] = []
   const materials: THREE.MeshStandardMaterial[] = []
+  let fallbackMat: THREE.MeshStandardMaterial | null = null
+  let root: THREE.Group | null = null
 
   try {
     for (const texDef of parsed.textures) {
@@ -329,8 +331,8 @@ export async function loadBbmodel(
       }
     }
 
-    const fallbackMat = neutralMaterial()
-    const root = new THREE.Group()
+    fallbackMat = neutralMaterial()
+    root = new THREE.Group()
     root.name = parsed.scan.name ?? 'bbmodel'
     root.scale.setScalar(BLOCK_SCALE)
 
@@ -338,16 +340,26 @@ export async function loadBbmodel(
     for (const el of parsed.elements) elByUuid.set(el.uuid, el)
     const placed = new Set<string>()
 
+    const markHidden = (nodes: readonly BbOutlinerNode[]) => {
+      for (const n of nodes) {
+        if (n.kind === 'element') placed.add(n.uuid)
+        else markHidden(n.children)
+      }
+    }
+
     const addNodes = (nodes: readonly BbOutlinerNode[], parent: THREE.Object3D, parentOrigin: [number, number, number]) => {
       for (const node of nodes) {
         if (node.kind === 'element') {
           const el = elByUuid.get(node.uuid)
           if (!el || placed.has(el.uuid)) continue
           placed.add(el.uuid)
-          const obj = buildElement(el, parentOrigin, parsed.scan.resolution, parsed.textures, materials, fallbackMat)
+          const obj = buildElement(el, parentOrigin, parsed.scan.resolution, parsed.textures, materials, fallbackMat!)
           if (obj) parent.add(obj)
         } else {
-          if (!node.visible) continue
+          if (!node.visible) {
+            markHidden(node.children)
+            continue
+          }
           const grp = buildPivotObject(node.origin, node.rotation, parentOrigin, node.name)
           addNodes(node.children, grp, node.origin)
           parent.add(grp)
@@ -363,14 +375,36 @@ export async function loadBbmodel(
     }
 
     if (!hasGeometry(root)) {
-      for (const m of materials) m.dispose()
-      for (const t of loadedTextures) disposeTexture(t)
-      fallbackMat.dispose()
       throw new Error('empty model')
+    }
+
+    // Dispose any materials/ImageBitmap textures that were never attached to a visible mesh.
+    const usedMats = new Set<THREE.Material>()
+    const usedTex = new Set<THREE.Texture>()
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      const list = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : []
+      for (const m of list) {
+        usedMats.add(m)
+        const std = m as THREE.MeshStandardMaterial
+        if (std.map) usedTex.add(std.map)
+      }
+    })
+    for (const m of materials) {
+      if (!usedMats.has(m)) m.dispose()
+    }
+    if (!usedMats.has(fallbackMat)) fallbackMat.dispose()
+    for (const t of loadedTextures) {
+      if (!usedTex.has(t)) disposeTexture(t)
     }
     return root
   } catch (err) {
+    root?.traverse((o) => {
+      const mesh = o as THREE.Mesh
+      mesh.geometry?.dispose()
+    })
     for (const m of materials) m.dispose()
+    fallbackMat?.dispose()
     for (const t of loadedTextures) disposeTexture(t)
     throw err
   }
