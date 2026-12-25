@@ -117,6 +117,7 @@ Full details are in [CHANGELOG.md](CHANGELOG.md).
 
 | Release | Date | Highlights |
 |---|---|---|
+| **v1.5.5** | 2026-12-25 | Added glTF Draco/BasisU, interactive KTX2, BC6H/BC7 DDS, MagicaVoxel (`.vox`), Blockbench (`.bbmodel`), OpenUSD 3D, composited PSD/PSB, animated Aseprite, Tiled (`.tmx`/`.tmj`/`.tsj`), LDtk (`.ldtk`/`.ldtkl`), and Spine (`.json`/`.skel`) previews and analyzers, plus decoder/security hardening and shared 2D canvas viewport controls. |
 | **v1.5.4** | 2026-12-22 | Lighter startup (lazy-loaded collection write hooks, isolated text-viewer stylesheet, and deferred Overview binary-lock checks when folders exist) plus a cleaner, plain-language README. |
 | **v1.5.3** | 2026-12-21 | Hide generated Godot `{GUID}.tres` middleware files by default; faster large-folder browsing, task lists, and matrix/readiness pagination; reliable background thumbnail generation and lower-overhead issue-tracker sync; plus rendering and preference-saving fixes. |
 | **v1.5.1** | 2026-12-21 | Binary **VCS lock** visibility (Git LFS, Perforce, Unity VCS) & Smart Auto-Asset grouping; opt-in Local **Publish Vault**; **Alembic** (`.abc`), **Localization** (`.po`/`.pot`/`.locres`) & deep UE5 specs; multi-tracker adapters (GitLab, Gitea/Codeberg, Linear, Jira — **untested against live servers**) & opt-in **MCP Phase 2** audited writes; **3D Material Ball**/lookdev/advanced PBR lobes; compressed audio waveforms; bounded script & metadata text preview with search/themes/line numbers; plus performance and architecture hardening. |

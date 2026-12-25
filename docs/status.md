@@ -1,6 +1,6 @@
 # Status
 
-Current health, blockers, and what was removed on purpose. Last updated 2026-12-22. Lasting decisions and their reasons are in [decisions.md](decisions.md); user-facing changes are in [CHANGELOG.md](../CHANGELOG.md).
+Current health, blockers, and what was removed on purpose. Last updated 2026-12-25. Lasting decisions and their reasons are in [decisions.md](decisions.md); user-facing changes are in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Releases
 
@@ -20,7 +20,8 @@ Current health, blockers, and what was removed on purpose. Last updated 2026-12-
 | **1.5.1** | Published 2026-12-21 (tag `v1.5.1`). Includes 10 v1.5.0 bug fixes + 6 deepenings (`0feac58`), Binary VCS Lock visibility (Git LFS, Perforce, Unity VCS) + Smart Auto-Asset & Version Grouping (`a8e43c7`), opt-in Local Publish Vault, Alembic (`.abc`) & Localization (`.po`/`.pot`/`.locres`) analyzers + UE5 deep StaticMesh/Texture2D specs, multi-tracker adapters (GitLab, Gitea/Forgejo/Codeberg, Linear, Jira — **untested against live servers**), opt-in Scoped Agent Writes (MCP Phase 2 with dry-run & Settings undo), Historical Project Telemetry, unified PBR Material Ball + 3D lookdev modes + advanced PBR lobes + `.mtl`/OpenUSD/`.blend` Material Ball previews, client-side compressed audio waveforms & clipping meter, viewer-only bounded script & metadata text preview (`GET /files/:id/text-preview`) with search/themes/line numbers, 3 architecture deepening rounds (`396f500`, `947e053`, `ad1c45a`), bug sweeps (`b7fcfc3`, `f795647`, `ed34a61`), the performance sweep (`7d03814`), and pre-release polish & CI area-map sync (`9252f3d`). Only item remaining on the long-term roadmap is Windows Code Signing & Auto-Updater (requires a signing certificate). |
 | **1.5.2** | **Tagged `v1.5.2`, not published** (superseded by `1.5.3`). Its release CI E2E failed on a Next.js 16 RSC/client boundary crash (`firstFileId` exported from `'use client'` `FileThumb.tsx` and called by Server Components `/assets` and `/versions`) and an unscaled `render-idle` settle poll (`drawnDuring(500)`). |
 | **1.5.3** | Published 2026-12-21 (tag `v1.5.3`). Carries all `1.5.2` changes plus `952e443` (moves `firstFileId` to `src/model/relationIds.ts` with an RSC boundary regression test, flushes optimistic `PrefsProvider` writes immediately for Highlights/Naming/Saved Views, and stabilizes `render-idle` & `browse-extras` CI E2E tests). |
-| **1.5.4** | Prepared 2026-12-22 (ready to tag `v1.5.4`). Startup footprint trim (`c9e5658`: lazy-loaded write-only collection hooks, isolated `textDocument.css`, and `hasFolders`-gated/deferred Overview `VcsLocksCard`, cutting `uniqueFilesOpened` from 421 to 409) plus plain-language `README.md` cleanup (`2c912a7`). |
+| **1.5.4** | Published 2026-12-22 (tag `v1.5.4`). Startup footprint trim (`c9e5658`: lazy-loaded write-only collection hooks, isolated `textDocument.css`, and `hasFolders`-gated/deferred Overview `VcsLocksCard`, cutting `uniqueFilesOpened` from 421 to 409) plus plain-language `README.md` cleanup (`2c912a7`). |
+| **1.5.5** | Prepared 2026-12-25 (ready to tag `v1.5.5`). 3D/texture previews (`b23e43a`: glTF Draco/BasisU, KTX2, BC6H/BC7 DDS, VOX, Blockbench, OpenUSD 3D), 2D production/indie previews (`56a79f4`: PSD/PSB, Aseprite, Tiled, LDtk, Spine), and pre-release hardening sweep (`fd2c1c9`). Only Alembic (`.abc`) 3D preview remains tabled. |
 
 ## Blockers and gates
 

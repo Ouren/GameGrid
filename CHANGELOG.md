@@ -2,6 +2,12 @@
 
 All notable changes to GameGrid. Dates are release dates.
 
+## 1.5.5 (2026-12-25)
+
+- **3D & texture format previews (`b23e43a`):** Added glTF `KHR_draco_mesh_compression` and `KHR_texture_basisu` decoding with bundled Apache-2.0 Draco/BasisU WASM decoders (`public/decoders/`), interactive KTX2 preview (`Ktx2Viewer` with mip/cubemap selectors), clean-room BC6H/BC7 DDS decoding (DXGI 94–99), MagicaVoxel (`.vox`) and Blockbench (`.bbmodel`) analyzers/facts/3D previews, and bounded OpenUSD (`.usd`/`.usda`/`.usdc`/`.usdz`) 3D previews with USDZ ZIP-bomb and path-traversal guards.
+- **2D production & indie format previews (`56a79f4`):** Added clean-room PSD/PSB v1/v2 composite decoding, layer facts, and thumbnails; multi-frame Aseprite (`.ase`/`.aseprite`) playback with live layer visibility toggles and tag animations; and bounded analyzers, facts cards, and interactive Canvas 2D viewers for Tiled (`.tmx`/`.tmj`/`.tsj`), LDtk (`.ldtk`/`.ldtkl`), and Spine 2D (`.json`/`.skel`).
+- **Hardening sweep (`fd2c1c9`):** Fixed Spine >4 KiB head-range reads, `AsepriteViewer` relative frame-duration weights and abort/blob cleanup, cumulative Aseprite cel pixel budget and streaming `boundedUnzlib` zip-bomb guard, PSD depth/colorMode pairing and undecodable-composite fallback, BPTC `ANCHOR3_3[19]` and BC6H Mode 14 bit reversal, USDZ STORE/data-descriptor guards, KTX2 depth/array/level-index caps, VOX strict chunk/diamond-DAG/root-node guards, Blockbench hidden-group/sparse-texture/disposal fixes, OpenUSD `.usdc`/`.usdz` preview & poster routing plus animation clip forwarding, and transient Draco/KTX2 singleton recovery; migrated `TiledMapViewer`, `LdtkViewer`, and `SpineViewer` to the shared `useCanvas2dViewport` hook with viewport tile culling, LDtk hidden-layer seeding, and Spine mirrored-bone rendering.
+
 ## 1.5.4 (2026-12-22)
 
 - **Startup footprint & Overview polish (`c9e5658`):** Lazy-loaded write-only collection hooks (`Profiles`, `Playlists`, `Projects`, `Model`, and `src/tasks/hooks.ts`) out of eager server boot, isolated text-viewer CSS into `src/components/preview/textDocument.css` (-7.2 KB minified global inline CSS), and gated/deferred the Overview `VcsLocksCard` fetch when a project has no folders — cutting startup `uniqueFilesOpened` from 421 to 409 (62% below the v1.2.0 baseline).
