@@ -123,6 +123,8 @@ export const FILE_FORMATS: Readonly<Record<string, FormatEntry>> = {
   stl: f('model3d', 'safe', { assetType: 'stl' }),
   ply: f('model3d', 'safe', { assetType: 'ply' }),
   dae: f('model3d', 'safe', { assetType: 'dae' }),
+  vox: f('model3d', 'safe', { assetType: 'vox' }),
+  bbmodel: f('model3d', 'safe', { assetType: 'bbmodel' }),
   '3ds': f('model3d', 'safe'),
   usd: f('model3d', 'safe'),
   usda: f('model3d', 'safe', { textLanguage: 'plain' }),

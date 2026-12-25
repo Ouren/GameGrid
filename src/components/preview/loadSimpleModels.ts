@@ -9,7 +9,7 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
 
-import { scanObj, scanPly, scanStl } from '@/engine/mesh'
+import { scanObj, scanPly, scanStl, scanVox } from '@/engine/mesh'
 import { dropLinesAndPointsFromFacedObj } from '@/preview/objFaces'
 import { mapFbxUri } from '@/preview/uri'
 
@@ -137,4 +137,28 @@ export function loadPly(data: ArrayBuffer): THREE.Object3D {
   geometry.computeBoundingSphere()
   const size = Math.max((geometry.boundingSphere?.radius ?? 1) * 0.01, 1e-6)
   return new THREE.Points(geometry, new THREE.PointsMaterial({ size, color: colored ? '#ffffff' : DEFAULT_COLOR, vertexColors: colored, sizeAttenuation: true }))
+}
+
+/** Validates bounds/cycles via `scanVox` before handing a MagicaVoxel `.vox` buffer to `VOXLoader`. */
+export async function loadVox(data: ArrayBuffer): Promise<THREE.Object3D> {
+  scanVox(new Uint8Array(data))
+  const { buildMesh, VOXLoader } = await import('three/examples/jsm/loaders/VOXLoader.js')
+  const result = new VOXLoader().parse(data) as unknown as
+    | {
+        scene?: THREE.Object3D | null
+        chunks?: Array<{ data?: Uint8Array; size?: { x: number; y: number; z: number }; palette?: number[] }>
+      }
+    | undefined
+  let root: THREE.Object3D | null = result?.scene ?? null
+  // Classic .vox files without nTRN/nGRP/nSHP scene nodes return `scene: null` and populate `chunks[]`.
+  if (!root && result?.chunks && result.chunks.length > 0) {
+    const group = new THREE.Group()
+    for (const chunk of result.chunks) {
+      if (chunk.data && chunk.size) group.add(buildMesh(chunk as never))
+    }
+    root = group
+  }
+  if (!root) throw new Error('not a MagicaVoxel file this viewer can read')
+  if (new THREE.Box3().setFromObject(root).isEmpty()) throw new Error('empty model')
+  return root
 }

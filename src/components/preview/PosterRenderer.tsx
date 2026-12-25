@@ -73,7 +73,7 @@ export function PosterRenderer({ source, uploadUrl, size = POSTER_SIZE }: { sour
         let room: RoomEnvironment | null = null
 
         if (isModelSource(source)) {
-          const loaded = await loadModel(source, abort.signal)
+          const loaded = await loadModel(source, abort.signal, renderer)
           loadedScene = loaded.scene
           if (abort.signal.aborted) throw new Error('timeout')
           if (loaded.empty) throw new Error('no geometry') // never cache a blank poster

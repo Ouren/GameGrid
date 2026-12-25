@@ -81,6 +81,7 @@ export interface GltfGeometrySummary {
   vertices: number
   triangles: number
   usesDraco: boolean
+  usesBasisu: boolean
   bounds: { min: number[]; max: number[] } | null
 }
 
@@ -134,6 +135,15 @@ export function summarizeGltfJson(
   let usesDraco =
     arr(json.extensionsUsed).includes('KHR_draco_mesh_compression') ||
     arr(json.extensionsRequired).includes('KHR_draco_mesh_compression')
+  let usesBasisu =
+    arr(json.extensionsUsed).includes('KHR_texture_basisu') ||
+    arr(json.extensionsRequired).includes('KHR_texture_basisu')
+  for (const tex of arr(json.textures)) {
+    if (isObj(tex) && isObj(tex.extensions) && isObj(tex.extensions.KHR_texture_basisu)) {
+      usesBasisu = true
+      break
+    }
+  }
 
   const meshes = arr(json.meshes)
   let primitives = 0
@@ -188,6 +198,7 @@ export function summarizeGltfJson(
     vertices,
     triangles,
     usesDraco,
+    usesBasisu,
     bounds: bMin && bMax ? { min: bMin, max: bMax } : null,
   }
 }

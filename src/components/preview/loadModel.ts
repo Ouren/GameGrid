@@ -10,8 +10,10 @@ import { mapDaeUri, mapFbxUri, mapGltfUri } from '@/preview/uri'
 import { fitBounds, isStaticClip } from './animationFit'
 import { disposeTexture } from './threeMedia'
 import { addLegacyTextureHandler } from './legacyTextureLoader'
-import { loadObj, loadPly, loadStl, trackLoading, type LateTextures } from './loadSimpleModels'
-import { attachMeshoptIfNeeded } from './meshoptGuard'
+import { loadBbmodel } from './loadBbmodel'
+import { loadObj, loadPly, loadStl, loadVox, trackLoading, type LateTextures } from './loadSimpleModels'
+import { loadUsd } from './loadUsd'
+import { attachGltfDecodersIfNeeded } from './meshoptGuard'
 
 export type MeshSource = ModelSource
 export interface Loaded {
@@ -66,7 +68,7 @@ function stage(content: THREE.Object3D, clips: THREE.AnimationClip[]): Loaded {
 }
 
 export interface ModelTemplateInput {
-  kind: 'mesh' | 'dae' | 'fbx' | 'obj' | 'stl' | 'ply'
+  kind: 'mesh' | 'dae' | 'fbx' | 'obj' | 'stl' | 'ply' | 'vox' | 'bbmodel' | 'usd'
   url: string
   resolveBase: string
   unitScaleCm?: number | null
@@ -81,6 +83,7 @@ export async function loadModelTemplate(
   asset: ModelTemplateInput,
   signal: AbortSignal,
   late?: () => void,
+  renderer?: THREE.WebGLRenderer,
 ): Promise<{ content: THREE.Object3D; clips: THREE.AnimationClip[] }> {
   const mainUrl = asset.url
   const res = await fetch(mainUrl, { signal })
@@ -123,14 +126,17 @@ export async function loadModelTemplate(
   if (asset.kind === 'obj') return { content: await loadObj(data, asset.resolveBase, mainUrl, manager, signal, late), clips: [] }
   if (asset.kind === 'stl') return { content: loadStl(data), clips: [] }
   if (asset.kind === 'ply') return { content: loadPly(data), clips: [] }
+  if (asset.kind === 'vox') return { content: await loadVox(data), clips: [] }
+  if (asset.kind === 'bbmodel') return { content: await loadBbmodel(data, asset.resolveBase, mainUrl, signal), clips: [] }
+  if (asset.kind === 'usd') return { content: await loadUsd(data, manager, signal), clips: [] }
   const loader = new GLTFLoader(manager)
-  await attachMeshoptIfNeeded(loader, data)
+  await attachGltfDecodersIfNeeded(loader, data, renderer)
   const gltf = await new Promise<{ scene: THREE.Object3D; animations: THREE.AnimationClip[] }>((resolve, reject) => loader.parse(data, '', resolve, reject))
   return { content: gltf.scene, clips: gltf.animations }
 }
 
 /** Fetches the model through the app's own routes and stages it on the origin. */
-export async function loadModel(source: MeshSource, signal: AbortSignal): Promise<Loaded> {
+export async function loadModel(source: MeshSource, signal: AbortSignal, renderer?: THREE.WebGLRenderer): Promise<Loaded> {
   const lateListeners = new Set<() => void>()
   const late = () => lateListeners.forEach((listener) => listener())
   const onLateTextures: LateTextures = (listener) => {
@@ -147,8 +153,9 @@ export async function loadModel(source: MeshSource, signal: AbortSignal): Promis
     },
     signal,
     late,
+    renderer,
   )
-  const hasLate = source.kind === 'dae' || source.kind === 'fbx' || source.kind === 'obj'
+  const hasLate = source.kind === 'dae' || source.kind === 'fbx' || source.kind === 'obj' || source.kind === 'usd'
   return hasLate ? { ...stage(tpl.content, tpl.clips), onLateTextures } : stage(tpl.content, tpl.clips)
 }
 

@@ -1,5 +1,5 @@
-/** The only error the OBJ / MTL / STL / PLY / DAE parsers throw on bad input. */
-export type MeshFormat = 'obj' | 'mtl' | 'stl' | 'ply' | 'dae'
+/** The only error the mesh parsers throw on bad input. */
+export type MeshFormat = 'obj' | 'mtl' | 'stl' | 'ply' | 'dae' | 'vox' | 'bbmodel'
 
 export class MeshParseError extends Error {
   readonly format: MeshFormat

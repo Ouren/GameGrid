@@ -270,11 +270,11 @@ describe('DDS', () => {
   })
 
   it('describes formats it does not decode, with mips and cube maps', () => {
-    // DX10 header: BC7_UNORM (98), 2D, cube flag, array size 1.
-    const bc7 = dds({ w: 8, h: 8, fourCC: 'DX10', mips: 4, dx10: [...le32(98), ...le32(3), ...le32(4), ...le32(1), ...le32(0)], data: new Array(64).fill(0) })
-    const info = readDdsInfo(bc7)
-    expect(info).toMatchObject({ compression: 'BC7', decodable: false, mipmaps: 4, cubemap: true, dxgiFormat: 98 })
-    expect(() => decodeDds(bc7)).toThrow(/not decoded/)
+    // DX10 header: RGBA32F (2), 2D, cube flag, array size 1.
+    const f32 = dds({ w: 8, h: 8, fourCC: 'DX10', mips: 4, dx10: [...le32(2), ...le32(3), ...le32(4), ...le32(1), ...le32(0)], data: new Array(64).fill(0) })
+    const info = readDdsInfo(f32)
+    expect(info).toMatchObject({ compression: 'RGBA32F', decodable: false, mipmaps: 4, cubemap: true, dxgiFormat: 2 })
+    expect(() => decodeDds(f32)).toThrow(/not decoded/)
   })
 
   it('refuses truncated block data', () => {
@@ -313,15 +313,19 @@ describe('imageAnalyzer with older formats', () => {
     expect(r.thumbnail).toBeInstanceOf(Uint8Array)
   })
 
-  it('keeps DDS mips and cube maps as tags, and describes BC7 without a thumbnail', async () => {
+  it('keeps DDS mips and cube maps as tags, thumbnails BC7, and describes RGBA32F without a thumbnail', async () => {
     const bc1 = await run('sky.dds', dds({ w: 4, h: 4, fourCC: 'DXT1', mips: 3, caps2: 0x200 | 0xfc00, data: new Array(8 * 6).fill(0) }))
     expect(bc1.metadata).toMatchObject({ format: 'dds', mipmaps: 3, cubemap: true, compression: 'BC1 (DXT1)' })
     expect(bc1.tags).toEqual(expect.arrayContaining(['image', 'mipmaps', 'cubemap']))
     expect(bc1.thumbnail).toBeDefined()
 
     const bc7 = await run('a.dds', dds({ w: 8, h: 8, fourCC: 'DX10', dx10: [...le32(98), ...le32(3), ...le32(0), ...le32(1), ...le32(0)], data: new Array(64).fill(0) }))
-    expect(bc7.metadata).toMatchObject({ format: 'dds', compression: 'BC7', decodable: false })
-    expect(bc7.thumbnail).toBeUndefined()
+    expect(bc7.metadata).toMatchObject({ format: 'dds', compression: 'BC7' })
+    expect(bc7.thumbnail).toBeDefined()
+
+    const f32 = await run('hdr.dds', dds({ w: 8, h: 8, fourCC: 'DX10', dx10: [...le32(2), ...le32(3), ...le32(0), ...le32(1), ...le32(0)], data: new Array(64).fill(0) }))
+    expect(f32.metadata).toMatchObject({ format: 'dds', compression: 'RGBA32F', decodable: false })
+    expect(f32.thumbnail).toBeUndefined()
   })
 
   it('reads TIFF through sharp, and a PNG named .tga as the PNG it is', async () => {

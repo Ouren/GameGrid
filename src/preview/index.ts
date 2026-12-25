@@ -43,7 +43,7 @@ interface FileRow {
 export { MODEL_PREVIEW_MAX_BYTES }
 export const FBX_PREVIEW_MAX_BYTES = MODEL_PREVIEW_MAX_BYTES
 const TOO_LARGE = 'too large to preview (over 128 MB)'
-const SIMPLE_MODEL_EXTS = new Set(['obj', 'stl', 'ply', 'dae'])
+const SIMPLE_MODEL_EXTS = new Set(['obj', 'stl', 'ply', 'dae', 'vox', 'bbmodel'])
 
 const IMAGE_EXTS = PREVIEW_IMAGE_EXTS
 /** Largest TGA, DDS, PCX, BMP or TIFF decoded for the preview (the /files/:id/image cap). */
@@ -52,6 +52,8 @@ const DECODED_IMAGE_MAX_BYTES = 256 * 1024 * 1024
 const SVG_DECODE_MAX_BYTES = 16 * 1024 * 1024
 /** Largest .hdr / .exr loaded into the browser's tone-mapped HDR preview. */
 export const HDR_PREVIEW_MAX_BYTES = 128 * 1024 * 1024
+/** Largest .ktx2 loaded into the browser's interactive KTX2 texture viewer. */
+export const KTX2_PREVIEW_MAX_BYTES = 128 * 1024 * 1024
 /** Largest font file loaded into the browser's FontFace specimen preview. */
 export const FONT_PREVIEW_MAX_BYTES = 32 * 1024 * 1024
 const MESH_EXTS = new Set(['glb', 'gltf'])
@@ -134,9 +136,15 @@ async function audio(payload: Payload, file: FileRow): Promise<PreviewSource> {
   return audioSource(rawUrl(file.id), extOf(file), meta, cacheKey)
 }
 
-/** OBJ, STL, PLY and DAE, loaded with the matching three.js loader (OBJ, STL and PLY carry no units or axes). */
-function simpleModel(file: FileRow, kind: 'obj' | 'stl' | 'ply' | 'dae'): PreviewSource {
-  if (typeof file.size === 'number' && file.size > MODEL_PREVIEW_MAX_BYTES) return none(TOO_LARGE)
+/** OBJ, STL, PLY, DAE, VOX, BBMODEL and USD, loaded with the matching three.js loader. */
+function simpleModel(file: FileRow, kind: 'obj' | 'stl' | 'ply' | 'dae' | 'vox' | 'bbmodel' | 'usd'): PreviewSource {
+  const cap =
+    kind === 'vox' || kind === 'usd'
+      ? 64 * 1024 * 1024
+      : kind === 'bbmodel'
+        ? 32 * 1024 * 1024
+        : MODEL_PREVIEW_MAX_BYTES
+  if (typeof file.size === 'number' && file.size > cap) return none(`too large to preview (over ${Math.round(cap / (1024 * 1024))} MB)`)
   return { kind, url: rawUrl(file.id), resolveBase: `/files/${file.id}/sibling?ref=`, fileRecordId: file.id }
 }
 
@@ -151,8 +159,15 @@ async function decodedImage(payload: Payload, file: FileRow): Promise<PreviewSou
   if (typeof file.size === 'number' && file.size > DECODED_IMAGE_MAX_BYTES) return none('too large to preview (over 256 MB)')
   const meta = await getMetadata(payload, file.id, 'image').catch(() => null)
   if (meta?.decodable === false) {
-    const what = typeof meta.compression === 'string' ? meta.compression.slice(0, 40) : 'this format'
-    return none(`${what} textures are not previewed`)
+    // Allow stale imageAnalyzer v1 rows for BC6H/BC7 DDS to decode immediately without forcing a library rescan.
+    const isNowDecodableBptc =
+      extOf(file) === 'dds' &&
+      ((typeof meta.dxgiFormat === 'number' && meta.dxgiFormat >= 94 && meta.dxgiFormat <= 99) ||
+        (typeof meta.compression === 'string' && /^(?:BC6H|BC7)\b/i.test(meta.compression)))
+    if (!isNowDecodableBptc) {
+      const what = typeof meta.compression === 'string' ? meta.compression.slice(0, 40) : 'this format'
+      return none(`${what} textures are not previewed`)
+    }
   }
   return { kind: 'image', url: `/files/${file.id}/image` }
 }
@@ -208,6 +223,20 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
     if (typeof file.size === 'number' && file.size > HDR_PREVIEW_MAX_BYTES) return none(TOO_LARGE)
     return { kind: 'hdr-image', url: rawUrl(file.id), format: ext as 'hdr' | 'exr' }
   }
+  if (ext === 'ktx2') {
+    if (typeof file.size === 'number' && file.size > KTX2_PREVIEW_MAX_BYTES) return none(TOO_LARGE)
+    const meta = await getMetadata(payload, file.id, 'image').catch(() => null)
+    const out: Extract<PreviewSource, { kind: 'ktx2-image' }> = { kind: 'ktx2-image', url: rawUrl(file.id) }
+    if (meta) {
+      if (typeof meta.width === 'number' && Number.isFinite(meta.width) && meta.width > 0) out.width = meta.width
+      if (typeof meta.height === 'number' && Number.isFinite(meta.height) && meta.height > 0) out.height = meta.height
+      if (typeof meta.pixelFormat === 'string' && meta.pixelFormat) out.pixelFormat = meta.pixelFormat
+      if (typeof meta.compression === 'string' && meta.compression) out.compression = meta.compression
+      if (typeof meta.mipmaps === 'number' && Number.isInteger(meta.mipmaps) && meta.mipmaps > 0) out.mipmaps = meta.mipmaps
+      if (meta.cubemap === true) out.cubemap = true
+    }
+    return out
+  }
   if (FONT_EXTS.has(ext)) {
     if (typeof file.size === 'number' && file.size > FONT_PREVIEW_MAX_BYTES) return none('too large to preview (over 32 MB)')
     const meta = await getMetadata(payload, file.id, 'font').catch(() => null)
@@ -230,7 +259,7 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
     if (VIDEO_EXTS.has(ext)) return await video(payload, file)
     if (AUDIO_EXTS.has(ext)) return await audio(payload, file)
     if (ext === 'fbx') return await fbx(payload, file)
-    if (SIMPLE_MODEL_EXTS.has(ext)) return simpleModel(file, ext as 'obj' | 'stl' | 'ply' | 'dae')
+    if (SIMPLE_MODEL_EXTS.has(ext)) return simpleModel(file, ext as 'obj' | 'stl' | 'ply' | 'dae' | 'vox' | 'bbmodel')
     if (ext === 'yy') return await gamemakerPreviewSource(payload, file, { inCompare: deps.inCompare })
     if (ext === 'tscn' || ext === 'escn' || ext === 'tres' || ext === 'material') return await godotPreviewSource(payload, file, deps)
     if (ext === 'mat' || ext === 'unity' || ext === 'prefab') return await unity(payload, file, ext)
@@ -243,6 +272,11 @@ export async function getPreviewSource(payload: Payload, fileRecordId: Id, deps:
     }
     if (ext === 'usd' || ext === 'usda' || ext === 'usdc' || ext === 'usdz') {
       const meta = await getMetadata(payload, file.id, 'usd').catch(() => null)
+      const primCounts = meta && isObj(meta.primCounts) ? meta.primCounts : null
+      const hasMesh = Boolean(primCounts && typeof primCounts.mesh === 'number' && primCounts.mesh > 0)
+      if (hasMesh || (!meta && (ext === 'usdz' || ext === 'usdc'))) {
+        return simpleModel(file, 'usd')
+      }
       if (meta) {
         const matSrc = await usdMaterialSource(payload, file, meta)
         if (matSrc) return matSrc

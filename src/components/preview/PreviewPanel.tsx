@@ -18,6 +18,7 @@ import { VideoPlayer } from './VideoPlayer'
 const MeshViewer = dynamic(() => import('./MeshViewer').then((m) => m.MeshViewer), { ssr: false })
 const SpritePlayer = dynamic(() => import('./SpritePlayer').then((m) => m.SpritePlayer), { ssr: false })
 const HdrExrViewer = dynamic(() => import('./HdrExrViewer').then((m) => m.HdrExrViewer), { ssr: false })
+const Ktx2Viewer = dynamic(() => import('./Ktx2Viewer').then((m) => m.Ktx2Viewer), { ssr: false })
 const FontViewer = dynamic(() => import('./FontViewer').then((m) => m.FontViewer), { ssr: false })
 const TextDocumentViewer = dynamic(() => import('./TextDocumentViewer').then((m) => m.TextDocumentViewer), { ssr: false })
 // Lazy: the map viewer and its worker load only for a .map.
@@ -110,6 +111,7 @@ function PanelBody({ source, viewport, onViewportChange, sync, audible, changedF
         {source.kind === 'gm-sequence' && <GmSequenceViewer source={source} onRendered={onRendered} />}
         {source.kind === 'gm-room' && <GmRoomViewer source={source} onRendered={onRendered} onEmpty={onEmpty} />}
         {source.kind === 'image' && <TextureInspector url={source.url} onRendered={onRendered} />}
+        {source.kind === 'ktx2-image' && <Ktx2Viewer source={source} onRendered={onRendered} />}
         {source.kind === 'hdr-image' && <HdrExrViewer source={source} onRendered={onRendered} />}
         {source.kind === 'font' && <FontViewer source={source} onRendered={onRendered} />}
         {source.kind === 'text' && <TextDocumentViewer source={source} onRendered={onRendered} />}

@@ -1,9 +1,10 @@
 /**
  * DirectDraw Surface (.dds): the header (size, mips, cube maps, volume, DX10 arrays) for every file,
- * and the pixels of the first mip of the first face for the older formats: BC1-BC5 (DXT1-DXT5,
- * ATI1/ATI2) and uncompressed RGB(A), luminance and alpha. BC6H, BC7, float and other formats are
- * described but not decoded (`decodable: false`).
+ * and the pixels of the first mip of the first face for BC1-BC7 (DXT1-DXT5,
+ * ATI1/ATI2, BC6H UF16/SF16 tone-mapped, BC7) and uncompressed RGB(A), luminance and alpha.
+ * Float and other formats are described but not decoded (`decodable: false`).
  */
+import { decodeBc6hBlock, decodeBc7Block } from './bptc'
 import { anyTransparent, checkDecodeSize, type DecodedImage, expandBits, ImageDecodeError, LEGACY_IMAGE_LIMITS, type LegacyImageInfo } from './types'
 
 const MAGIC = 0x20534444 // "DDS "
@@ -20,7 +21,7 @@ const DDSCAPS2_VOLUME = 0x200000
 const DX10_MISC_TEXTURECUBE = 0x4
 
 type Layout =
-  | { kind: 'bc'; bc: 1 | 2 | 3 | 4 | 5 }
+  | { kind: 'bc'; bc: 1 | 2 | 3 | 4 | 5 | 6 | 7; signed?: boolean }
   | { kind: 'masks'; bits: number; masks: [number, number, number, number]; luminance: boolean; alphaOnly: boolean }
   | { kind: 'none' }
 
@@ -38,18 +39,24 @@ export const isDds = (b: Uint8Array): boolean => b.length >= 4 && b[0] === 0x44 
 
 const fourCCText = (n: number): string => String.fromCharCode(n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff)
 
-const BC_NAMES: Record<number, string> = { 1: 'BC1 (DXT1)', 2: 'BC2 (DXT3)', 3: 'BC3 (DXT5)', 4: 'BC4 (ATI1)', 5: 'BC5 (ATI2)' }
+const BC_NAMES: Record<number, string> = { 1: 'BC1 (DXT1)', 2: 'BC2 (DXT3)', 3: 'BC3 (DXT5)', 4: 'BC4 (ATI1)', 5: 'BC5 (ATI2)', 6: 'BC6H', 7: 'BC7' }
 const FOURCC_BC: Record<string, 1 | 2 | 3 | 4 | 5> = { DXT1: 1, DXT2: 2, DXT3: 2, DXT4: 3, DXT5: 3, ATI1: 4, BC4U: 4, ATI2: 5, BC5U: 5 }
 
 /** DXGI formats with a layout here, and the names of the common ones that are not decoded. */
 function dxgiLayout(f: number): { layout: Layout; name: string } {
-  const bc = (n: 1 | 2 | 3 | 4 | 5) => ({ layout: { kind: 'bc', bc: n } as Layout, name: BC_NAMES[n] })
+  const bc = (n: 1 | 2 | 3 | 4 | 5 | 6 | 7, name?: string, signed?: boolean) => ({
+    layout: { kind: 'bc', bc: n, ...(signed !== undefined ? { signed } : {}) } as Layout,
+    name: name ?? BC_NAMES[n]!,
+  })
   const masks = (bits: number, m: [number, number, number, number], name: string) => ({ layout: { kind: 'masks', bits, masks: m, luminance: false, alphaOnly: false } as Layout, name })
   if (f >= 70 && f <= 72) return bc(1)
   if (f >= 73 && f <= 75) return bc(2)
   if (f >= 76 && f <= 78) return bc(3)
   if (f === 79 || f === 80) return bc(4)
   if (f === 82 || f === 83) return bc(5)
+  if (f === 94 || f === 95) return bc(6, 'BC6H (UF16)', false)
+  if (f === 96) return bc(6, 'BC6H (SF16)', true)
+  if (f >= 97 && f <= 99) return bc(7, 'BC7')
   if (f >= 27 && f <= 29) return masks(32, [0x000000ff, 0x0000ff00, 0x00ff0000, 0xff000000], 'RGBA8')
   if (f === 87 || f === 90 || f === 91) return masks(32, [0x00ff0000, 0x0000ff00, 0x000000ff, 0xff000000], 'BGRA8')
   if (f === 88 || f === 92 || f === 93) return masks(32, [0x00ff0000, 0x0000ff00, 0x000000ff, 0], 'BGRX8')
@@ -57,7 +64,7 @@ function dxgiLayout(f: number): { layout: Layout; name: string } {
   if (f === 86) return masks(16, [0x7c00, 0x03e0, 0x001f, 0x8000], 'B5G5R5A1')
   if (f === 61) return { layout: { kind: 'masks', bits: 8, masks: [0xff, 0, 0, 0], luminance: true, alphaOnly: false }, name: 'R8' }
   if (f === 65) return { layout: { kind: 'masks', bits: 8, masks: [0, 0, 0, 0xff], luminance: false, alphaOnly: true }, name: 'A8' }
-  const named: Record<number, string> = { 81: 'BC4 (signed)', 84: 'BC5 (signed)', 94: 'BC6H', 95: 'BC6H', 96: 'BC6H', 97: 'BC7', 98: 'BC7', 99: 'BC7', 2: 'RGBA32F', 10: 'RGBA16F', 24: 'RGB10A2' }
+  const named: Record<number, string> = { 81: 'BC4 (signed)', 84: 'BC5 (signed)', 2: 'RGBA32F', 10: 'RGBA16F', 24: 'RGB10A2' }
   return { layout: { kind: 'none' }, name: named[f] ?? `DXGI format ${f}` }
 }
 
@@ -118,7 +125,7 @@ function readHeader(b: Uint8Array): DdsHeader {
   if (layout.kind === 'bc') bitsPerPixel = layout.bc === 1 || layout.bc === 4 ? 4 : 8
   else if (layout.kind === 'masks') bitsPerPixel = layout.bits
   const hasAlpha =
-    layout.kind === 'bc' ? layout.bc === 1 || layout.bc === 2 || layout.bc === 3 : layout.kind === 'masks' ? layout.masks[3] !== 0 || layout.alphaOnly : false
+    layout.kind === 'bc' ? layout.bc === 1 || layout.bc === 2 || layout.bc === 3 || layout.bc === 7 : layout.kind === 'masks' ? layout.masks[3] !== 0 || layout.alphaOnly : false
   const info: LegacyImageInfo = {
     format: 'dds',
     width,
@@ -193,7 +200,7 @@ function valueBlock(b: Uint8Array, p: number, out: Uint8Array): void {
   for (let i = 0; i < 8; i++) out[8 + i] = pal[(hi >> (i * 3)) & 7]
 }
 
-function decodeBc(b: Uint8Array, p: number, width: number, height: number, bc: 1 | 2 | 3 | 4 | 5, out: Uint8Array): void {
+function decodeBc(b: Uint8Array, p: number, width: number, height: number, bc: 1 | 2 | 3 | 4 | 5 | 6 | 7, out: Uint8Array, signed = false): void {
   const bw = Math.ceil(width / 4)
   const bh = Math.ceil(height / 4)
   const blockBytes = bc === 1 || bc === 4 ? 8 : 16
@@ -204,6 +211,8 @@ function decodeBc(b: Uint8Array, p: number, width: number, height: number, bc: 1
   for (let by = 0; by < bh; by++) {
     for (let bx = 0; bx < bw; bx++, p += blockBytes) {
       if (bc === 1) colourBlock(b, p, false, px)
+      else if (bc === 6) decodeBc6hBlock(b, p, signed, px)
+      else if (bc === 7) decodeBc7Block(b, p, px)
       else if (bc === 2) {
         colourBlock(b, p + 8, true, px)
         for (let i = 0; i < 16; i++) {
@@ -262,7 +271,7 @@ export function decodeDds(b: Uint8Array): DecodedImage {
   if (h.layout.kind === 'none') fail(`${h.info.compression} pixels are not decoded`)
   checkDecodeSize(h.info)
   const out = new Uint8Array(width * height * 4)
-  if (h.layout.kind === 'bc') decodeBc(b, h.dataOffset, width, height, h.layout.bc, out)
+  if (h.layout.kind === 'bc') decodeBc(b, h.dataOffset, width, height, h.layout.bc, out, h.layout.signed === true)
   else if (h.layout.kind === 'masks') {
     const { bits, masks, luminance, alphaOnly } = h.layout
     const bytes = bits >> 3

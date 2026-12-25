@@ -27,6 +27,8 @@ export const POSTER_MAX_BYTES: Readonly<Record<string, number>> = {
   stl: MODEL_PREVIEW_MAX_BYTES,
   ply: MODEL_PREVIEW_MAX_BYTES,
   dae: MODEL_PREVIEW_MAX_BYTES,
+  vox: 64 * MB,
+  bbmodel: 32 * MB,
   tres: 32 * MB,
   tscn: 32 * MB,
   escn: 32 * MB,
@@ -36,10 +38,10 @@ export const POSTER_MAX_BYTES: Readonly<Record<string, number>> = {
   prefab: 32 * MB,
   mat: 32 * MB,
   mtl: 8 * MB,
-  usd: 32 * MB,
-  usda: 32 * MB,
-  usdc: 32 * MB,
-  usdz: 32 * MB,
+  usd: 64 * MB,
+  usda: 64 * MB,
+  usdc: 64 * MB,
+  usdz: 64 * MB,
   blend: 64 * MB,
 }
 
@@ -122,7 +124,9 @@ export function isPosterMetaEligible(ext: string, data: Record<string, unknown>)
     return (Array.isArray(data.materialDefs) && data.materialDefs.length > 0) || (Array.isArray(data.textures) && data.textures.length > 0)
   }
   if (clean === 'usd' || clean === 'usda' || clean === 'usdc' || clean === 'usdz') {
-    return (Array.isArray(data.materials) && data.materials.length > 0) || (Array.isArray(data.textures) && data.textures.length > 0)
+    const primCounts = data.primCounts as Record<string, unknown> | undefined
+    const hasMesh = Boolean(primCounts && typeof primCounts.mesh === 'number' && primCounts.mesh > 0)
+    return hasMesh || (Array.isArray(data.materials) && data.materials.length > 0) || (Array.isArray(data.textures) && data.textures.length > 0)
   }
   if (clean === 'blend') {
     return Array.isArray(data.externalImages) && data.externalImages.length > 0

@@ -215,6 +215,7 @@ export const gltfAnalyzer = {
 
     const summary = summarizeGltfJson(json, bufferData, { checkAbort: aborted })
     const usesDraco = summary.usesDraco
+    const usesBasisu = summary.usesBasisu
     const animationList = arr(json.animations)
     const animationNames: string[] = []
     for (const a of animationList) {
@@ -241,6 +242,7 @@ export const gltfAnalyzer = {
     if (missingImages.length) metadata.missingImages = missingImages
     if (usesMeshopt) metadata.meshopt = true
     if (usesDraco) metadata.draco = true
+    if (usesBasisu) metadata.basisu = true
     const rig = rigIndex(json)
     if (rig) {
       // Godot's names for the clips, from the .import file beside the model (best effort: a missing or odd file says nothing).
@@ -265,6 +267,7 @@ export const gltfAnalyzer = {
     if (summary.textures > 0) tags.push('textured')
     if (summary.triangles > HIGH_POLY_TRIANGLES) tags.push('high-poly')
     if (usesDraco) tags.push('draco')
+    if (usesBasisu) tags.push('ktx2')
     return { tags, metadata, references }
   },
 }

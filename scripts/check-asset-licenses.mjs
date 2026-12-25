@@ -12,9 +12,27 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const root = process.cwd()
-const ASSET = /\.(svg|png|ico|webp|jpe?g|gif|ttf|otf|woff2?|hdr|exr)$/i
+const ASSET = /\.(svg|png|ico|webp|jpe?g|gif|ttf|otf|woff2?|hdr|exr|wasm)$/i
 const failures = []
 const esc = (s) => s.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')
+
+// Verify copied WASM decoders stay byte-identical to the installed `three` package.
+const VENDORED_DECODER_PAIRS = [
+  ['public/decoders/draco/gltf/draco_wasm_wrapper.js', 'node_modules/three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js'],
+  ['public/decoders/draco/gltf/draco_decoder.wasm', 'node_modules/three/examples/jsm/libs/draco/gltf/draco_decoder.wasm'],
+  ['public/decoders/basis/basis_transcoder.js', 'node_modules/three/examples/jsm/libs/basis/basis_transcoder.js'],
+  ['public/decoders/basis/basis_transcoder.wasm', 'node_modules/three/examples/jsm/libs/basis/basis_transcoder.wasm'],
+]
+for (const [destRel, srcRel] of VENDORED_DECODER_PAIRS) {
+  const dest = path.join(root, destRel)
+  const src = path.join(root, srcRel)
+  if (!fs.existsSync(src)) continue
+  if (!fs.existsSync(dest)) {
+    failures.push(`${destRel}: missing vendored copy of ${srcRel}`)
+  } else if (!fs.readFileSync(dest).equals(fs.readFileSync(src))) {
+    failures.push(`${destRel}: out of sync with ${srcRel} (re-copy after upgrading three)`)
+  }
+}
 
 const walk = (dir) => {
   const entries = fs.readdirSync(dir, { withFileTypes: true })

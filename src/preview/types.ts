@@ -204,7 +204,7 @@ export interface GodotScene2dSource {
 export type PreviewSource =
   | { kind: 'mesh'; glbUrl: string; resolveBase: string; fileRecordId: string | number }
   | { kind: 'fbx'; url: string; resolveBase: string; fileRecordId: string | number; unitScaleCm?: number; upAxis?: number }
-  | { kind: 'obj' | 'stl' | 'ply' | 'dae'; url: string; resolveBase: string; fileRecordId: string | number }
+  | { kind: 'obj' | 'stl' | 'ply' | 'dae' | 'vox' | 'bbmodel' | 'usd'; url: string; resolveBase: string; fileRecordId: string | number }
   | {
       kind: 'sprite'
       frames: string[]
@@ -302,6 +302,16 @@ export type PreviewSource =
       tracks: { name: string; trackType: string; keyframes: number }[]
     }
   | { kind: 'image'; url: string }
+  | {
+      kind: 'ktx2-image'
+      url: string
+      width?: number
+      height?: number
+      pixelFormat?: string
+      compression?: string
+      mipmaps?: number
+      cubemap?: boolean
+    }
   | { kind: 'hdr-image'; url: string; format: 'hdr' | 'exr' }
   | { kind: 'font'; url: string; format: 'ttf' | 'otf' | 'woff' | 'woff2'; family?: string; subfamily?: string; glyphs?: number; weightClass?: number; variable?: boolean }
   | { kind: 'video'; url: string; fps?: number; width?: number; height?: number; durationS?: number }
@@ -354,4 +364,4 @@ export type PreviewSource =
   | { kind: 'none'; reason: string }
 
 /** Every source the 3D viewer, the poster renderer and loadModel can draw. */
-export type ModelSource = Extract<PreviewSource, { kind: 'mesh' | 'fbx' | 'obj' | 'stl' | 'ply' | 'dae' }>
+export type ModelSource = Extract<PreviewSource, { kind: 'mesh' | 'fbx' | 'obj' | 'stl' | 'ply' | 'dae' | 'vox' | 'bbmodel' | 'usd' }>

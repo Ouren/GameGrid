@@ -7,6 +7,7 @@ import type { EnginePathHint } from '@/lib/enginePaths'
 
 import { alembicFacts } from './alembicFacts'
 import { audioMiddlewareFacts } from './audioMiddlewareFacts'
+import { bbmodelFacts } from './bbmodelFacts'
 import { blenderFacts, type GenericFactsView } from './blenderFacts'
 import { gamemakerFacts } from './gamemakerFacts'
 import { godotFacts } from './godotFacts'
@@ -17,10 +18,12 @@ import type { FactsBlock, FactsRow, FactsSection, FactsSubtitle } from './types'
 import { unityFacts } from './unityFacts'
 import { unrealFacts, unrealSubtypeAndKind } from './unrealFacts'
 import { usdFacts } from './usdFacts'
+import { voxFacts } from './voxFacts'
 
 export type { FactsBlock, FactsRow, FactsSection, FactsSubtitle, GenericFactsView }
 export {
   audioMiddlewareFacts,
+  bbmodelFacts,
   blenderFacts,
   cleanFactString,
   cleanFactText,
@@ -33,6 +36,7 @@ export {
   unrealFacts,
   unrealSubtypeAndKind,
   usdFacts,
+  voxFacts,
 }
 
 function fromGeneric(testId: string, view: GenericFactsView): FactsBlock {
@@ -105,6 +109,12 @@ export function formatFactsBlock(
 
   const loc = localizationFacts(analyzer, data)
   if (loc) return fromGeneric('localization-facts', loc)
+
+  const vox = voxFacts(analyzer, data)
+  if (vox) return fromGeneric('vox-facts', vox)
+
+  const bb = bbmodelFacts(analyzer, data)
+  if (bb) return fromGeneric('bbmodel-facts', bb)
 
   return null
 }
